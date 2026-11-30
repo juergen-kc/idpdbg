@@ -14,6 +14,10 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Changed
+- Dependencies: github.com/spiffe/go-spiffe/v2 2.10.0 (with go-jose 4.1.9
+  and go-winio 0.6.4).
+
 ## [0.35.0] - 2026-11-24
 
 ### Changed
