@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-11-30
+
 ### Added
 - `ssf transmit`: idpdbg as a Shared Signals transmitter, to test a
   receiver. On https://localhost it serves the configuration (SSF 1.0),
@@ -811,7 +813,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.35.1...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.36.0...HEAD
+[0.36.0]: https://github.com/juergen-kc/idpdbg/compare/v0.35.1...v0.36.0
 [0.35.1]: https://github.com/juergen-kc/idpdbg/compare/v0.35.0...v0.35.1
 [0.35.0]: https://github.com/juergen-kc/idpdbg/compare/v0.34.1...v0.35.0
 [0.34.1]: https://github.com/juergen-kc/idpdbg/compare/v0.34.0...v0.34.1
