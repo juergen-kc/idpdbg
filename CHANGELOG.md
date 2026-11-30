@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.35.1] - 2026-11-30
+
 ### Changed
 - Dependencies: github.com/spiffe/go-spiffe/v2 2.10.0 (with go-jose 4.1.9
   and go-winio 0.6.4).
@@ -790,7 +792,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.35.0...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.35.1...HEAD
+[0.35.1]: https://github.com/juergen-kc/idpdbg/compare/v0.35.0...v0.35.1
 [0.35.0]: https://github.com/juergen-kc/idpdbg/compare/v0.34.1...v0.35.0
 [0.34.1]: https://github.com/juergen-kc/idpdbg/compare/v0.34.0...v0.34.1
 [0.34.0]: https://github.com/juergen-kc/idpdbg/compare/v0.33.0...v0.34.0
