@@ -13,6 +13,7 @@ MCP tool: `ssf_discover`.
 | Parameter | Type | Description |
 |---|---|---|
 | `--issuer` | string | Transmitter issuer URL. **Required.** |
+| `--caep-interop` | bool | Also judge against the CAEP Interoperability Profile 1.0 (metadata, RS256 keys of 2048+ bits, one event per SET, email or iss_sub subjects, reason_admin). |
 
 Plus the [common parameters](README.md#common-parameters).
 
@@ -53,6 +54,7 @@ MCP tool: `ssf_poll`. **Changes data at the remote system.**
 | `--jwks` | string | Transmitter JWKS instead of discovery. May be a file path (CLI or profile only). |
 | `--pem` | string | Transmitter public key (PEM) instead of discovery. May be a file path (CLI or profile only). |
 | `--audience` | string | Audience the SETs must carry (this receiver). |
+| `--caep-interop` | bool | Also judge every SET against the CAEP Interoperability Profile 1.0 (RS256 with a 2048+ bit key, one event per SET, email or iss_sub subjects, reason_admin). |
 | `--stream-id` | string | Stream whose poll endpoint to use. |
 | `--endpoint` | string | Poll endpoint, instead of looking it up from the stream. |
 | `--max-events` | int | maxEvents. Default `10`. |
@@ -83,6 +85,7 @@ MCP tool: `ssf_receive`. **Changes data at the remote system.**
 | `--jwks` | string | Transmitter JWKS instead of discovery. May be a file path (CLI or profile only). |
 | `--pem` | string | Transmitter public key (PEM) instead of discovery. May be a file path (CLI or profile only). |
 | `--audience` | string | Audience the SETs must carry (this receiver). |
+| `--caep-interop` | bool | Also judge every SET against the CAEP Interoperability Profile 1.0 (RS256 with a 2048+ bit key, one event per SET, email or iss_sub subjects, reason_admin). |
 
 Plus the [common parameters](README.md#common-parameters).
 
@@ -99,5 +102,26 @@ MCP tool: `ssf_set`.
 | `--jwks` | string | Transmitter JWKS instead of discovery. May be a file path (CLI or profile only). |
 | `--pem` | string | Transmitter public key (PEM) instead of discovery. May be a file path (CLI or profile only). |
 | `--audience` | string | Audience the SETs must carry (this receiver). |
+| `--caep-interop` | bool | Also judge every SET against the CAEP Interoperability Profile 1.0 (RS256 with a 2048+ bit key, one event per SET, email or iss_sub subjects, reason_admin). |
+
+Plus the [common parameters](README.md#common-parameters).
+
+## ssf transmit
+
+Run a local Shared Signals transmitter (SSF 1.0, CAEP Interoperability Profile) on https://localhost to test a receiver: it serves the configuration, RS256 keys, stream management, verification and poll endpoints, pushes to the receiver's endpoint, sends the CAEP events asked for after the receiver verifies its stream, and with tamper also broken SETs. Reports what the receiver did: configuration and keys fetched, token use, stream requests, verification, every SET acknowledged, and every broken one rejected with the right error.
+
+MCP tool: `ssf_transmit`.
+
+| Parameter | Type | Description |
+|---|---|---|
+| `--port` | int | Loopback port; the issuer is https://localhost:&lt;port&gt;. Default `8769`. |
+| `--events` | list | Events to send after verification: CAEP short names (session-revoked, credential-change, device-compliance-change, assurance-level-change, token-claims-change, session-established, session-presented, risk-level-change) or full RISC event type URIs. Default `session-revoked,credential-change,device-compliance-change`. |
+| `--tamper` | list | Also send broken SETs the receiver must reject: bad_signature, unknown_kid, wrong_issuer, wrong_audience. |
+| `--subject` | string | Whom the events are about: an email address (email subject) or a sub for an iss_sub subject. Default `alice`. |
+| `--audience` | string | The aud the transmitter gives streams and SETs: the receiver's identifier. Default `https://receiver.idpdbg.test`. |
+| `--receiver-token` | string | Bearer token the receiver must send (default: a random one, returned in the result). Secret: falls back to `IDPDBG_RECEIVER_TOKEN`, redacted in traces. |
+| `--tls-cert` | string | The transmitter's certificate chain (PEM); default a throwaway self-signed certificate for localhost, returned for the receiver to trust. May be a file path (CLI or profile only). |
+| `--tls-key` | string | Its private key (PEM). May be a file path (CLI or profile only). |
+| `--wait` | int | Seconds to wait for the receiver; the run ends earlier once every SET is answered. Default `120`. |
 
 Plus the [common parameters](README.md#common-parameters).

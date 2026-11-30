@@ -10,8 +10,10 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -35,9 +37,10 @@ func TestSSFInterop(t *testing.T) {
 	interopEvents := []string{caepBase + "session-revoked", caepBase + "credential-change", caepBase + "device-compliance-change"}
 
 	t.Run("ssf discover: an issuer with a path, SSF 1.0 final", func(t *testing.T) {
-		res := kcRun(t, "ssf.discover", M{"issuer": base["issuer"], "ca_cert": base["ca_cert"]}, nil)
+		res := kcRun(t, "ssf.discover", M{"issuer": base["issuer"], "ca_cert": base["ca_cert"], "caep_interop": true}, nil)
 		kcClean(t, res)
 		kcWant(t, res, "spec_version", "pass")
+		kcWant(t, res, "profile: authorization_schemes has OAuth 2.0", "pass")
 		if res["metadata_url"] != "https://localhost:18443/.well-known/ssf-configuration/ssfgo" {
 			t.Errorf("metadata URL: %v", res["metadata_url"])
 		}
@@ -127,4 +130,50 @@ func TestSSFInterop(t *testing.T) {
 			t.Errorf("%d SETs pushed", n)
 		}
 	})
+}
+
+// SSFgo's receiver, held to the CAEP Interoperability Profile, against
+// idpdbg's own transmitter: poll and push, with broken SETs it must refuse.
+func TestSSFTransmitInterop(t *testing.T) {
+	read := func(n string) string {
+		b, err := os.ReadFile(filepath.Join(ssfDir, n))
+		if err != nil {
+			t.Fatalf("%v (run scripts/ssf.sh)", err)
+		}
+		return string(b)
+	}
+	cert, key, ca := read("tls.pem"), read("tls.key"), read("ca.pem")
+	for _, mode := range []string{"poll", "push"} {
+		t.Run(mode, func(t *testing.T) {
+			tampers := map[string]string{"poll": "bad_signature,wrong_audience", "push": "unknown_kid,wrong_issuer"}[mode]
+			issuer, result := startTransmit(t, M{"tls_cert": cert, "tls_key": key, "ca_cert": ca, "tamper": tampers, "wait": 40})
+			args := []string{"-issuer", issuer, "-ca", filepath.Join(ssfDir, "ca.pem"), "-token", "test-token", "-audience", ssfTxDefaultAud, "-mode", mode, "-expect", "4"}
+			if mode == "push" {
+				args = append(args, "-push-cert", filepath.Join(ssfDir, "tls.pem"), "-push-key", filepath.Join(ssfDir, "tls.key"), "-push-addr", fmt.Sprintf("127.0.0.1:%d", freePort(t)))
+			}
+			outb, err := exec.Command(filepath.Join(ssfDir, "receiver"), args...).Output()
+			if err != nil {
+				t.Fatalf("receiver: %v", err)
+			}
+			var rx struct {
+				Handled, Rejected []string
+				Error             string
+			}
+			json.Unmarshal(outb, &rx)
+			if rx.Error != "" || len(rx.Handled) != 4 || len(rx.Rejected) != 2 {
+				t.Errorf("receiver: %s", outb)
+			}
+			res := result()
+			kcClean(t, res)
+			for _, s := range res["sets"].([]M) {
+				want := "acknowledged"
+				if s["tamper"] != nil {
+					want = "rejected"
+				}
+				if s["verdict"] != want {
+					t.Errorf("%v: %v, want %s", s["event"], s["verdict"], want)
+				}
+			}
+		})
+	}
 }

@@ -108,6 +108,13 @@ PKINIT, although RFC 8062 says it should with Diffie-Hellman too.
   `state`, which `ssf receive` had mistaken for a wrong answer to its own
   request. By hand, `ssf discover` against the public test transmitter
   ssf.caep.dev, which announces implementer's draft `1_0-ID2`.
+  The other way round, the same job runs SSFgo's receiver, held to the CAEP
+  Interoperability Profile (`testdata/ssf/receiver`), against `ssf
+  transmit`, by poll and by push: it accepts idpdbg's transmitter under the
+  profile, handles the verification and three CAEP events, and refuses
+  SETs with a bad signature, an unknown key, a wrong issuer or a wrong
+  audience with the RFC 8935 error codes. SSFgo's transmitter passes
+  `ssf discover --caep-interop`.
 - SPIRE 1.16, a server with one agent attested by join token, in CI on
   every push (`interop_spire_test.go`, set up by `scripts/spire.sh`). It
   covers the server API over mTLS with an admin X509-SVID (server, CA and
@@ -164,7 +171,5 @@ Compared with the upstream debugger, this version leaves out:
 - FAST with cross-realm armor, and FAST factors other than encrypted
   challenge.
 - For SPIRE: banning or deleting agents, CA rotation and federation changes.
-- For Shared Signals: playing the transmitter to test a receiver, and the
-  CAEP Interoperability Profile's extra rules.
 - XACML AttributeSelector (XPath) and ALFA.
 - Composite (hybrid) and SLH-DSA certificates; indirect CRLs.

@@ -72,6 +72,9 @@ can't send them elsewhere:
   Windows, `webauthn_register` and `webauthn_login` show Windows' own
   security-key dialog instead, so the server must run in your desktop
   session.
+- **Shared Signals listeners.** `ssf_receive` and `ssf_transmit` listen on
+  localhost and wait, for up to `wait` seconds, for your transmitter or
+  receiver to connect.
 - **Deleting a passkey.** `fido_credential_delete` is a dry run unless
   `confirm` is set, and over MCP it needs both `confirm` and the key's PIN
   in the call: a PIN from the environment lists passkeys but never deletes

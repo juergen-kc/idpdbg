@@ -14,6 +14,25 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Added
+- `ssf transmit`: idpdbg as a Shared Signals transmitter, to test a
+  receiver. On https://localhost it serves the configuration (SSF 1.0),
+  RS256 keys, stream management, status, subjects, verification and a
+  poll endpoint, and pushes to the receiver's https endpoint. After the
+  receiver verifies its stream it sends the CAEP events asked for, and
+  with `--tamper` SETs with a bad signature, an unknown key, a wrong issuer
+  or a wrong audience. It reports what the receiver did: configuration and
+  keys fetched, the token only in the Authorization header, valid stream
+  requests, verification requested, every good SET acknowledged, every
+  broken one refused with the RFC 8935 error code that fits.
+- `--caep-interop` on `ssf discover`, `poll`, `receive` and `set` judges a
+  transmitter against the CAEP Interoperability Profile 1.0: `spec_version`
+  1_0 or later, the status and verification endpoints, OAuth in
+  `authorization_schemes`, RS256 with keys of 2048 bits or more, one event
+  per SET, email or iss_sub subjects, and a non-empty `reason_admin`.
+- CI runs SSFgo's receiver, held to the profile, against `ssf transmit` by
+  poll and by push.
+
 ## [0.35.1] - 2026-11-30
 
 ### Changed

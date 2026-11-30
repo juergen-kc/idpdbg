@@ -28,7 +28,7 @@ Every operation runs as `idpdbg <group> <operation> [--param value ...]` and as 
 | [yubico](yubico.md) — Yubico OTP | [`otp`](yubico.md#yubico-otp) |
 | [spiffe](spiffe.md) — SPIFFE workload identity | [`id`](spiffe.md#spiffe-id), [`svid`](spiffe.md#spiffe-svid), [`bundle`](spiffe.md#spiffe-bundle), [`fetch`](spiffe.md#spiffe-fetch) |
 | [spire](spire.md) — SPIRE Server API | [`info`](spire.md#spire-info), [`bundles`](spire.md#spire-bundles), [`entries`](spire.md#spire-entries), [`agents`](spire.md#spire-agents), [`mint`](spire.md#spire-mint), [`entry_create`](spire.md#spire-entry_create), [`entry_delete`](spire.md#spire-entry_delete), [`join_token`](spire.md#spire-join_token) |
-| [ssf](ssf.md) — Shared Signals (CAEP, RISC) | [`discover`](ssf.md#ssf-discover), [`stream`](ssf.md#ssf-stream), [`poll`](ssf.md#ssf-poll), [`receive`](ssf.md#ssf-receive), [`set`](ssf.md#ssf-set) |
+| [ssf](ssf.md) — Shared Signals (CAEP, RISC) | [`discover`](ssf.md#ssf-discover), [`stream`](ssf.md#ssf-stream), [`poll`](ssf.md#ssf-poll), [`receive`](ssf.md#ssf-receive), [`set`](ssf.md#ssf-set), [`transmit`](ssf.md#ssf-transmit) |
 | [gnap](gnap.md) — GNAP | [`grant`](gnap.md#gnap-grant), [`continue`](gnap.md#gnap-continue), [`rotate`](gnap.md#gnap-rotate), [`revoke`](gnap.md#gnap-revoke) |
 | [vci](vci.md) — OpenID for Verifiable Credential Issuance | [`metadata`](vci.md#vci-metadata), [`issue`](vci.md#vci-issue) |
 | [vp](vp.md) — OpenID for Verifiable Presentations | [`request`](vp.md#vp-request), [`present`](vp.md#vp-present) |
@@ -71,6 +71,7 @@ A secret parameter falls back to the environment variable `IDPDBG_` plus its nam
 - `--uri` → `IDPDBG_URI`
 - `--aes-key` → `IDPDBG_AES_KEY`
 - `--ssf-token` → `IDPDBG_SSF_TOKEN`
+- `--receiver-token` → `IDPDBG_RECEIVER_TOKEN`
 - `--continue-token` → `IDPDBG_CONTINUE_TOKEN`
 - `--token` → `IDPDBG_TOKEN`
 - `--tx-code` → `IDPDBG_TX_CODE`

@@ -105,6 +105,9 @@ explicitly is always used as given.
   or ciphertext and only use idpdbg's own test values, and the test
   signature is not returned. From the CLI any data may be signed or
   decrypted.
+- `ssf transmit` serves only on localhost. Over MCP it pushes events only to
+  a loopback push endpoint, so a receiver cannot make idpdbg post to other
+  hosts; it refuses push endpoints that are not https.
 - `--report` is a command-line flag, not a tool parameter, so an MCP caller
   can't write an HTML report to disk. The CLI writes it to a new file readable
   only by you (replacing a link rather than writing through it), since it can

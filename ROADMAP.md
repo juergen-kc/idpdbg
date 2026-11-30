@@ -46,9 +46,6 @@ Legacy or niche: planned when someone needs them.
   Go's standard library supports them
 - The Digital Credentials API: it is a browser API, so idpdbg could at most
   build and check the verifier's side
-- Shared Signals as a transmitter, to test receivers (push events to their
-  endpoint, serve events for them to poll); and judging a transmitter
-  against the CAEP Interoperability Profile, as `--fapi` does for FAPI 2.0
 - OpenPGP cards whose PINs are hashed with a KDF (DO F9)
 - ML-DSA keys in COSE for the software authenticator (passkeys), once
   relying parties accept them

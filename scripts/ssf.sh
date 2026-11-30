@@ -1,7 +1,10 @@
 #!/bin/sh
 # Start the Shared Signals transmitter the interop tests use
-# (interop_ssf_test.go): SSFgo's conformance transmitter, an independent
-# SSF 1.0 / CAEP implementation, pinned in testdata/ssf/go.mod. It keeps
+# (interop_ssf_test.go), and build the receiver they run against idpdbg's
+# own ssf transmit (testdata/ssf/receiver, SSFgo's receiver held to the CAEP
+# Interoperability Profile). The transmitter is SSFgo's conformance
+# transmitter, an independent SSF 1.0 / CAEP implementation, pinned in
+# testdata/ssf/go.mod. It keeps
 # everything in memory, generates its signing keys at startup, and emits a
 # session-revoked, a credential-change and a device-compliance-change event
 # two seconds after a verification request.
@@ -29,7 +32,7 @@ fi
 
 rm -rf "$RUN"
 mkdir -p "$RUN"
-(cd testdata/ssf && go build -o "$RUN/transmitter" github.com/idfoundry/ssfgo/cmd/conformance-transmitter)
+(cd testdata/ssf && go build -o "$RUN/transmitter" github.com/idfoundry/ssfgo/cmd/conformance-transmitter && go build -o "$RUN/receiver" ./receiver)
 
 go run . pki ca --levels 1 --dns-names localhost --ip-addresses 127.0.0.1 >"$RUN/ca.json"
 python3 - "$RUN" <<'EOF'

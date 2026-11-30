@@ -268,7 +268,12 @@ func runSSFDiscover(c *Ctx) (M, error) {
 				ds = append(ds, describeJWK(k))
 			}
 			out["jwks"] = ds
+			if c.Bool("caep_interop") {
+				caepInteropMetadata(&cs, cfg, keys)
+			}
 		}
+	} else if c.Bool("caep_interop") {
+		caepInteropMetadata(&cs, cfg, nil)
 	}
 	out["checks"] = cs
 	return out, nil
@@ -492,6 +497,9 @@ func runSSFPoll(c *Ctx) (M, error) {
 	for jti, tok := range sets {
 		var sc Checks
 		d := checkSET(&sc, str(tok), keys, direct, c.Str("issuer"), c.Str("audience"))
+		if c.Bool("caep_interop") {
+			caepInteropSET(&sc, str(tok), keys)
+		}
 		if d != nil {
 			if cl, _ := d["claims"].(M); cl != nil {
 				sc.ok(str(cl["jti"]) == jti, "jti matches its key in sets", "", "RFC 8936 §2.4")
@@ -604,6 +612,9 @@ loop:
 			var sc Checks
 			sc.ok(strings.HasPrefix(a.ctype, "application/secevent+jwt"), "Content-Type is application/secevent+jwt", a.ctype, "RFC 8935 §2")
 			d := checkSET(&sc, a.token, keys, direct, c.Str("issuer"), c.Str("audience"))
+			if c.Bool("caep_interop") {
+				caepInteropSET(&sc, a.token, keys)
+			}
 			if d != nil {
 				if cl, _ := d["claims"].(M); cl != nil {
 					if ev, _ := cl["events"].(map[string]any)[ssfEvBase+"verification"].(map[string]any); ev != nil {
@@ -653,13 +664,14 @@ func init() {
 		{Name: "jwks", Type: "string", Path: true, Desc: "Transmitter JWKS instead of discovery"},
 		{Name: "pem", Type: "string", Path: true, Desc: "Transmitter public key (PEM) instead of discovery"},
 		{Name: "audience", Type: "string", Desc: "Audience the SETs must carry (this receiver)"},
+		{Name: "caep_interop", Type: "bool", Desc: "Also judge every SET against the CAEP Interoperability Profile 1.0 (RS256 with a 2048+ bit key, one event per SET, email or iss_sub subjects, reason_admin)"},
 	}
 	join := joinParams
 	register(
 		&Op{
 			Name:    "ssf.discover",
 			Summary: "Read a Shared Signals transmitter's configuration (/.well-known/ssf-configuration) and JWKS, and check the required metadata, delivery methods and endpoints.",
-			Params:  []Param{{Name: "issuer", Type: "string", Required: true, Desc: "Transmitter issuer URL"}},
+			Params:  []Param{{Name: "issuer", Type: "string", Required: true, Desc: "Transmitter issuer URL"}, {Name: "caep_interop", Type: "bool", Desc: "Also judge against the CAEP Interoperability Profile 1.0 (metadata, RS256 keys of 2048+ bits, one event per SET, email or iss_sub subjects, reason_admin)"}},
 			Run:     runSSFDiscover,
 		},
 		&Op{
@@ -723,6 +735,9 @@ func init() {
 				}
 				var cs Checks
 				out := checkSET(&cs, c.Str("token"), keys, direct, c.Str("issuer"), c.Str("audience"))
+				if c.Bool("caep_interop") {
+					caepInteropSET(&cs, c.Str("token"), keys)
+				}
 				if out == nil {
 					out = M{}
 				}
