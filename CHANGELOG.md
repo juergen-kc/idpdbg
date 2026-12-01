@@ -14,6 +14,28 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Added
+- OpenID4VP over the browser's Digital Credentials API (OpenID4VP 1.0
+  Appendix A):
+  - `vp dc_request` builds a request for `navigator.credentials.get` as a
+    verifier: `openid4vp-v1-unsigned`, or `openid4vp-v1-signed` with the
+    verifier's certificate (x509_san_dns or x509_hash) and
+    `expected_origins`; `dc_api`, or `dc_api.jwt` with a fresh encryption
+    key. It returns the page's JavaScript call and a `verifier_state` for
+    checking the answer.
+  - `vp dc_response` checks what the page got back: decrypts a
+    `dc_api.jwt` answer, checks the vp_token answers the request's
+    credential queries, and verifies every presentation bound to the page's
+    origin and the nonce (an SD-JWT VC's KB-JWT with aud `origin:<origin>`,
+    an mdoc's device signature over the OpenID4VPDCAPIHandover
+    SessionTranscript) and the issuer's signature. A presentation without
+    that proof of possession fails, since it could have been copied from
+    elsewhere.
+  - `vp request` and `vp present` take a DC API request with `origin`: the
+    wallet checks the protocol, `expected_origins` (a signed request
+    replayed from another site is refused) and the response mode, binds the
+    presentation to the origin, and returns the answer the page would get.
+
 ## [0.41.0] - 2026-12-01
 
 ### Added

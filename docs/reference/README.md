@@ -31,7 +31,7 @@ Every operation runs as `idpdbg <group> <operation> [--param value ...]` and as 
 | [ssf](ssf.md) — Shared Signals (CAEP, RISC) | [`discover`](ssf.md#ssf-discover), [`stream`](ssf.md#ssf-stream), [`poll`](ssf.md#ssf-poll), [`receive`](ssf.md#ssf-receive), [`set`](ssf.md#ssf-set), [`transmit`](ssf.md#ssf-transmit) |
 | [gnap](gnap.md) — GNAP | [`grant`](gnap.md#gnap-grant), [`continue`](gnap.md#gnap-continue), [`rotate`](gnap.md#gnap-rotate), [`revoke`](gnap.md#gnap-revoke) |
 | [vci](vci.md) — OpenID for Verifiable Credential Issuance | [`metadata`](vci.md#vci-metadata), [`issue`](vci.md#vci-issue) |
-| [vp](vp.md) — OpenID for Verifiable Presentations | [`request`](vp.md#vp-request), [`present`](vp.md#vp-present) |
+| [vp](vp.md) — OpenID for Verifiable Presentations | [`request`](vp.md#vp-request), [`present`](vp.md#vp-present), [`dc_request`](vp.md#vp-dc_request), [`dc_response`](vp.md#vp-dc_response) |
 | [xacml](xacml.md) — XACML 3.0 policies | [`evaluate`](xacml.md#xacml-evaluate) |
 | [tools](tools.md) — Encoding and hashing | [`encode`](tools.md#tools-encode), [`decode`](tools.md#tools-decode), [`hash`](tools.md#tools-hash) |
 
@@ -75,6 +75,7 @@ A secret parameter falls back to the environment variable `IDPDBG_` plus its nam
 - `--continue-token` → `IDPDBG_CONTINUE_TOKEN`
 - `--token` → `IDPDBG_TOKEN`
 - `--tx-code` → `IDPDBG_TX_CODE`
+- `--verifier-state` → `IDPDBG_VERIFIER_STATE`
 - `--hmac-key` → `IDPDBG_HMAC_KEY`
 
 ## Operations that change data

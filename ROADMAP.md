@@ -39,8 +39,6 @@ Legacy or niche: planned when someone needs them.
 - XACML attribute selectors (XPath) and ALFA
 - Composite (hybrid ML-DSA plus classical) and SLH-DSA certificates, once
   Go's standard library supports them
-- The Digital Credentials API: it is a browser API, so idpdbg could at most
-  build and check the verifier's side
 - OpenPGP cards whose PINs are hashed with a KDF (DO F9)
 - ML-DSA keys in COSE for the software authenticator (passkeys), once
   relying parties accept them

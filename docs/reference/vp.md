@@ -12,23 +12,66 @@ MCP tool: `vp_request`.
 
 | Parameter | Type | Description |
 |---|---|---|
-| `--request` | string | openid4vp:// (or https) request URL, or a request object JWT. **Required.** CLI: `@path` reads a file, `-` reads stdin. |
+| `--request` | string | openid4vp:// (or https) request URL, a request object JWT, or a Digital Credentials API request (JSON, e.g. from vp dc_request). **Required.** CLI: `@path` reads a file, `-` reads stdin. |
+| `--origin` | string | With a Digital Credentials API request: the origin the browser passes to the wallet. |
 | `--trust-anchors` | string | PEM roots for verifier certificates. May be a file path (CLI or profile only). |
 
 Plus the [common parameters](README.md#common-parameters).
 
 ## vp present
 
-Answer an OID4VP request as a wallet, with an SD-JWT VC or an mdoc: check the request, pick the credential query it matches, disclose only the requested claims or data elements, and bind the presentation to this verifier and nonce: a KB-JWT for an SD-JWT VC, a device signature over the OID4VP SessionTranscript in a DeviceResponse for an mdoc (checked locally as the verifier will). Sends the vp_token by direct_post, or encrypted with direct_post.jwt. Sends personal data to the verifier.
+Answer an OID4VP request as a wallet, with an SD-JWT VC or an mdoc: check the request, pick the credential query it matches, disclose only the requested claims or data elements, and bind the presentation to this verifier and nonce: a KB-JWT for an SD-JWT VC, a device signature over the OID4VP SessionTranscript in a DeviceResponse for an mdoc (checked locally as the verifier will). Sends the vp_token by direct_post, or encrypted with direct_post.jwt; over the Digital Credentials API (a JSON request with origin) it binds the presentation to the origin and returns the answer the page would get. Sends personal data to the verifier.
 
 MCP tool: `vp_present`. **Changes data at the remote system.**
 
 | Parameter | Type | Description |
 |---|---|---|
-| `--request` | string | openid4vp:// (or https) request URL, or a request object JWT. **Required.** CLI: `@path` reads a file, `-` reads stdin. |
+| `--request` | string | openid4vp:// (or https) request URL, a request object JWT, or a Digital Credentials API request (JSON, e.g. from vp dc_request). **Required.** CLI: `@path` reads a file, `-` reads stdin. |
+| `--origin` | string | With a Digital Credentials API request: the origin the browser passes to the wallet. |
 | `--credential` | string | The issued credential, e.g. from vci issue: an SD-JWT VC (issuer-jwt~disclosures~) or an mdoc (IssuerSigned, base64url). **Required.** CLI: `@path` reads a file, `-` reads stdin. |
 | `--holder-key` | string | The holder private key the credential is bound to (PEM or JWK): the cnf key of an SD-JWT VC, the device key of an mdoc. May be a file path (CLI or profile only). Over MCP it must be passed in the call, never taken from a profile or the environment. |
 | `--trust-anchors` | string | PEM roots for verifier certificates. May be a file path (CLI or profile only). |
 | `--force` | bool | Send even if the request failed checks. |
+
+Plus the [common parameters](README.md#common-parameters).
+
+## vp dc_request
+
+Build an OpenID4VP request for the browser's Digital Credentials API (OpenID4VP 1.0 Appendix A) as a verifier: unsigned, or signed with the verifier's certificate (x509_san_dns or x509_hash) and expected_origins; dc_api, or dc_api.jwt with a fresh encryption key. Returns the request, the navigator.credentials.get call for the page, and verifier_state (nonce, origins, the decryption key) for checking the answer with vp dc_response.
+
+MCP tool: `vp_dc_request`.
+
+| Parameter | Type | Description |
+|---|---|---|
+| `--origin` | list | Origin(s) of the verifier's page, e.g. https://verifier.example; with signed they become expected_origins. **Required.** |
+| `--dcql-query` | string | The DCQL query (JSON); or use vct or doc_type with claims. CLI: `@path` reads a file, `-` reads stdin. |
+| `--vct` | list | SD-JWT VC types to ask for, e.g. urn:eudi:pid:1. |
+| `--doc-type` | string | mdoc docType to ask for, e.g. org.iso.18013.5.1.mDL. |
+| `--claims` | list | Claims to ask for: paths like address.locality for an SD-JWT VC, namespace/element for an mdoc. |
+| `--response-mode` | string | dc_api.jwt has the wallet encrypt its answer. Default `dc_api`. One of `dc_api`, `dc_api.jwt`. |
+| `--signed` | bool | Sign the request (openid4vp-v1-signed), so the wallet can authenticate the verifier beyond its origin. |
+| `--client-id` | string | With signed: the client identifier, e.g. x509_san_dns:verifier.example; default from request_cert's DNS name. |
+| `--request-key` | string | With signed: the verifier's private key (PEM). May be a file path (CLI or profile only). Over MCP it must be passed in the call, never taken from a profile or the environment. |
+| `--request-cert` | string | With signed: the verifier's certificate chain (PEM), sent as x5c. May be a file path (CLI or profile only). |
+
+Plus the [common parameters](README.md#common-parameters).
+
+## vp dc_response
+
+Check a wallet's answer to a Digital Credentials API request as the verifier: decrypt a dc_api.jwt response, check the vp_token answers the request's credential queries, and verify each presentation bound to the page's origin and the nonce: an SD-JWT VC's KB-JWT (aud origin:&lt;origin&gt;), an mdoc's device signature over the OpenID4VPDCAPIHandover SessionTranscript, and the issuer's signature.
+
+MCP tool: `vp_dc_response`.
+
+| Parameter | Type | Description |
+|---|---|---|
+| `--response` | string | What navigator.credentials.get returned: credential.data (or the whole credential) as JSON. **Required.** CLI: `@path` reads a file, `-` reads stdin. |
+| `--verifier-state` | string | verifier_state from vp dc_request: nonce, origins, credential query ids and the decryption key. Secret: falls back to `IDPDBG_VERIFIER_STATE`, redacted in traces. CLI: `@path` reads a file, `-` reads stdin. Over MCP it must be passed in the call, never taken from a profile or the environment. |
+| `--origin` | string | The page's origin, if not the one in verifier_state. |
+| `--nonce` | string | The request's nonce, if not from verifier_state. |
+| `--encryption-key` | string | For dc_api.jwt: the verifier's private JWK, if not from verifier_state. May be a file path (CLI or profile only). Over MCP it must be passed in the call, never taken from a profile or the environment. |
+| `--issuer` | string | SD-JWT VC: trusted issuer (keys from its metadata). |
+| `--jwks` | string | SD-JWT VC: issuer JWKS. May be a file path (CLI or profile only). |
+| `--pem` | string | SD-JWT VC: issuer public key or certificate (PEM). May be a file path (CLI or profile only). |
+| `--trust-anchors` | string | mdoc: IACA certificates (PEM) the document signer must chain to. May be a file path (CLI or profile only). |
 
 Plus the [common parameters](README.md#common-parameters).

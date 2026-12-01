@@ -560,10 +560,22 @@ type vpRequest struct {
 	ClientID string
 	Prefix   string
 	Raw      string
+	Origin   string // over the Digital Credentials API: the page's origin
+	Audience string // what presentations are bound to: the client_id, or origin:<origin>
+}
+
+func (r *vpRequest) aud() string {
+	if r.Audience != "" {
+		return r.Audience
+	}
+	return r.ClientID
 }
 
 func runVPRequestCore(c *Ctx, cs *Checks) (*vpRequest, error) {
 	in := strings.TrimSpace(c.Str("request"))
+	if strings.HasPrefix(in, "{") {
+		return dcRequestCore(c, cs, in)
+	}
 	r := &vpRequest{}
 	queryClientID := ""
 	var jwtStr string
@@ -933,7 +945,7 @@ func presentSDJWT(c *Ctx, cs *Checks, out M, r *vpRequest, cred string) ([]byte,
 		return nil, nil
 	}
 	salg, _ := signerAlg(hk, "")
-	kb, err := signJWS(hk, salg, M{"typ": "kb+jwt"}, M{"iat": time.Now().Unix(), "aud": r.ClientID, "nonce": str(r.Claims["nonce"]), "sd_hash": sdDigest(alg, presentation)})
+	kb, err := signJWS(hk, salg, M{"typ": "kb+jwt"}, M{"iat": time.Now().Unix(), "aud": r.aud(), "nonce": str(r.Claims["nonce"]), "sd_hash": sdDigest(alg, presentation)})
 	if err != nil {
 		return nil, err
 	}
@@ -989,6 +1001,30 @@ func vpRespond(c *Ctx, cs *Checks, out M, r *vpRequest, vpToken []byte) error {
 		}
 		form.Set("response", str(jw["token"]))
 		cs.add("response encrypted", "pass", "ECDH-ES/"+enc+" to verifier key "+str(ek["kid"]), vpRef+" §8.3")
+	case "dc_api", "dc_api.jwt":
+		data := M{"vp_token": json.RawMessage(vpToken)}
+		if mode == "dc_api.jwt" {
+			cm, _ := r.Claims["client_metadata"].(map[string]any)
+			ek := vpEncryptionKey(r)
+			if !cs.ok(ek != nil, "verifier encryption key in client_metadata.jwks", "", vpRef+" §8.3") {
+				return nil
+			}
+			enc := "A128GCM"
+			if l, ok := cm["encrypted_response_enc_values_supported"].([]any); ok && len(l) > 0 {
+				enc = str(l[0])
+			}
+			kj, _ := json.Marshal(ek)
+			payload, _ := json.Marshal(data)
+			jw, err := runJWEEncrypt(c.sub(M{"alg": "ECDH-ES", "enc": enc, "key": string(kj), "payload": string(payload), "kid": str(ek["kid"]), "iat_now": false}))
+			if err != nil {
+				return fmt.Errorf("encrypting the response: %w", err)
+			}
+			data = M{"response": str(jw["token"])}
+			cs.add("response encrypted", "pass", "ECDH-ES/"+enc+" to verifier key "+str(ek["kid"]), vpRef+" §8.3")
+		}
+		out["dc_api_response"] = data
+		cs.add("response delivery", "info", "over the Digital Credentials API the wallet hands this to the browser, which returns it to the page as credential.data (dc_api_response); check it with vp dc_response", dcRef+".4")
+		return nil
 	default:
 		cs.add("response delivery", "info", "response_mode "+mode+" returns through the browser; the vp_token is in this result for you to deliver", vpRef+" §8")
 		return nil
@@ -1041,7 +1077,8 @@ func init() {
 			Name:    "vp.request",
 			Summary: "Check an OID4VP authorization request as a wallet would: fetch the request object, verify its signature for the client identifier prefix (x509_san_dns, x509_hash, redirect_uri, pre-registered), and check response type, nonce, response mode and URI, and the DCQL query, which is summarised.",
 			Params: []Param{
-				{Name: "request", Type: "string", Required: true, File: true, Desc: "openid4vp:// (or https) request URL, or a request object JWT"},
+				{Name: "request", Type: "string", Required: true, File: true, Desc: "openid4vp:// (or https) request URL, a request object JWT, or a Digital Credentials API request (JSON, e.g. from vp dc_request)"},
+				{Name: "origin", Type: "string", Desc: "With a Digital Credentials API request: the origin the browser passes to the wallet"},
 				{Name: "trust_anchors", Type: "string", Path: true, Desc: "PEM roots for verifier certificates"}},
 			Run: runVPRequest,
 		},
@@ -1049,9 +1086,10 @@ func init() {
 			Name:     "vp.present",
 			Mutating: true,
 			Summary: "Answer an OID4VP request as a wallet, with an SD-JWT VC or an mdoc: check the request, pick the credential query it matches, disclose only the requested claims or data elements, and bind the presentation to this verifier and nonce: a KB-JWT for an SD-JWT VC, a device signature over the OID4VP SessionTranscript in a DeviceResponse for an mdoc (checked locally as the verifier will). " +
-				"Sends the vp_token by direct_post, or encrypted with direct_post.jwt. Sends personal data to the verifier.",
+				"Sends the vp_token by direct_post, or encrypted with direct_post.jwt; over the Digital Credentials API (a JSON request with origin) it binds the presentation to the origin and returns the answer the page would get. Sends personal data to the verifier.",
 			Params: []Param{
-				{Name: "request", Type: "string", Required: true, File: true, Desc: "openid4vp:// (or https) request URL, or a request object JWT"},
+				{Name: "request", Type: "string", Required: true, File: true, Desc: "openid4vp:// (or https) request URL, a request object JWT, or a Digital Credentials API request (JSON, e.g. from vp dc_request)"},
+				{Name: "origin", Type: "string", Desc: "With a Digital Credentials API request: the origin the browser passes to the wallet"},
 				{Name: "credential", Type: "string", Required: true, File: true, Desc: "The issued credential, e.g. from vci issue: an SD-JWT VC (issuer-jwt~disclosures~) or an mdoc (IssuerSigned, base64url)"},
 				{Name: "holder_key", Type: "string", Path: true, Explicit: true, Desc: "The holder private key the credential is bound to (PEM or JWK): the cnf key of an SD-JWT VC, the device key of an mdoc"},
 				{Name: "trust_anchors", Type: "string", Path: true, Desc: "PEM roots for verifier certificates"},

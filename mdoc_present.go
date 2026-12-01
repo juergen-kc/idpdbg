@@ -180,6 +180,11 @@ func presentMdoc(c *Ctx, cs *Checks, out M, r *vpRequest, cred string) ([]byte, 
 		}
 	}
 	transcript := oid4vpSessionTranscript(r.ClientID, str(r.Claims["nonce"]), thumb, responseURI)
+	handover := "OpenID4VPHandover for " + r.ClientID
+	if r.Origin != "" {
+		transcript = dcapiSessionTranscript(r.Origin, str(r.Claims["nonce"]), dcEncryptionThumb(r))
+		handover = "OpenID4VPDCAPIHandover for " + r.Origin
+	}
 	nsBytes := cborTag{Num: 24, V: cborEncode(map[any]any{})}
 	dab := deviceAuthenticationBytes(transcript, docType, cborEncode(nsBytes))
 	alg, h := int64(-7), crypto.SHA256
@@ -208,7 +213,7 @@ func presentMdoc(c *Ctx, cs *Checks, out M, r *vpRequest, cred string) ([]byte, 
 		"issuerSigned": map[any]any{"nameSpaces": sel, "issuerAuth": is["issuerAuth"]},
 		"deviceSigned": map[any]any{"nameSpaces": nsBytes, "deviceAuth": map[any]any{"deviceSignature": []any{protected, map[any]any{}, nil, sig}}}}
 	resp := cborEncode(map[any]any{"version": "1.0", "documents": []any{doc}, "status": int64(0)})
-	cs.add("device signature over the OID4VP session", "pass", "SessionTranscript with OpenID4VPHandover for "+r.ClientID, vpRef+" Appendix B.2.6.1")
+	cs.add("device signature over the OID4VP session", "pass", "SessionTranscript with "+handover, vpRef+" Appendix B.2.6")
 
 	// Check our own work as a verifier would.
 	a, err := runMdocDecode(c.sub(M{"credential": b64url(resp), "session_transcript": b64url(transcript), "leeway": 60, "timeout": c.Int("timeout")}))

@@ -166,7 +166,11 @@ Compared with the upstream debugger, this version leaves out:
 
 - SAML 1.1 browser profiles; WS-Trust renew and cancel, and
   proof-of-possession keys.
-- The Digital Credentials API.
+- A browser calling the Digital Credentials API: requests from
+  `vp dc_request` are answered by idpdbg's own wallet (`vp present` with
+  `origin`) and checked with `vp dc_response`, and the mdoc handover is
+  checked against the example in OpenID4VP 1.0 Appendix B.2.6.2, but no
+  browser or third-party wallet takes part.
 - For the software authenticator, ML-DSA keys in COSE (passkeys). Its TPM,
   Android Key and Apple attestation is tested against go-webauthn (which
   verifies TPM attestation in full, and rejects Android Key and Apple for
