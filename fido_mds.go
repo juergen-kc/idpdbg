@@ -205,7 +205,7 @@ func loadMDS(c *Ctx, cs *Checks, refresh bool) (*mdsBlob, M, error) {
 		blob = b
 		info["source"] = fmt.Sprintf("downloaded from %s (%d bytes)", from, len(raw))
 		for i := 0; i+1 < len(b.chain); i++ {
-			fetchCRLs(c, cs, "metadata signer "+b.chain[i].Subject.CommonName+": ", b.chain[i], b.chain[i+1], false)
+			fetchCRLs(c, cs, "metadata signer "+b.chain[i].Subject.CommonName+": ", b.chain[i], b.chain[i+1], false, nil)
 		}
 		if path != "" {
 			if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {

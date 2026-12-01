@@ -372,10 +372,8 @@ func applyDelta(cs *Checks, prefix string, delta, base *x509.RevocationList, cer
 	}
 	cs.add(p+"applies to this base CRL", "pass", detail, "RFC 5280 §5.2.3, §5.2.4")
 	d["applied"] = true
-	for _, r := range delta.RevokedCertificateEntries {
-		if r.SerialNumber.Cmp(cert.SerialNumber) != 0 {
-			continue
-		}
+	entries, _ := crlEntriesFor(delta, cert)
+	for _, r := range entries {
 		if r.ReasonCode == 8 { // removeFromCRL
 			d["cert_status"] = "removed"
 			if out["cert_status"] == "revoked" && out["revocation_reason"] == revocationReasons[6] {
@@ -462,13 +460,15 @@ func deltaUnusable(cs *Checks, prefix string, out M) {
 
 // checkCRLWithDelta checks a base CRL and, where it leaves the certificate
 // good or on hold, applies the delta CRL.
-func checkCRLWithDelta(c *Ctx, cs *Checks, prefix string, l *x509.RevocationList, cert, issuer *x509.Certificate, from string, allowPrivate bool) M {
-	out := checkCRL(cs, prefix, l, cert, issuer, from)
-	if crlBigNumber(l, oidDeltaCRLIndicator) != nil {
+func checkCRLWithDelta(c *Ctx, cs *Checks, prefix string, l *x509.RevocationList, cert, issuer *x509.Certificate, from string, allowPrivate bool, crlIssuers []*x509.Certificate) M {
+	out, signer := checkCRL(cs, prefix, l, cert, issuer, from, crlIssuers)
+	if crlBigNumber(l, oidDeltaCRLIndicator) != nil || signer == nil {
 		return out
 	}
+	// A delta CRL comes from the same issuer as its base: for an indirect
+	// CRL, the CRL issuer.
 	if out["cert_status"] == "good" || (out["cert_status"] == "revoked" && out["revocation_reason"] == revocationReasons[6]) {
-		fetchAndApplyDelta(c, cs, prefix, l, cert, issuer, out, allowPrivate)
+		fetchAndApplyDelta(c, cs, prefix, l, cert, signer, out, allowPrivate)
 	}
 	return out
 }

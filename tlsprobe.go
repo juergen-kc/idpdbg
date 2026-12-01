@@ -326,7 +326,7 @@ func runTLSProbe(c *Ctx) (M, error) {
 					}
 				}
 				if c.Bool("crl") {
-					out["crl"] = fetchCRLs(c, &ocspCS, "leaf ", leaf, issuer, c.Bool("allow_private_urls"))
+					out["crl"] = fetchCRLs(c, &ocspCS, "leaf ", leaf, issuer, c.Bool("allow_private_urls"), nil)
 				}
 			}
 			cs = append(cs, ocspCS...)

@@ -14,6 +14,19 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Added
+- `pki crl` checks indirect CRLs, which a separate CRL issuer signs for
+  several CAs (RFC 5280 §5.2.5, §5.3.3, §6.3.3): the certificate's
+  distribution point must name that issuer as cRLIssuer, the CRL is
+  verified with the CRL issuer's certificate (`--crl-issuer`, or from the
+  chain), whose issuance within the certificate's PKI is checked, and
+  entries count only under the issuer the last certificateIssuer named. A
+  delta CRL is verified with the same signer. Before, an indirect CRL was
+  only flagged as "not evaluated", and an entry of another CA with the same
+  serial number counted as a revocation.
+- `pki crl` flags certificateIssuer entries on a CRL that is not marked
+  indirect.
+
 ## [0.40.0] - 2026-12-01
 
 ### Added

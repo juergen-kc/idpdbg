@@ -2,6 +2,8 @@ package main
 
 import (
 	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -245,4 +247,115 @@ func TestParseIDP(t *testing.T) {
 	if _, err := parseIDP([]byte{0x04, 0x00}); err == nil {
 		t.Error("non-SEQUENCE accepted")
 	}
+}
+
+// An indirect CRL: a separate CRL issuer signs one CRL for several CAs, and
+// each entry belongs to the issuer the last certificateIssuer named.
+func TestIndirectCRL(t *testing.T) {
+	now := time.Now()
+	key := func() *ecdsa.PrivateKey { k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader); return k }
+	ca := func(cn string, serial int64, parent *x509.Certificate, parentKey *ecdsa.PrivateKey) (*x509.Certificate, *ecdsa.PrivateKey) {
+		k := key()
+		tpl := &x509.Certificate{SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: cn}, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(24 * time.Hour),
+			IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign}
+		if parent == nil {
+			parent, parentKey = tpl, k
+		}
+		return mkCert(t, tpl, parent, &k.PublicKey, parentKey), k
+	}
+	root, rootKey := ca("Root", 1, nil, nil)
+	issuing, issuingKey := ca("Issuing CA", 2, root, rootKey)
+	other, _ := ca("Other CA", 3, root, rootKey)
+	crlIssuer, crlKey := ca("CRL Issuer", 4, root, rootKey)
+
+	mk := func(v asn1.RawValue) []byte { b, _ := asn1.Marshal(v); return b }
+	dirName := func(c *x509.Certificate) []byte {
+		return mk(asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 4, IsCompound: true, Bytes: c.RawSubject})
+	}
+	const uri = "http://crl.example/indirect.crl"
+	dp := func(withIssuer bool) pkix.Extension {
+		gn := mk(asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 6, Bytes: []byte(uri)})
+		full := mk(asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 0, IsCompound: true, Bytes: gn})
+		body := mk(asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 0, IsCompound: true, Bytes: full})
+		if withIssuer {
+			body = append(body, mk(asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 2, IsCompound: true, Bytes: dirName(crlIssuer)})...)
+		}
+		point := mk(asn1.RawValue{Class: asn1.ClassUniversal, Tag: asn1.TagSequence, IsCompound: true, Bytes: body})
+		return pkix.Extension{Id: oidCRLDistributionPoints, Value: mk(asn1.RawValue{Class: asn1.ClassUniversal, Tag: asn1.TagSequence, IsCompound: true, Bytes: point})}
+	}
+	leaf := func(withIssuer bool) *x509.Certificate {
+		k := key()
+		return mkCert(t, &x509.Certificate{SerialNumber: big.NewInt(0x5151), Subject: pkix.Name{CommonName: "leaf"}, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
+			ExtraExtensions: []pkix.Extension{dp(withIssuer)}}, issuing, &k.PublicKey, issuingKey)
+	}
+	certIssuer := func(c *x509.Certificate) []pkix.Extension {
+		v := mk(asn1.RawValue{Class: asn1.ClassUniversal, Tag: asn1.TagSequence, IsCompound: true, Bytes: dirName(c)})
+		return []pkix.Extension{{Id: oidCertificateIssuer, Critical: true, Value: v}}
+	}
+	indirectIDP := func() pkix.Extension {
+		v := idpDER(uri, false, false)
+		var seq asn1.RawValue
+		asn1.Unmarshal(v, &seq)
+		body := append(seq.Bytes, mk(asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 4, Bytes: []byte{0xFF}})...)
+		return pkix.Extension{Id: oidIssuingDistributionPoint, Critical: true, Value: mk(asn1.RawValue{Class: asn1.ClassUniversal, Tag: asn1.TagSequence, IsCompound: true, Bytes: body})}
+	}
+	crl := func(revokeLeaf bool, signer *x509.Certificate, signerKey *ecdsa.PrivateKey, indirect bool) string {
+		e := func(serial int64, ext []pkix.Extension) x509.RevocationListEntry {
+			return x509.RevocationListEntry{SerialNumber: big.NewInt(serial), RevocationTime: now.Add(-time.Hour), ExtraExtensions: ext}
+		}
+		entries := []x509.RevocationListEntry{
+			e(0x5151, nil),             // the CRL issuer's own certificate with the leaf's serial
+			e(7, certIssuer(other)),    // from here on: Other CA's
+			e(0x5151, nil),             // Other CA's certificate with the leaf's serial
+			e(99, certIssuer(issuing)), // from here on: the leaf's issuer
+		}
+		if revokeLeaf {
+			entries = append(entries, e(0x5151, nil))
+		}
+		tpl := &x509.RevocationList{Number: big.NewInt(5), ThisUpdate: now.Add(-time.Hour), NextUpdate: now.Add(time.Hour), RevokedCertificateEntries: entries}
+		if indirect {
+			tpl.ExtraExtensions = []pkix.Extension{indirectIDP()}
+		}
+		der, err := x509.CreateRevocationList(rand.Reader, tpl, signer, signerKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Bytes: der}))
+	}
+	chain := func(c *x509.Certificate) string { return pemOf(c) + pemOf(issuing) + pemOf(root) }
+
+	// Entries of other issuers with the same serial do not revoke the leaf.
+	res := run(t, "pki.crl", M{"cert": chain(leaf(true)), "crl": crl(false, crlIssuer, crlKey, true), "crl_issuer": pemOf(crlIssuer)}, nil)
+	noFailures(t, res)
+	wantStatus(t, res, "certificate names this CRL's issuer (cRLIssuer in its distribution point)", "pass")
+	wantStatus(t, res, "CRL issuer's certificate is issued within the certificate's PKI", "pass")
+	wantStatus(t, res, "indirect CRL", "info")
+	if res["cert_status"] != "good" {
+		t.Errorf("not revoked, but: %v", res["cert_status"])
+	}
+	// Listed under its own issuer, it is revoked.
+	if r := run(t, "pki.crl", M{"cert": chain(leaf(true)), "crl": crl(true, crlIssuer, crlKey, true), "crl_issuer": pemOf(crlIssuer)}, nil); r["cert_status"] != "revoked" {
+		t.Errorf("revoked under its issuer, but: %v", r["cert_status"])
+	}
+	// The CRL issuer's certificate can come from the chain instead.
+	if r := run(t, "pki.crl", M{"cert": chain(leaf(true)) + pemOf(crlIssuer), "crl": crl(true, crlIssuer, crlKey, true)}, nil); r["cert_status"] != "revoked" {
+		t.Errorf("CRL issuer from the chain: %v", r["cert_status"])
+	}
+	// A certificate that does not name the CRL issuer is not covered by it.
+	r := run(t, "pki.crl", M{"cert": chain(leaf(false)), "crl": crl(false, crlIssuer, crlKey, true), "crl_issuer": pemOf(crlIssuer)}, nil)
+	wantStatus(t, r, "certificate names this CRL's issuer (cRLIssuer in its distribution point)", "fail")
+	if r["cert_status"] != "undetermined" {
+		t.Errorf("unnamed CRL issuer: %v", r["cert_status"])
+	}
+	// Without the CRL issuer's certificate the signature cannot be checked.
+	r = run(t, "pki.crl", M{"cert": chain(leaf(true)), "crl": crl(false, crlIssuer, crlKey, true)}, nil)
+	wantStatus(t, r, "CRL signature", "fail")
+	if r["cert_status"] != "undetermined" {
+		t.Errorf("no CRL issuer certificate: %v", r["cert_status"])
+	}
+	// A CRL from another issuer that is not marked indirect is refused, and
+	// certificateIssuer entries on a direct CRL are flagged.
+	wantStatus(t, run(t, "pki.crl", M{"cert": chain(leaf(true)), "crl": crl(false, crlIssuer, crlKey, false), "crl_issuer": pemOf(crlIssuer)}, nil),
+		"CRL issuer is the certificate's issuer", "fail")
+	wantStatus(t, run(t, "pki.crl", M{"cert": chain(leaf(true)), "crl": crl(false, issuing, issuingKey, false)}, nil), "certificateIssuer entries", "fail")
 }

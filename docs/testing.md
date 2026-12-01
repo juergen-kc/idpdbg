@@ -186,4 +186,8 @@ Compared with the upstream debugger, this version leaves out:
   re-sign its SVID under a CA the test bundle lacks), and upstream
   authorities. Both are tested against an emulated server.
 - XACML AttributeSelector (XPath) and ALFA.
-- Composite (hybrid) and SLH-DSA certificates; indirect CRLs.
+- Composite (hybrid) and SLH-DSA certificates.
+- Indirect CRLs against a real CA (none of the test servers issues them):
+  they are tested against CRLs idpdbg's tests build, on which OpenSSL's
+  `verify -extended_crl` reaches the same verdicts (good, revoked, and a
+  certificate that does not name the CRL issuer out of scope).

@@ -19,7 +19,86 @@ var (
 	oidIssuingDistributionPoint = asn1.ObjectIdentifier{2, 5, 29, 28}
 	oidDeltaCRLIndicator        = asn1.ObjectIdentifier{2, 5, 29, 27}
 	oidFreshestCRL              = asn1.ObjectIdentifier{2, 5, 29, 46}
+	oidCertificateIssuer        = asn1.ObjectIdentifier{2, 5, 29, 29}
+	oidCRLDistributionPoints    = asn1.ObjectIdentifier{2, 5, 29, 31}
 )
+
+// directoryNames returns the DER of every directoryName in GeneralNames
+// (the content of a SEQUENCE OF GeneralName).
+func directoryNames(b []byte) [][]byte {
+	var out [][]byte
+	for len(b) > 0 {
+		var gn asn1.RawValue
+		rest, err := asn1.Unmarshal(b, &gn)
+		if err != nil {
+			break
+		}
+		if gn.Class == asn1.ClassContextSpecific && gn.Tag == 4 {
+			out = append(out, gn.Bytes)
+		}
+		b = rest
+	}
+	return out
+}
+
+// crlIssuersOf returns, for each of the certificate's CRL distribution
+// points that names a cRLIssuer, the CRL issuers' names (DER) and the
+// point's URIs: the CAs that may sign an indirect CRL for it.
+func crlIssuersOf(cert *x509.Certificate) (names [][]byte, uris [][]string) {
+	for _, e := range cert.Extensions {
+		if !e.Id.Equal(oidCRLDistributionPoints) {
+			continue
+		}
+		type dpName struct {
+			FullName []asn1.RawValue `asn1:"optional,tag:0"`
+		}
+		type distPoint struct {
+			DistributionPoint dpName         `asn1:"optional,tag:0"`
+			Reasons           asn1.BitString `asn1:"optional,tag:1"`
+			CRLIssuer         asn1.RawValue  `asn1:"optional,tag:2"`
+		}
+		var dps []distPoint
+		if _, err := asn1.Unmarshal(e.Value, &dps); err != nil {
+			return nil, nil
+		}
+		for _, dp := range dps {
+			var u []string
+			for _, n := range dp.DistributionPoint.FullName {
+				if n.Class == asn1.ClassContextSpecific && n.Tag == 6 {
+					u = append(u, string(n.Bytes))
+				}
+			}
+			for _, dn := range directoryNames(dp.CRLIssuer.Bytes) {
+				names, uris = append(names, dn), append(uris, u)
+			}
+		}
+	}
+	return names, uris
+}
+
+// crlEntriesFor returns the entries of a CRL that revoke cert: same serial,
+// and, on an indirect CRL, issued by cert's issuer. An entry's
+// certificateIssuer extension names the issuer for it and every entry after
+// it; before the first one, the issuer is the CRL's (RFC 5280 §5.3.3).
+func crlEntriesFor(l *x509.RevocationList, cert *x509.Certificate) (match []x509.RevocationListEntry, namesIssuers bool) {
+	current := l.RawIssuer
+	for _, r := range l.RevokedCertificateEntries {
+		for _, e := range r.Extensions {
+			if e.Id.Equal(oidCertificateIssuer) {
+				var seq asn1.RawValue
+				if _, err := asn1.Unmarshal(e.Value, &seq); err == nil {
+					if dns := directoryNames(seq.Bytes); len(dns) > 0 {
+						current, namesIssuers = dns[0], true
+					}
+				}
+			}
+		}
+		if r.SerialNumber.Cmp(cert.SerialNumber) == 0 && bytes.Equal(current, cert.RawIssuer) {
+			match = append(match, r)
+		}
+	}
+	return match, namesIssuers
+}
 
 // issuingDistPoint is the decoded IDP extension: it scopes a CRL (a shard
 // of a partitioned CRL, or one for only CA or only end-entity certificates).
@@ -91,7 +170,12 @@ func parseCRLBytes(b []byte) (*x509.RevocationList, error) {
 
 // checkCRL validates one CRL for cert and reports whether cert is on it.
 // fetchedFrom is the URL it came from ("" for a supplied CRL).
-func checkCRL(cs *Checks, prefix string, l *x509.RevocationList, cert, issuer *x509.Certificate, fetchedFrom string) M {
+//
+// An indirect CRL (issuingDistributionPoint indirectCRL) may be signed by
+// another CA than cert's issuer, when cert's distribution point names it as
+// cRLIssuer; crlIssuers are candidates for that CA's certificate. The
+// certificate that signed the CRL is returned, for its delta CRL.
+func checkCRL(cs *Checks, prefix string, l *x509.RevocationList, cert, issuer *x509.Certificate, fetchedFrom string, crlIssuers []*x509.Certificate) (M, *x509.Certificate) {
 	out := M{"issuer": l.Issuer.String(), "this_update": l.ThisUpdate.UTC().Format(time.RFC3339), "entries": len(l.RevokedCertificateEntries)}
 	if fetchedFrom != "" {
 		out["url"] = fetchedFrom
@@ -100,24 +184,65 @@ func checkCRL(cs *Checks, prefix string, l *x509.RevocationList, cert, issuer *x
 		out["crl_number"] = l.Number.String()
 	}
 
-	// Who issued it, and is the signature good.
-	cs.ok(bytes.Equal(l.RawIssuer, cert.RawIssuer), prefix+"CRL issuer is the certificate's issuer", l.Issuer.String(), "RFC 5280 §6.3.3(b)(1)")
-	if err := l.CheckSignatureFrom(issuer); err != nil {
-		cs.add(prefix+"CRL signature", "fail", err.Error(), "RFC 5280 §6.3.3(f)")
-		return out
+	var idp *issuingDistPoint
+	for _, e := range l.Extensions {
+		if e.Id.Equal(oidIssuingDistributionPoint) {
+			idp, _ = parseIDP(e.Value)
+		}
 	}
-	cs.add(prefix+"CRL signature", "pass", "signed by "+issuer.Subject.String(), "RFC 5280 §6.3.3(f)")
-	if issuer.KeyUsage != 0 && issuer.KeyUsage&x509.KeyUsageCRLSign == 0 {
+	indirect := idp != nil && idp.Indirect
+
+	// Who issued it, and is the signature good.
+	signer, authoritative := issuer, true
+	if bytes.Equal(l.RawIssuer, cert.RawIssuer) {
+		cs.add(prefix+"CRL issuer is the certificate's issuer", "pass", l.Issuer.String(), "RFC 5280 §6.3.3(b)(1)")
+	} else if !indirect {
+		cs.add(prefix+"CRL issuer is the certificate's issuer", "fail", l.Issuer.String()+" (and the CRL is not indirect)", "RFC 5280 §6.3.3(b)(1)")
+	} else {
+		out["indirect_crl_issuer"] = l.Issuer.String()
+		names, uris := crlIssuersOf(cert)
+		named := false
+		for i, n := range names {
+			if bytes.Equal(n, l.RawIssuer) && (fetchedFrom == "" || len(uris[i]) == 0 || contains(uris[i], fetchedFrom)) {
+				named = true
+			}
+		}
+		authoritative = cs.ok(named, prefix+"certificate names this CRL's issuer (cRLIssuer in its distribution point)", l.Issuer.String()+" issues an indirect CRL for "+cert.Issuer.String(), "RFC 5280 §6.3.3(b)(1)")
+		signer = nil
+		for _, ci := range crlIssuers {
+			if bytes.Equal(ci.RawSubject, l.RawIssuer) && l.CheckSignatureFrom(ci) == nil {
+				signer = ci
+			}
+		}
+		if signer == nil {
+			cs.add(prefix+"CRL signature", "fail", "no certificate for the indirect CRL's issuer "+l.Issuer.String()+" verifies it: pass crl_issuer (or add it to the chain)", "RFC 5280 §6.3.3(f)")
+			out["cert_status"] = "undetermined"
+			return out, nil
+		}
+		// The CRL issuer's certificate must chain to the certificate's trust
+		// anchor; idpdbg checks the step it can: issued by a CA of the chain.
+		chained := signer.CheckSignatureFrom(issuer) == nil
+		for _, ci := range crlIssuers {
+			chained = chained || (ci != signer && signer.CheckSignatureFrom(ci) == nil)
+		}
+		cs.warn(chained, prefix+"CRL issuer's certificate is issued within the certificate's PKI", "issued by "+signer.Issuer.String()+"; its path to the trust anchor is not validated further here", "RFC 5280 §6.3.3(f)")
+	}
+	if err := l.CheckSignatureFrom(signer); err != nil {
+		cs.add(prefix+"CRL signature", "fail", err.Error(), "RFC 5280 §6.3.3(f)")
+		return out, signer
+	}
+	cs.add(prefix+"CRL signature", "pass", "signed by "+signer.Subject.String(), "RFC 5280 §6.3.3(f)")
+	if signer.KeyUsage != 0 && signer.KeyUsage&x509.KeyUsageCRLSign == 0 {
 		cs.add(prefix+"CRL issuer may sign CRLs (cRLSign)", "fail", "the issuer's keyUsage lacks cRLSign", "RFC 5280 §4.2.1.3")
 	}
-	if len(l.AuthorityKeyId) > 0 && len(issuer.SubjectKeyId) > 0 && !bytes.Equal(l.AuthorityKeyId, issuer.SubjectKeyId) {
+	if len(l.AuthorityKeyId) > 0 && len(signer.SubjectKeyId) > 0 && !bytes.Equal(l.AuthorityKeyId, signer.SubjectKeyId) {
 		cs.add(prefix+"CRL authorityKeyIdentifier matches the issuer", "warn", "the CRL names a different key; a rekeyed CA?", "RFC 5280 §5.2.1")
 	}
 
 	// Freshness: a CRL that is not current cannot vouch that a certificate
 	// is unrevoked.
 	now := time.Now()
-	scopeOK := cs.ok(!l.ThisUpdate.After(now.Add(ocspSkew)), prefix+"CRL thisUpdate not in the future", "this update "+relTime(l.ThisUpdate), "RFC 5280 §5.1.2.4")
+	scopeOK := authoritative && cs.ok(!l.ThisUpdate.After(now.Add(ocspSkew)), prefix+"CRL thisUpdate not in the future", "this update "+relTime(l.ThisUpdate), "RFC 5280 §5.1.2.4")
 	if l.NextUpdate.IsZero() {
 		cs.add(prefix+"CRL nextUpdate", "fail", "absent; CAs must include it", "RFC 5280 §5.1.2.5")
 		scopeOK = false
@@ -151,7 +276,7 @@ func checkCRL(cs *Checks, prefix string, l *x509.RevocationList, cert, issuer *x
 				cs.add(prefix+"CRL scope covers this certificate", "fail", "the CRL's issuingDistributionPoint limits it to other kinds of certificate", "RFC 5280 §6.3.3(b)(2)")
 				scopeOK = false
 			case idp.Indirect:
-				cs.add(prefix+"CRL scope covers this certificate", "warn", "an indirect CRL; entries may belong to other issuers (not evaluated)", "RFC 5280 §5.2.5")
+				cs.add(prefix+"indirect CRL", "info", "it lists certificates of several CAs: entries are matched by the issuer they name (certificateIssuer)", "RFC 5280 §5.2.5, §5.3.3")
 			case idp.SomeReasons:
 				cs.add(prefix+"CRL scope covers this certificate", "warn", "covers only some revocation reasons (onlySomeReasons); other reasons are on another CRL", "RFC 5280 §5.2.5")
 			}
@@ -163,10 +288,11 @@ func checkCRL(cs *Checks, prefix string, l *x509.RevocationList, cert, issuer *x
 	}
 
 	// The answer.
-	for _, r := range l.RevokedCertificateEntries {
-		if r.SerialNumber.Cmp(cert.SerialNumber) != 0 {
-			continue
-		}
+	entries, namesIssuers := crlEntriesFor(l, cert)
+	if namesIssuers && !indirect {
+		cs.add(prefix+"certificateIssuer entries", "fail", "entries name other certificate issuers, but the CRL is not marked indirect", "RFC 5280 §5.3.3")
+	}
+	for _, r := range entries {
 		reason := revocationReasons[r.ReasonCode]
 		out["cert_status"] = "revoked"
 		out["revoked_at"] = r.RevocationTime.UTC().Format(time.RFC3339)
@@ -176,7 +302,7 @@ func checkCRL(cs *Checks, prefix string, l *x509.RevocationList, cert, issuer *x
 			detail = fmt.Sprintf("on hold since %s (certificateHold): treat as revoked until released", relTime(r.RevocationTime))
 		}
 		cs.add(prefix+"certificate status", "fail", detail, "RFC 5280 §5.3.1")
-		return out
+		return out, signer
 	}
 	if scopeOK {
 		out["cert_status"] = "good"
@@ -185,13 +311,13 @@ func checkCRL(cs *Checks, prefix string, l *x509.RevocationList, cert, issuer *x
 		out["cert_status"] = "undetermined"
 		cs.add(prefix+"certificate status", "warn", "not listed, but this CRL cannot vouch for the certificate (see above)", "RFC 5280 §6.3.3")
 	}
-	return out
+	return out, signer
 }
 
 // fetchCRLs downloads and checks the certificate's CRLs from http(s) and
 // ldap(s) distribution points (at most two, public addresses only unless
 // allowPrivate), with the delta CRL where the CA publishes one.
-func fetchCRLs(c *Ctx, cs *Checks, prefix string, cert, issuer *x509.Certificate, allowPrivate bool) []M {
+func fetchCRLs(c *Ctx, cs *Checks, prefix string, cert, issuer *x509.Certificate, allowPrivate bool, crlIssuers []*x509.Certificate) []M {
 	var urls []string
 	for _, u := range cert.CRLDistributionPoints {
 		switch scheme, _, _ := strings.Cut(strings.ToLower(u), "://"); scheme {
@@ -221,7 +347,7 @@ func fetchCRLs(c *Ctx, cs *Checks, prefix string, cert, issuer *x509.Certificate
 			cs.add(prefix+"CRL parses", "fail", err.Error(), "RFC 5280 §5.1")
 			continue
 		}
-		out = append(out, checkCRLWithDelta(c, cs, prefix, l, cert, issuer, u, allowPrivate))
+		out = append(out, checkCRLWithDelta(c, cs, prefix, l, cert, issuer, u, allowPrivate, crlIssuers))
 		// One complete, valid CRL that covers the certificate answers it.
 		if r := out[len(out)-1]["cert_status"]; r == "good" || r == "revoked" {
 			break
@@ -255,16 +381,26 @@ func runCRL(c *Ctx) (M, error) {
 		return nil, err
 	}
 	out["issuer"] = certSummary(issuer)
+	// Candidates for the issuer of an indirect CRL: crl_issuer, then the chain.
+	var crlIssuers []*x509.Certificate
+	if s := c.Str("crl_issuer"); s != "" {
+		co, err := parsePKI(s)
+		if err != nil || len(co.Certs) == 0 {
+			return nil, fmt.Errorf("crl_issuer: no certificate (%v)", err)
+		}
+		crlIssuers = append(crlIssuers, co.Certs...)
+	}
+	crlIssuers = append(append(crlIssuers, o.Certs[1:]...), issuer)
 	var crls []M
 	if s := c.Str("crl"); s != "" {
 		l, err := parseCRLBytes([]byte(s))
 		if err != nil {
 			return nil, fmt.Errorf("crl: %w", err)
 		}
-		crls = []M{checkCRLWithDelta(c, &cs, "", l, cert, issuer, "", allowPrivate)}
+		crls = []M{checkCRLWithDelta(c, &cs, "", l, cert, issuer, "", allowPrivate, crlIssuers)}
 		out["source"] = "supplied CRL"
 	} else {
-		crls = fetchCRLs(c, &cs, "", cert, issuer, allowPrivate)
+		crls = fetchCRLs(c, &cs, "", cert, issuer, allowPrivate, crlIssuers)
 		out["source"] = "downloaded"
 	}
 	out["crls"] = crls
@@ -281,13 +417,14 @@ func runCRL(c *Ctx) (M, error) {
 func init() {
 	register(&Op{
 		Name: "pki.crl",
-		Summary: "Check a certificate's revocation status against its CRL (RFC 5280): finds the issuer, downloads the CRL from the certificate's distribution points over http(s) or from a directory over ldap(s) (Active Directory Certificate Services' ldap:/// locations included), or takes a supplied one, and checks the CRL's issuer and signature, freshness, scope (issuingDistributionPoint shards: only CA or end-entity certificates, some reasons, the URL it was fetched from), then whether the serial is listed, with time and reason. " +
+		Summary: "Check a certificate's revocation status against its CRL (RFC 5280): finds the issuer, downloads the CRL from the certificate's distribution points over http(s) or from a directory over ldap(s) (Active Directory Certificate Services' ldap:/// locations included), or takes a supplied one, and checks the CRL's issuer and signature, freshness, scope (issuingDistributionPoint shards: only CA or end-entity certificates, some reasons, the URL it was fetched from), then whether the serial is listed, with time and reason. Indirect CRLs, which a separate CRL issuer signs for several CAs, are checked against the cRLIssuer the certificate names, and their entries matched by the issuer each names (certificateIssuer). " +
 			"Where the CA publishes delta CRLs (freshestCRL), fetches the delta, checks that it belongs to the base CRL, and merges it: newer revocations, and certificates released from hold. " +
 			"For CAs that publish no OCSP (Let's Encrypt, Google Trust Services).",
 		Params: []Param{
 			{Name: "cert", Type: "string", Path: true, Required: true, File: true, Desc: "Certificate (PEM or base64 DER); a PEM chain may follow it"},
 			{Name: "issuer", Type: "string", Path: true, File: true, Desc: "Issuer certificate, if not in the chain or fetchable"},
 			{Name: "crl", Type: "string", Path: true, File: true, Desc: "A CRL (PEM or base64 DER) to check instead of downloading"},
+			{Name: "crl_issuer", Type: "string", Path: true, File: true, Desc: "Certificate of the CA that signs an indirect CRL (the cRLIssuer the certificate's distribution point names), if not in the chain"},
 			{Name: "delta_crl", Type: "string", Path: true, File: true, Desc: "A delta CRL (PEM or base64 DER) to apply instead of downloading the one the CRL or certificate names (freshestCRL)"},
 			{Name: "ldap_url", Type: "string", Desc: "Directory for ldap:/// CRL locations that name no host, as Active Directory Certificate Services writes them, e.g. ldaps://dc1.corp.example; default: the domain in the entry's DN"},
 			{Name: "starttls", Type: "bool", Desc: "Upgrade ldap:// connections for CRLs with StartTLS"},

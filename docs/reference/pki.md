@@ -111,7 +111,7 @@ Plus the [common parameters](README.md#common-parameters).
 
 ## pki crl
 
-Check a certificate's revocation status against its CRL (RFC 5280): finds the issuer, downloads the CRL from the certificate's distribution points over http(s) or from a directory over ldap(s) (Active Directory Certificate Services' ldap:/// locations included), or takes a supplied one, and checks the CRL's issuer and signature, freshness, scope (issuingDistributionPoint shards: only CA or end-entity certificates, some reasons, the URL it was fetched from), then whether the serial is listed, with time and reason. Where the CA publishes delta CRLs (freshestCRL), fetches the delta, checks that it belongs to the base CRL, and merges it: newer revocations, and certificates released from hold. For CAs that publish no OCSP (Let's Encrypt, Google Trust Services).
+Check a certificate's revocation status against its CRL (RFC 5280): finds the issuer, downloads the CRL from the certificate's distribution points over http(s) or from a directory over ldap(s) (Active Directory Certificate Services' ldap:/// locations included), or takes a supplied one, and checks the CRL's issuer and signature, freshness, scope (issuingDistributionPoint shards: only CA or end-entity certificates, some reasons, the URL it was fetched from), then whether the serial is listed, with time and reason. Indirect CRLs, which a separate CRL issuer signs for several CAs, are checked against the cRLIssuer the certificate names, and their entries matched by the issuer each names (certificateIssuer). Where the CA publishes delta CRLs (freshestCRL), fetches the delta, checks that it belongs to the base CRL, and merges it: newer revocations, and certificates released from hold. For CAs that publish no OCSP (Let's Encrypt, Google Trust Services).
 
 MCP tool: `pki_crl`.
 
@@ -120,6 +120,7 @@ MCP tool: `pki_crl`.
 | `--cert` | string | Certificate (PEM or base64 DER); a PEM chain may follow it. **Required.** CLI: `@path` reads a file, `-` reads stdin. May be a file path (CLI or profile only). |
 | `--issuer` | string | Issuer certificate, if not in the chain or fetchable. CLI: `@path` reads a file, `-` reads stdin. May be a file path (CLI or profile only). |
 | `--crl` | string | A CRL (PEM or base64 DER) to check instead of downloading. CLI: `@path` reads a file, `-` reads stdin. May be a file path (CLI or profile only). |
+| `--crl-issuer` | string | Certificate of the CA that signs an indirect CRL (the cRLIssuer the certificate's distribution point names), if not in the chain. CLI: `@path` reads a file, `-` reads stdin. May be a file path (CLI or profile only). |
 | `--delta-crl` | string | A delta CRL (PEM or base64 DER) to apply instead of downloading the one the CRL or certificate names (freshestCRL). CLI: `@path` reads a file, `-` reads stdin. May be a file path (CLI or profile only). |
 | `--ldap-url` | string | Directory for ldap:/// CRL locations that name no host, as Active Directory Certificate Services writes them, e.g. ldaps://dc1.corp.example; default: the domain in the entry's DN. |
 | `--starttls` | bool | Upgrade ldap:// connections for CRLs with StartTLS. |
