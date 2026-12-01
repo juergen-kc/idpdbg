@@ -368,6 +368,8 @@ func TestVerifiableCredentials(t *testing.T) {
 			if _, err := tryOp(t, "vp.request", M{"request": req, "trust_anchors": certPEM(v.cert)}); err == nil || !strings.Contains(err.Error(), "non-public") {
 				t.Errorf("a request reached a loopback verifier: %v", err)
 			}
+			// Trust anchors that do not parse fail closed.
+			wantStatus(t, run(t, "vp.request", M{"allow_private_urls": true, "request": req, "trust_anchors": "-----BEGIN CERTIFICATE-----\nbm90\n-----END CERTIFICATE-----"}, nil), "verifier certificate trusted", "fail")
 			chk := run(t, "vp.request", M{"allow_private_urls": true, "request": req, "trust_anchors": certPEM(v.cert)}, nil)
 			noFailures(t, chk)
 			for _, n := range []string{"request object signature", "certificate dNSName matches", "response_uri host is the client_id DNS name", "chains to a trust anchor"} {

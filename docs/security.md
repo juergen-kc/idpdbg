@@ -48,6 +48,18 @@ explicitly is always used as given.
 
 ## What an MCP caller can and can't do
 
+- What a stored credential produces does not reach the caller either. Tokens
+  minted with a stored secret (OAuth and GNAP tokens, and security tokens
+  shown as XML) are withheld from the result, the trace shows no response
+  bodies, a Kerberos Negotiate header is
+  not returned, and `jar` only signs a request object with a `client_key`
+  passed in the call. Decoded claims and checks are still shown.
+- Changing a security key or smart card cannot be undone, so the secrets
+  that authorize it must be in the call: `fido_credential_delete` needs the
+  PIN and `confirm`, and `card_piv_generate` and `card_piv_import` need the
+  PIV PIN, the management key (unless it is PIN-protected on the card) and,
+  to replace a key, `overwrite`.
+
 - `oidc_login` and `saml_login` open the browser on the machine running the
   server and block until sign-in completes (default 180 s). For a fully manual
   flow use `oidc_auth_url` + `oidc_exchange_code`, or `saml_authn_request` +
@@ -121,4 +133,6 @@ explicitly is always used as given.
   idpdbg refuses to start rather than let it receive the redirect.
 - `--trace` redacts credentials in requests (secrets, tokens, codes and
   credential-bearing headers). Responses are shown as received, so a trace of a
-  token request still contains the issued tokens.
+  token request still contains the issued tokens, except over MCP while a
+  stored credential is in use: then response bodies and credential-bearing
+  response headers are withheld (see below).

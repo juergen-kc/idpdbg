@@ -97,10 +97,17 @@ func checkOCSPResponse(cs *Checks, prefix string, raw []byte, cert, issuer *x509
 		}
 	}
 
+	now := time.Now()
+	fresh := !resp.ThisUpdate.After(now.Add(ocspSkew)) && (resp.NextUpdate.IsZero() || now.Before(resp.NextUpdate.Add(ocspSkew)))
 	switch resp.Status {
 	case ocsp.Good:
-		out["cert_status"] = "good"
-		cs.add(prefix+"certificate status", "pass", "good", "RFC 6960 §2.2")
+		if fresh {
+			out["cert_status"] = "good"
+			cs.add(prefix+"certificate status", "pass", "good", "RFC 6960 §2.2")
+		} else {
+			out["cert_status"] = "undetermined"
+			cs.add(prefix+"certificate status", "warn", "good, but the response is not current, so it cannot vouch for the certificate (see below)", "RFC 6960 §3.2")
+		}
 	case ocsp.Revoked:
 		out["cert_status"] = "revoked"
 		out["revoked_at"] = resp.RevokedAt.UTC().Format(time.RFC3339)
@@ -112,7 +119,6 @@ func checkOCSPResponse(cs *Checks, prefix string, raw []byte, cert, issuer *x509
 		cs.add(prefix+"certificate status", "fail", "unknown: the responder does not know this certificate (wrong issuer or responder?)", "RFC 6960 §2.2")
 	}
 
-	now := time.Now()
 	out["produced_at"] = resp.ProducedAt.UTC().Format(time.RFC3339)
 	out["this_update"] = resp.ThisUpdate.UTC().Format(time.RFC3339)
 	cs.ok(!resp.ThisUpdate.After(now.Add(ocspSkew)), prefix+"OCSP thisUpdate not in the future", "this update "+relTime(resp.ThisUpdate), "RFC 6960 §3.2")

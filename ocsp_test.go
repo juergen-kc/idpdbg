@@ -194,6 +194,9 @@ func TestOCSP(t *testing.T) {
 		p.setMode(mode)
 		r := run(t, "pki.ocsp", M{"allow_private_urls": true, "cert": chain}, nil)
 		wantStatus(t, r, want[0], want[1])
+		if mode == "stale" && r["cert_status"] != "undetermined" {
+			t.Errorf("stale: a response past nextUpdate said %v", r["cert_status"])
+		}
 		if mode == "revoked" && (r["revocation_reason"] != "keyCompromise" || r["revoked_at"] == nil) {
 			t.Errorf("revoked: %v", r)
 		}

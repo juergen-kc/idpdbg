@@ -648,7 +648,17 @@ func describeAPReq(ap messages.APReq, kt *keytab.Keytab, cs *Checks) M {
 	}
 	cs.add("ticket decrypts with the keytab", "pass", "", "RFC 4120 §3.2.3")
 	out["ticket_contents"] = describeEncTicketPart(ap.Ticket.DecryptedEncPart)
-	if err := ap.DecryptAuthenticator(ap.Ticket.DecryptedEncPart.Key); err == nil {
+	e := ap.Ticket.DecryptedEncPart
+	start := e.StartTime
+	if start.IsZero() {
+		start = e.AuthTime
+	}
+	now := time.Now()
+	cs.ok(now.Add(5*time.Minute).After(start) && now.Add(-5*time.Minute).Before(e.EndTime), "ticket is within its validity period", krbTime(start)+" to "+krbTime(e.EndTime), "RFC 4120 §3.2.3")
+	if err := ap.DecryptAuthenticator(e.Key); err != nil {
+		cs.add("authenticator decrypts with the ticket session key", "fail", err.Error(), "RFC 4120 §3.2.3")
+	} else {
+		cs.add("authenticator decrypts with the ticket session key", "pass", "", "RFC 4120 §3.2.3")
 		a := ap.Authenticator
 		out["authenticator"] = M{"client": a.CName.PrincipalNameString() + "@" + a.CRealm, "ctime": krbTime(a.CTime), "has_subkey": a.SubKey.KeyType != 0, "seq_number": a.SeqNumber}
 		cs.ok(a.CName.Equal(ap.Ticket.DecryptedEncPart.CName), "authenticator client matches the ticket", "", "RFC 4120 §3.2.3")

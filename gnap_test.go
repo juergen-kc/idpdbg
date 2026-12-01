@@ -211,13 +211,35 @@ func TestGNAP(t *testing.T) {
 		wantStatus(t, res, "client key", "info") // ephemeral
 	})
 
-	t.Run("injected finish redirect is caught", func(t *testing.T) {
+	t.Run("injected finish redirect is ignored", func(t *testing.T) {
+		// A forged redirect reaching the listener first is refused, and the
+		// run ends on the genuine one.
+		port := freePort(t)
+		follow := followURL(t, nil)
+		forged := make(chan int, 1)
+		log := func(format string, a ...any) {
+			if strings.HasPrefix(fmt.Sprintf(format, a...), "Open this URL") {
+				resp, err := http.Get(fmt.Sprintf("http://localhost:%d/gnap/finish?interact_ref=forged&hash=forged", port))
+				if err == nil {
+					resp.Body.Close()
+					forged <- resp.StatusCode
+				}
+			}
+			follow(format, a...)
+		}
+		res := run(t, "gnap.grant", M{"grant_endpoint": as.URL + "/gnap", "access": access, "interact": true, "finish_port": port, "open_browser": false, "wait": 10}, log)
+		if code := <-forged; code != http.StatusBadRequest {
+			t.Errorf("forged finish redirect: HTTP %d", code)
+		}
+		noFailures(t, res)
+		wantStatus(t, res, "interaction finish hash matches", "pass")
+
+		// An AS that computes the wrong hash never completes the grant.
 		as.badHash = true
 		defer func() { as.badHash = false }()
-		res := run(t, "gnap.grant", M{"grant_endpoint": as.URL + "/gnap", "access": access, "interact": true, "finish_port": freePort(t), "open_browser": false, "wait": 10}, followURL(t, nil))
-		wantStatus(t, res, "interaction finish hash matches", "fail")
-		if res["continue_response"] != nil {
-			t.Error("continued despite a wrong hash")
+		res, err := runOp(t.Context(), findOp("gnap.grant"), M{"grant_endpoint": as.URL + "/gnap", "access": access, "interact": true, "finish_port": freePort(t), "open_browser": false, "wait": 2}, false, followURL(t, nil))
+		if err == nil || res["continue_response"] != nil {
+			t.Errorf("continued despite a wrong hash: %v", err)
 		}
 	})
 

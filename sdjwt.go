@@ -285,12 +285,22 @@ func runSDJWT(c *Ctx) (M, error) {
 		if x5c, _ := ip.Header["x5c"].([]any); len(x5c) > 0 {
 			der, _ := base64.StdEncoding.DecodeString(str(x5c[0]))
 			if cert, err := x509.ParseCertificate(der); err == nil {
-				verr := verifySig(str(ip.Header["alg"]), cert.PublicKey, ip.SigningInput, ip.Sig)
-				cs.ok(verr == nil, "issuer signature (x5c)", detailOr(verr, "valid for the embedded certificate "+cert.Subject.String()+"; trust in that certificate is not established"), "SD-JWT VC §3.5")
+				// A key the token brings along proves nothing about who
+				// issued it: without a trusted chain this is never a pass.
+				if verr := verifySig(str(ip.Header["alg"]), cert.PublicKey, ip.SigningInput, ip.Sig); verr != nil {
+					cs.add("issuer signature (x5c)", "fail", verr.Error(), "SD-JWT VC §3.5")
+				} else {
+					cs.add("issuer signature (x5c)", "warn", "matches the embedded certificate "+cert.Subject.String()+", but that certificate is not trusted, so the issuer is not established: pass issuer, jwks_uri, jwks or pem", "SD-JWT VC §3.5")
+				}
 				break
 			}
 		}
 		cs.add("issuer signature", "warn", "not verified: pass issuer, jwks_uri, jwks or pem", "RFC 9901 §7.1")
+	}
+	if iss := c.Str("issuer"); iss != "" {
+		cs.ok(str(ip.Claims["iss"]) == iss, "iss matches the issuer", "iss="+str(ip.Claims["iss"]), "SD-JWT VC §3.2.2.2")
+	} else if str(ip.Claims["iss"]) == "" {
+		cs.add("iss", "warn", "absent, and no issuer was given: nothing says who issued this credential", "SD-JWT VC §3.2.2.2")
 	}
 
 	// Key binding.

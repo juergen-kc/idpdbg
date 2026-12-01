@@ -324,6 +324,10 @@ func runWSFedLogin(c *Ctx) (M, error) {
 			http.Error(w, "idpdbg: expected a POST with wresult", http.StatusBadRequest)
 			return
 		}
+		if r.PostForm.Get("wctx") != wctx {
+			http.Error(w, "idpdbg: ignored a token that does not carry this run's wctx", http.StatusBadRequest)
+			return
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprint(w, donePage)
 		select {

@@ -196,18 +196,29 @@ func mtlsTokenChecks(c *Ctx, cs *Checks, body M) {
 
 // requestObject wraps the authorization parameters in a signed JWT (JAR).
 func requestObject(c *Ctx, meta M, params url.Values) (string, error) {
+	// The signed object is handed back to the caller. Over MCP a key from a
+	// profile or the environment must not sign for a caller who could relay
+	// the result, as with minted tokens and Negotiate headers.
+	if !c.CLI && c.guard != nil {
+		return "", errors.New("jar: over MCP a request object is only signed with a client_key passed in the call, not one from a profile or the environment")
+	}
 	signer, alg, header, err := clientSigner(c)
 	if err != nil {
 		return "", fmt.Errorf("jar: %w", err)
 	}
 	header["typ"] = "oauth-authz-req+jwt"
+	claims := M{}
+	for k := range params {
+		switch k {
+		case "iss", "sub", "aud", "jti", "iat", "nbf", "exp":
+			return "", fmt.Errorf("jar: %s is set by idpdbg, not an authorization parameter", k)
+		}
+		claims[k] = params.Get(k)
+	}
 	now := time.Now().Unix()
-	claims := M{"iss": c.Str("client_id"), "jti": randToken(16), "iat": now, "nbf": now, "exp": now + 300}
+	claims["iss"], claims["jti"], claims["iat"], claims["nbf"], claims["exp"] = c.Str("client_id"), randToken(16), now, now, now+300
 	if iss := str(meta["issuer"]); iss != "" {
 		claims["aud"] = iss
-	}
-	for k := range params {
-		claims[k] = params.Get(k)
 	}
 	if v, err := strconv.Atoi(params.Get("max_age")); err == nil {
 		claims["max_age"] = v
@@ -348,6 +359,10 @@ func init() {
 				ch := make(chan url.Values, 1)
 				mux := http.NewServeMux()
 				mux.HandleFunc(ru.Path, func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Query().Get("state") != state {
+						http.Error(w, "idpdbg: ignored a redirect that does not carry this logout's state", http.StatusBadRequest)
+						return
+					}
 					w.Header().Set("Content-Type", "text/html; charset=utf-8")
 					fmt.Fprint(w, donePage)
 					select {

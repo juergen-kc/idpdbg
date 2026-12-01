@@ -724,10 +724,141 @@ func runOp(ctx context.Context, op *Op, raw M, cli bool, log func(string, ...any
 			res["checks"] = cs
 		}
 	}
+	// Tokens minted with a stored secret are live credentials: like the
+	// secret itself, they must not reach an MCP caller, who could send them
+	// to any origin in a later call. The operation used them internally.
+	withheld := 0
+	if res != nil && !cli && guard != nil {
+		var minted []string
+		collectMinted(res, &minted)
+		if withheld = len(minted); withheld > 0 {
+			c.Rec.secrets = append(c.Rec.secrets, minted...)
+			res = scrubValues(res, c.Rec.scrub).(M)
+			if cs, ok := res["checks"].(Checks); ok {
+				cs.add("tokens", "info", "not returned: over MCP, tokens minted with a stored credential are withheld (pass the credential in the call to see them)", "")
+				res["checks"] = cs
+			}
+		}
+	}
 	if res != nil && c.Bool("trace") {
-		res["http_trace"] = c.Rec.Items
+		if !cli && guard != nil {
+			// A response may carry a credential under any name; with a
+			// stored credential in use the MCP caller only sees its shape.
+			res["http_trace"] = scrubValues(traceValue(withheldTrace(c.Rec.Items)), c.Rec.scrub)
+		} else {
+			res["http_trace"] = c.Rec.Items
+		}
 	}
 	return res, err
+}
+
+// withheldTrace copies exchanges without response bodies or
+// credential-bearing response headers.
+func withheldTrace(items []*Exchange) []Exchange {
+	out := make([]Exchange, len(items))
+	for i, ex := range items {
+		e := *ex
+		if e.ResponseBody != "" {
+			e.ResponseBody = "[withheld over MCP: a stored credential was in use; run from the CLI to see it]"
+		}
+		if e.ResponseHeaders != nil {
+			h := map[string]string{}
+			for k, v := range e.ResponseHeaders {
+				if secretHeader(k) {
+					v = "<redacted>"
+				}
+				h[k] = v
+			}
+			e.ResponseHeaders = h
+		}
+		out[i] = e
+	}
+	return out
+}
+
+// mintedKeys name result fields that hold credentials an operation obtained:
+// OAuth and GNAP tokens (GNAP nests them as {"value": ...}), and security
+// tokens shown as XML.
+var mintedKeys = map[string]bool{"access_token": true, "refresh_token": true, "id_token": true,
+	"registration_access_token": true, "issued_token": true, "device_code": true,
+	"decrypted_token_xml": true, "decrypted_assertion_xml": true, "wresult_xml": true}
+
+// collectMinted gathers the values of minted-credential fields in v.
+func collectMinted(v any, minted *[]string) {
+	switch t := v.(type) {
+	case map[string]any:
+		for k, x := range t {
+			if s, ok := x.(string); ok && mintedKeys[k] && len(s) >= 8 {
+				*minted = append(*minted, s)
+				continue
+			}
+			if m, ok := x.(map[string]any); ok && mintedKeys[k] {
+				if s, ok := m["value"].(string); ok && len(s) >= 8 {
+					*minted = append(*minted, s)
+				}
+			}
+			collectMinted(x, minted)
+		}
+	case []map[string]any:
+		for _, x := range t {
+			collectMinted(x, minted)
+		}
+	case []any:
+		for _, x := range t {
+			collectMinted(x, minted)
+		}
+	}
+}
+
+// scrubValues returns a copy of v with every string passed through scrub.
+func scrubValues(v any, scrub func(string) string) any {
+	switch t := v.(type) {
+	case string:
+		return scrub(t)
+	case map[string]any:
+		cp := make(map[string]any, len(t))
+		for k, x := range t {
+			cp[k] = scrubValues(x, scrub)
+		}
+		return cp
+	case []map[string]any:
+		cp := make([]map[string]any, len(t))
+		for i, x := range t {
+			cp[i] = scrubValues(x, scrub).(map[string]any)
+		}
+		return cp
+	case []any:
+		cp := make([]any, len(t))
+		for i, x := range t {
+			cp[i] = scrubValues(x, scrub)
+		}
+		return cp
+	case []string:
+		cp := make([]string, len(t))
+		for i, x := range t {
+			cp[i] = scrub(x)
+		}
+		return cp
+	case Checks:
+		cp := make(Checks, len(t))
+		for i, x := range t {
+			x.Detail = scrub(x.Detail)
+			cp[i] = x
+		}
+		return cp
+	}
+	return v
+}
+
+// traceValue turns recorded exchanges into plain JSON values.
+func traceValue(items any) any {
+	b, err := json.Marshal(items)
+	if err != nil {
+		return nil
+	}
+	var v any
+	_ = json.Unmarshal(b, &v)
+	return v
 }
 
 // safeRun turns a panic in an operation into an error, so malformed input

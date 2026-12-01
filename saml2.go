@@ -526,6 +526,10 @@ func runSAMLLogout(c *Ctx) (M, error) {
 			http.Error(w, "idpdbg: expected a SAMLResponse", http.StatusBadRequest)
 			return
 		}
+		if !samlCorrelated(got.vals, r) {
+			http.Error(w, "idpdbg: ignored a LogoutResponse that is not for this run's request (InResponseTo or RelayState does not match)", http.StatusBadRequest)
+			return
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprint(w, donePage)
 		select {

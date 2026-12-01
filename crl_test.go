@@ -168,7 +168,7 @@ func TestCRL(t *testing.T) {
 			if !strings.Contains(checkOf(r, "certificate status").Detail, "on hold") {
 				t.Errorf("hold: %v", checkOf(r, "certificate status"))
 			}
-		case "idp-mismatch", "idp-ca-only", "delta":
+		case "idp-mismatch", "idp-ca-only", "delta", "stale":
 			if r["cert_status"] != "undetermined" {
 				t.Errorf("%s: a CRL that cannot vouch said %v", mode, r["cert_status"])
 			}

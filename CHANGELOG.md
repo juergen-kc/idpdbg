@@ -14,6 +14,61 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Security
+Fixes from a security audit. Over MCP, the model's arguments may come from
+untrusted content it read; these changes keep what the person stored from
+being used or relayed on its behalf, and stop verification results from
+passing input they have not established.
+
+- `card piv_generate` and `card piv_import`: over MCP, the PIV PIN, the
+  management key and `overwrite` must be passed in the call, never taken
+  from the environment or a profile, so a stored PIN cannot replace a slot's
+  key. `piv_generate` now checks the PIN before it generates a key, so no
+  key is replaced when the PIN is missing or wrong.
+- Over MCP, while a stored credential is in use, tokens it obtained (OAuth
+  and GNAP tokens, and WS-Trust and SAML tokens shown as XML) are withheld
+  from the result, and `http_trace` shows no response bodies or
+  credential-bearing response headers; decoded claims and checks are still
+  shown. Pass the credential in the call, or use the CLI, to see them.
+- `oidc auth_url` and `oidc login` with `jar`: authorization parameters can
+  no longer set the request object's `iss`, `sub`, `aud`, `jti`, `iat`,
+  `nbf` or `exp`, and over MCP a request object is only signed with a
+  `client_key` passed in the call. The signed `request` is redacted in PAR
+  traces.
+- `ssf transmit`: over MCP a receiver token from the environment or a
+  profile is no longer echoed in the result.
+- `saml login`, `saml logout`, `wsfed login`, `gnap grant` with `interact`
+  and `oidc logout`: the local listener only accepts the answer to this
+  run's request (InResponseTo or RelayState, wctx, the finish hash, state).
+  A request from another local process or web page is refused and the
+  listener keeps waiting.
+- `mdoc decode`: nested embedded CBOR (tag 24) is decoded only to a bounded
+  depth, so a small credential cannot use hundreds of MiB.
+
+### Fixed
+- `pki crl` and `pki ocsp`: a CRL or OCSP response that is past its
+  nextUpdate, has a thisUpdate in the future, or (CRL) has no nextUpdate now
+  gives `cert_status` undetermined instead of good.
+- `webauthn` metadata checks: an attestation certificate only counts for
+  the FIDO metadata trust check when it verifiably signed this
+  registration; for `none`, unverified formats or a bad signature the chain
+  check is not reported as passing.
+- `jwt verify` with `secret`: the secret is always used, so a token that
+  names another algorithm fails instead of being checked with keys looked up
+  from its own `iss`.
+- `krb decode` with a keytab: reports when the authenticator does not
+  decrypt with the ticket's session key, and whether the ticket is within
+  its validity period.
+- `sdjwt decode`: a pinned `issuer` is compared with the credential's
+  `iss`; a signature checked only against the token's own `x5c` certificate
+  is a warning, not a pass; a credential with no `iss` and no pinned issuer
+  is flagged.
+- `spiffe svid`: without `trust_domain`, the bundle's trust domain is no
+  longer taken from the SVID under test, so "SPIFFE ID is in the bundle's
+  trust domain" is a warning instead of a pass.
+- `vp request` and `vp present`: `trust_anchors` that hold no usable
+  certificate fail the trust check instead of skipping it.
+
 ## [0.36.0] - 2026-11-30
 
 ### Added

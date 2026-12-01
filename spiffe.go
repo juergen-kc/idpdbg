@@ -26,11 +26,14 @@ func describeSPIFFEID(id spiffeid.ID) M {
 
 // spiffeBundle is the trust material for one trust domain.
 type spiffeBundle struct {
-	TD       spiffeid.TrustDomain
-	X509     []*x509.Certificate
-	JWT      map[string]crypto.PublicKey
-	Sequence any
-	Refresh  any
+	TD spiffeid.TrustDomain
+	// TDUnbound: the bundle came without a trust domain, so TD was taken
+	// from the SVID under test and says nothing about which domain it is for.
+	TDUnbound bool
+	X509      []*x509.Certificate
+	JWT       map[string]crypto.PublicKey
+	Sequence  any
+	Refresh   any
 }
 
 // parseSPIFFEBundle reads a SPIFFE bundle (JWKS with x509-svid and jwt-svid
@@ -115,7 +118,7 @@ func checkX509SVID(cs *Checks, chain []*x509.Certificate, bundle *spiffeBundle, 
 		cs.add("chain verifies against the trust bundle", "warn", "no bundle supplied", ref+" §5")
 		return out
 	}
-	cs.ok(id.TrustDomain() == bundle.TD, "SPIFFE ID is in the bundle's trust domain", id.TrustDomain().Name()+" vs "+bundle.TD.Name(), ref+" §5")
+	checkBundleTD(cs, id, bundle, ref+" §5")
 	roots, inter := x509.NewCertPool(), x509.NewCertPool()
 	for _, r := range bundle.X509 {
 		roots.AddCert(r)
@@ -124,7 +127,7 @@ func checkX509SVID(cs *Checks, chain []*x509.Certificate, bundle *spiffeBundle, 
 		inter.AddCert(c)
 	}
 	_, verr := leaf.Verify(x509.VerifyOptions{Roots: roots, Intermediates: inter, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}})
-	cs.ok(verr == nil, "chain verifies against the trust bundle", detailOr(verr, fmt.Sprintf("%d X.509 authorities for %s", len(bundle.X509), bundle.TD.Name())), ref+" §5")
+	cs.ok(verr == nil, "chain verifies against the trust bundle", detailOr(verr, fmt.Sprintf("%d X.509 authorities for %s", len(bundle.X509), bundle.tdName())), ref+" §5")
 	return out
 }
 
@@ -174,7 +177,7 @@ func checkJWTSVID(cs *Checks, token string, bundle *spiffeBundle, audience, expe
 		return out
 	}
 	if err == nil {
-		cs.ok(id.TrustDomain() == bundle.TD, "SPIFFE ID is in the bundle's trust domain", id.TrustDomain().Name(), ref+" §4")
+		checkBundleTD(cs, id, bundle, ref+" §4")
 	}
 	key, ok := bundle.JWT[kid]
 	if !cs.ok(ok, "kid is a JWT authority of the trust domain", "kid="+kid, ref+" §4") {
@@ -191,7 +194,8 @@ func bundleFromParams(c *Ctx, fallbackTD string) (*spiffeBundle, error) {
 		return nil, nil
 	}
 	tdName := c.Str("trust_domain")
-	if tdName == "" {
+	unbound := tdName == ""
+	if unbound {
 		tdName = fallbackTD
 	}
 	if tdName == "" {
@@ -201,7 +205,27 @@ func bundleFromParams(c *Ctx, fallbackTD string) (*spiffeBundle, error) {
 	if err != nil {
 		return nil, fmt.Errorf("trust_domain: %w", err)
 	}
-	return parseSPIFFEBundle(td, s)
+	b, err := parseSPIFFEBundle(td, s)
+	if b != nil {
+		b.TDUnbound = unbound
+	}
+	return b, err
+}
+
+// checkBundleTD checks that a SPIFFE ID belongs to the bundle's trust domain.
+func checkBundleTD(cs *Checks, id spiffeid.ID, bundle *spiffeBundle, ref string) {
+	if bundle.TDUnbound {
+		cs.add("SPIFFE ID is in the bundle's trust domain", "warn", "unknown: the bundle names no trust domain, so pass trust_domain to bind it to "+id.TrustDomain().Name(), ref)
+		return
+	}
+	cs.ok(id.TrustDomain() == bundle.TD, "SPIFFE ID is in the bundle's trust domain", id.TrustDomain().Name()+" vs "+bundle.TD.Name(), ref)
+}
+
+func (b *spiffeBundle) tdName() string {
+	if b.TDUnbound {
+		return "an unnamed trust domain"
+	}
+	return b.TD.Name()
 }
 
 func runSVID(c *Ctx) (M, error) {

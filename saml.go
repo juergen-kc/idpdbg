@@ -14,6 +14,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/pem"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"html"
@@ -1156,6 +1157,12 @@ func runSAMLLogin(c *Ctx) (M, error) {
 			http.Error(w, "idpdbg: expected a SAMLResponse or SAMLart", http.StatusBadRequest)
 			return
 		}
+		// Only this run's answer ends the wait: any local process or web
+		// page can post here first.
+		if !samlCorrelated(req.Form, r) {
+			http.Error(w, "idpdbg: ignored a response that is not for this run's request (InResponseTo or RelayState does not match)", http.StatusBadRequest)
+			return
+		}
 		fmt.Fprint(w, donePage)
 		select {
 		case ch <- req.Form:
@@ -1245,4 +1252,39 @@ func entityIDCheck(cs *Checks, id string) {
 	default:
 		cs.add("entityID is an absolute URI", "pass", "", "SAML Core §8.3.6")
 	}
+}
+
+// samlCorrelated reports whether a message posted to a loopback listener
+// answers the request r: it carries r's RelayState, or its InResponseTo is
+// r's ID. An artifact can only be matched by RelayState, so one is accepted
+// without it; resolving it at the IdP then shows whether it is genuine.
+func samlCorrelated(vals url.Values, r *builtRequest) bool {
+	if r.RelayState != "" && vals.Get("RelayState") == r.RelayState {
+		return true
+	}
+	if msg := vals.Get("SAMLResponse"); msg != "" {
+		b, _, err := decodeSAMLInput(msg)
+		return err == nil && samlRootAttr(b, "InResponseTo") == r.ID
+	}
+	return r.RelayState == "" && vals.Get("SAMLart") != ""
+}
+
+// samlRootAttr returns an attribute of a SAML message's root element.
+func samlRootAttr(b []byte, name string) string {
+	d := xml.NewDecoder(bytes.NewReader(b))
+	for i := 0; i < 64; i++ {
+		tok, err := d.Token()
+		if err != nil {
+			return ""
+		}
+		if se, ok := tok.(xml.StartElement); ok {
+			for _, a := range se.Attr {
+				if a.Name.Local == name && a.Name.Space == "" {
+					return a.Value
+				}
+			}
+			return ""
+		}
+	}
+	return ""
 }

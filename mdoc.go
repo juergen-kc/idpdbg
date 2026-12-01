@@ -52,17 +52,20 @@ func mdocBytes(s string) ([]byte, error) {
 	return nil, errors.New("not hex or base64")
 }
 
-// untag unwraps tags; tag 24 (embedded CBOR) is decoded.
+// untag unwraps tags, decoding embedded CBOR (tag 24). At most
+// maxTag24Hops layers are decoded per call, so nested tag 24 cannot make
+// memory grow with the square of the input.
 func untag(v any) any {
-	for {
+	for hops := 0; ; {
 		t, ok := v.(cborTag)
 		if !ok {
 			return v
 		}
-		if t.Num == 24 {
+		if t.Num == 24 && hops < maxTag24Hops {
 			if b, ok := t.V.([]byte); ok {
 				if inner, _, err := cborDecodeTagged(b); err == nil {
 					v = inner
+					hops++
 					continue
 				}
 			}
@@ -71,28 +74,35 @@ func untag(v any) any {
 	}
 }
 
+const maxTag24Hops = 4
+
 // mdocJSON shows an element value: dates as strings, embedded CBOR decoded,
 // long byte strings (portraits) summarised.
-func mdocJSON(v any) any {
+func mdocJSON(v any) any { return mdocJSONd(v, 0) }
+
+func mdocJSONd(v any, depth int) any {
+	if depth > 32 {
+		return "<nested too deeply>"
+	}
 	switch t := v.(type) {
 	case cborTag:
 		switch t.Num {
 		case 0, 1004:
 			return t.V
 		case 24:
-			return mdocJSON(untag(t))
+			return mdocJSONd(untag(t), depth+1)
 		}
-		return mdocJSON(t.V)
+		return mdocJSONd(t.V, depth+1)
 	case map[any]any:
 		out := M{}
 		for k, x := range t {
-			out[fmt.Sprint(k)] = mdocJSON(x)
+			out[fmt.Sprint(k)] = mdocJSONd(x, depth+1)
 		}
 		return out
 	case []any:
 		out := make([]any, len(t))
 		for i := range t {
-			out[i] = mdocJSON(t[i])
+			out[i] = mdocJSONd(t[i], depth+1)
 		}
 		return out
 	case []byte:

@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"net/url"
@@ -132,6 +133,14 @@ func TestJWTSign(t *testing.T) {
 	hs := run(t, "jwt.sign", M{"claims": map[string]any{"iss": "me"}, "secret": "s3cret", "expires_in": 30}, nil)
 	noFailures(t, run(t, "jwt.verify", M{"token": hs["token"], "secret": "s3cret"}, nil))
 	wantStatus(t, run(t, "jwt.verify", M{"token": hs["token"], "secret": "nope"}, nil), "signature", "fail")
+	// A secret decides the key, whatever alg the token names: an RS256
+	// token is not verified with keys looked up from its own iss.
+	rs := run(t, "jwt.sign", M{"claims": map[string]any{"iss": "https://attacker.example"}, "key": keyPEM(rsaKey), "alg": "RS256"}, nil)
+	r := run(t, "jwt.verify", M{"token": rs["token"], "secret": "s3cret"}, nil)
+	wantStatus(t, r, "signature", "fail")
+	if r["key_source"] != "shared secret" {
+		t.Errorf("key source: %v", r["key_source"])
+	}
 }
 
 func TestSDJWT(t *testing.T) {
@@ -219,6 +228,21 @@ func TestSDJWT(t *testing.T) {
 	wantStatus(t, run(t, "sdjwt.decode", M{"token": issuerJWT + "~" + given + "~", "pem": base["pem"]}, nil), "key binding JWT present", "warn")
 	wantStatus(t, run(t, "sdjwt.decode", M{"token": issuerJWT + "~bm90LWpzb24~", "pem": base["pem"]}, nil), "disclosure 1: well-formed", "fail")
 	wantStatus(t, run(t, "sdjwt.decode", M{"token": present([]string{given}, holderKey, "n-1"), "pem": publicKeyPEM(&other.PublicKey)}, nil), "issuer signature", "fail")
+
+	// A pinned issuer is compared with iss.
+	wantStatus(t, run(t, "sdjwt.decode", M{"token": issuerJWT + "~" + given + "~", "pem": base["pem"], "issuer": "https://issuer.example"}, nil), "iss matches the issuer", "pass")
+	wantStatus(t, run(t, "sdjwt.decode", M{"token": issuerJWT + "~" + given + "~", "pem": base["pem"], "issuer": "https://other.example"}, nil), "iss matches the issuer", "fail")
+
+	// A certificate the token brings along is not a trusted issuer.
+	x5cKey, x5cCert, _, _ := selfSigned(t)
+	forged, err := signJWS(x5cKey, "RS256", M{"typ": "dc+sd-jwt", "x5c": []string{base64.StdEncoding.EncodeToString(x5cCert.Raw)}},
+		M{"vct": "https://credentials.example/identity", "_sd_alg": "sha-256", "given_name": "Mallory"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fr := run(t, "sdjwt.decode", M{"token": forged + "~"}, nil)
+	wantStatus(t, fr, "issuer signature (x5c)", "warn")
+	wantStatus(t, fr, "iss", "warn")
 }
 
 func TestTools(t *testing.T) {

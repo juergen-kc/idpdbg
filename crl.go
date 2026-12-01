@@ -114,19 +114,22 @@ func checkCRL(cs *Checks, prefix string, l *x509.RevocationList, cert, issuer *x
 		cs.add(prefix+"CRL authorityKeyIdentifier matches the issuer", "warn", "the CRL names a different key; a rekeyed CA?", "RFC 5280 §5.2.1")
 	}
 
-	// Freshness.
+	// Freshness: a CRL that is not current cannot vouch that a certificate
+	// is unrevoked.
 	now := time.Now()
-	cs.ok(!l.ThisUpdate.After(now.Add(ocspSkew)), prefix+"CRL thisUpdate not in the future", "this update "+relTime(l.ThisUpdate), "RFC 5280 §5.1.2.4")
+	scopeOK := cs.ok(!l.ThisUpdate.After(now.Add(ocspSkew)), prefix+"CRL thisUpdate not in the future", "this update "+relTime(l.ThisUpdate), "RFC 5280 §5.1.2.4")
 	if l.NextUpdate.IsZero() {
 		cs.add(prefix+"CRL nextUpdate", "fail", "absent; CAs must include it", "RFC 5280 §5.1.2.5")
+		scopeOK = false
 	} else {
 		out["next_update"] = l.NextUpdate.UTC().Format(time.RFC3339)
-		cs.ok(now.Before(l.NextUpdate.Add(ocspSkew)), prefix+"CRL fresh (before nextUpdate)", "next update "+relTime(l.NextUpdate), "RFC 5280 §6.3.3(a)")
+		if !cs.ok(now.Before(l.NextUpdate.Add(ocspSkew)), prefix+"CRL fresh (before nextUpdate)", "next update "+relTime(l.NextUpdate), "RFC 5280 §6.3.3(a)") {
+			scopeOK = false
+		}
 	}
 
 	// Scope: a delta CRL is incomplete on its own; an IDP narrows what the
 	// CRL covers and, for a fetched shard, must name where it came from.
-	scopeOK := true
 	for _, e := range l.Extensions {
 		switch {
 		case e.Id.Equal(oidDeltaCRLIndicator):

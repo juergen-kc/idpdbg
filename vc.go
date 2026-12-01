@@ -689,7 +689,14 @@ func verifyVPRequestSignature(c *Ctx, cs *Checks, p *jwtParts, r *vpRequest) {
 		}
 		if roots := c.Str("trust_anchors"); roots != "" {
 			o, err := parsePKI(roots)
-			if err == nil {
+			if err == nil && len(o.Certs) == 0 {
+				err = errors.New("no certificate")
+			}
+			if err != nil {
+				// Fail closed: a trust input that does not parse must not
+				// remove the trust check.
+				cs.add("verifier certificate trusted", "fail", "trust_anchors has no usable certificate: "+err.Error(), vpRef+" §5.9.3")
+			} else {
 				pool, inter := x509.NewCertPool(), x509.NewCertPool()
 				for _, rc := range o.Certs {
 					pool.AddCert(rc)

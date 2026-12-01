@@ -504,10 +504,11 @@ func runWebAuthn(c *Ctx) (M, error) {
 	}
 
 	if att != nil {
-		out["attestation"] = verifyAttestation(&cs, att, authBytes, clientHash, ad)
+		info, certSigned := verifyAttestation(&cs, att, authBytes, clientHash, ad)
+		out["attestation"] = info
 		if c.Bool("metadata") {
 			stmt, _ := att["attStmt"].(map[any]any)
-			out["metadata"] = mdsForAttestation(c, &cs, ad, attestationCerts(stmt), true)
+			out["metadata"] = mdsForAttestation(c, &cs, ad, attestationCerts(stmt), certSigned)
 		}
 		return out, nil
 	}
@@ -536,14 +537,16 @@ func runWebAuthn(c *Ctx) (M, error) {
 }
 
 // verifyAttestation checks an attestation statement over the authenticator
-// data and the client data hash (when known).
-func verifyAttestation(cs *Checks, att map[any]any, authBytes, clientHash []byte, ad *authData) M {
+// data and the client data hash (when known). certSigned reports whether the
+// first x5c certificate's key verifiably signed this registration, the only
+// case in which that certificate says anything about the authenticator.
+func verifyAttestation(cs *Checks, att map[any]any, authBytes, clientHash []byte, ad *authData) (info M, certSigned bool) {
 	fmtName, _ := att["fmt"].(string)
 	stmt, _ := att["attStmt"].(map[any]any)
-	info := M{"fmt": fmtName, "statement": cborJSON(stmt)}
+	info = M{"fmt": fmtName, "statement": cborJSON(stmt)}
 	if ad.CredKey == nil {
 		cs.add("attested credential data present", "fail", "a registration must carry the new credential", "WebAuthn §7.1 step 19")
-		return info
+		return info, false
 	}
 	signed := append(append([]byte{}, authBytes...), clientHash...)
 	certs := attestationCerts(stmt)
@@ -567,6 +570,7 @@ func verifyAttestation(cs *Checks, att map[any]any, authBytes, clientHash []byte
 		}
 		if len(certs) > 0 {
 			err := webauthnVerify(alg, certs[0].PublicKey, signed, sig)
+			certSigned = err == nil
 			cs.ok(err == nil, "attestation signature (packed, x5c)", detailOr(err, "by "+certs[0].Subject.String()+"; trust in that certificate is not established"), "WebAuthn §8.2")
 			ou := strings.Join(certs[0].Subject.OrganizationalUnit, ",")
 			cs.warn(ou == "Authenticator Attestation", "attestation certificate OU", "OU="+ou, "WebAuthn §8.2.1")
@@ -594,6 +598,7 @@ func verifyAttestation(cs *Checks, att map[any]any, authBytes, clientHash []byte
 		pt := append([]byte{4}, append(ec.X.FillBytes(make([]byte, 32)), ec.Y.FillBytes(make([]byte, 32))...)...)
 		data := append(append(append(append([]byte{0}, ad.RPIDHash...), clientHash...), ad.CredID...), pt...)
 		err := webauthnVerify("ES256", certs[0].PublicKey, data, sig)
+		certSigned = err == nil
 		cs.ok(err == nil, "attestation signature (fido-u2f)", detailOr(err, "by "+certs[0].Subject.String()), "WebAuthn §8.6")
 	default:
 		cs.add("attestation signature", "info", "fmt "+fmtName+" is decoded but its signature is not verified by idpdbg", "WebAuthn §8")
@@ -601,7 +606,7 @@ func verifyAttestation(cs *Checks, att map[any]any, authBytes, clientHash []byte
 	if allZero(ad.AAGUID) {
 		cs.add("AAGUID", "info", "all zeros: the authenticator does not identify its model", "WebAuthn §6.5.1")
 	}
-	return info
+	return info, certSigned
 }
 
 func allZero(b []byte) bool {

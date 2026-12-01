@@ -79,6 +79,11 @@ can't send them elsewhere:
   `confirm` is set, and over MCP it needs both `confirm` and the key's PIN
   in the call: a PIN from the environment lists passkeys but never deletes
   one.
+- **PIV slots.** Over MCP, `card_piv_generate` and `card_piv_import` take
+  the PIV PIN, the management key and `overwrite` only from the call, so a
+  PIN in the environment or a profile can never replace a slot's key. A
+  management key kept PIN-protected on the card still works, unlocked with
+  the PIN from the call.
 - **OpenPGP cards.** Over MCP, `card_openpgp_sign` and `card_openpgp_decrypt`
   only sign and decrypt idpdbg's own test values, so a conversation cannot
   make your card sign or decrypt anything else; use the CLI for that.
@@ -98,4 +103,5 @@ can't send them elsewhere:
 
 Add `trace` to see the raw HTTP exchanges. Requests are redacted, but
 responses are shown as received, so a trace of a token request contains the
-issued tokens.
+issued tokens. Over MCP, while a stored credential is in use, tokens it
+obtained are withheld from the result and the trace shows no response bodies.

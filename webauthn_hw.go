@@ -434,10 +434,11 @@ func hwRegister(c *Ctx, cs *Checks, api *rpAPI, out, o M, origin, rpID string, c
 		cs.add("attested credential data present", "fail", "", "WebAuthn §6.5.1")
 		return nil, nil, nil
 	}
-	out["key_attestation"] = verifyAttestation(cs, att, authBytes, cdHash[:], ad)
+	info, certSigned := verifyAttestation(cs, att, authBytes, cdHash[:], ad)
+	out["key_attestation"] = info
 	if c.Bool("metadata") {
 		stmt, _ := att["attStmt"].(map[any]any)
-		out["metadata"] = mdsForAttestation(c, cs, ad, attestationCerts(stmt), true)
+		out["metadata"] = mdsForAttestation(c, cs, ad, attestationCerts(stmt), certSigned)
 	}
 
 	// What goes to the server: like a browser, honour attestation "none"

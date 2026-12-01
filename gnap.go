@@ -193,6 +193,13 @@ func runGNAPGrant(c *Ctx) (M, error) {
 	ch := make(chan url.Values, 1)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/gnap/finish", func(w http.ResponseWriter, r *http.Request) {
+		// Only a redirect carrying this grant's finish hash ends the wait.
+		q := r.URL.Query()
+		h := sha256.Sum256([]byte(nonce + "\n" + str(inter["finish"]) + "\n" + q.Get("interact_ref") + "\n" + endpoint))
+		if q.Get("interact_ref") == "" || q.Get("hash") != b64url(h[:]) {
+			http.Error(w, "idpdbg: ignored a finish redirect whose hash does not match this grant", http.StatusBadRequest)
+			return
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprint(w, donePage)
 		select {

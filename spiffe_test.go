@@ -91,6 +91,11 @@ func TestSPIFFE(t *testing.T) {
 		res := run(t, "spiffe.svid", M{"svid": chain, "bundle": f.bundleJSON, "expected_id": wl}, nil)
 		noFailures(t, res)
 		wantStatus(t, res, "chain verifies against the trust bundle", "pass")
+		// The bundle itself names no trust domain: without trust_domain
+		// the SVID's own domain is not taken as proof.
+		wantStatus(t, res, "SPIFFE ID is in the bundle's trust domain", "warn")
+		wantStatus(t, run(t, "spiffe.svid", M{"svid": chain, "bundle": f.bundleJSON, "trust_domain": "example.org"}, nil), "SPIFFE ID is in the bundle's trust domain", "pass")
+		wantStatus(t, run(t, "spiffe.svid", M{"svid": chain, "bundle": f.bundleJSON, "trust_domain": "other.example"}, nil), "SPIFFE ID is in the bundle's trust domain", "fail")
 		wantStatus(t, run(t, "spiffe.svid", M{"svid": chain, "bundle": f.rootPEM}, nil), "chain verifies", "pass")
 		other := newSPIFFEFixture(t, []string{wl}, false)
 		wantStatus(t, run(t, "spiffe.svid", M{"svid": chain, "bundle": other.bundleJSON}, nil), "chain verifies", "fail")

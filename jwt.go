@@ -562,7 +562,9 @@ func runJWTVerify(c *Ctx) (M, error) {
 	var direct any
 	source := ""
 	switch {
-	case c.Str("secret") != "" && strings.HasPrefix(alg, "HS"):
+	case c.Str("secret") != "":
+		// The caller's choice of key decides, never the token's alg: a
+		// token that names another algorithm fails against the secret.
 		direct, source = []byte(c.Str("secret")), "shared secret"
 	case c.Str("pem") != "":
 		if direct, err = loadPublicKeyPEM(c.Str("pem")); err != nil {

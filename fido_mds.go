@@ -436,7 +436,7 @@ func mdsForAttestation(c *Ctx, cs *Checks, ad *authData, certs []*x509.Certifica
 	case ad != nil && !allZero(ad.AAGUID):
 		key = "AAGUID " + uuidString(ad.AAGUID)
 		e = blob.byAAGUID(uuidString(ad.AAGUID))
-	case len(certs) > 0:
+	case len(certs) > 0 && attested:
 		kid := attestationKeyID(certs[0])
 		key = "attestation key ID " + kid
 		e = blob.byKeyID(kid)
@@ -453,6 +453,8 @@ func mdsForAttestation(c *Ctx, cs *Checks, ad *authData, certs []*x509.Certifica
 	mdsStatusChecks(cs, e)
 	if attested {
 		mdsAttestationTrust(cs, e, certs)
+	} else if len(certs) > 0 {
+		cs.add("attestation chains to the model's root in the FIDO metadata", "info", "not established: x5c[0] did not verifiably sign this registration", "FIDO MDS3 §3.1.5")
 	}
 	return out
 }

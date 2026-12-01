@@ -699,7 +699,8 @@ func runSSFTransmit(c *Ctx) (M, error) {
 	port := c.Int("port")
 	issuer := fmt.Sprintf("https://localhost:%d", port)
 	token := c.Str("receiver_token")
-	if token == "" {
+	generated := token == ""
+	if generated {
 		token = randToken(24)
 	}
 	if c.Rec != nil {
@@ -740,7 +741,13 @@ func runSSFTransmit(c *Ctx) (M, error) {
 	mux.HandleFunc("/ssf/verify", t.handleVerify)
 	mux.HandleFunc("/ssf/poll/", t.handlePoll)
 
-	out := M{"issuer": issuer, "metadata_url": issuer + "/.well-known/ssf-configuration", "receiver_token": token, "audience": t.audience}
+	// A token from the profile or the environment is a stored secret: over
+	// MCP it is never echoed to the caller.
+	shown := token
+	if !generated && !c.CLI && c.guard != nil {
+		shown = "(from the profile or IDPDBG_RECEIVER_TOKEN; not shown over MCP)"
+	}
+	out := M{"issuer": issuer, "metadata_url": issuer + "/.well-known/ssf-configuration", "receiver_token": shown, "audience": t.audience}
 	var cert *tls.Certificate
 	if c.Str("tls_cert") != "" {
 		pair, err := tls.X509KeyPair([]byte(c.Str("tls_cert")), []byte(c.Str("tls_key")))

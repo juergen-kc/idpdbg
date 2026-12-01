@@ -273,6 +273,8 @@ func TestKerberos(t *testing.T) {
 		}
 		wantStatus(t, dec, "authenticator client matches the ticket", "pass")
 		wantStatus(t, dec, "authenticator is fresh", "pass")
+		wantStatus(t, dec, "authenticator decrypts with the ticket session key", "pass")
+		wantStatus(t, dec, "ticket is within its validity period", "pass")
 		wantStatus(t, run(t, "krb.decode", M{"message": hdr, "keytab": ktBase64(t, oldKT)}, nil), "ticket decrypts with the keytab", "fail")
 		wantStatus(t, run(t, "krb.service_ticket", with(alice, M{"spn": "HTTP/web.idpdbg.test", "service_keytab": ktBase64(t, oldKT)}), nil), "service ticket decrypts", "fail")
 	})

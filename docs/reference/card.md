@@ -96,12 +96,12 @@ MCP tool: `card_piv_generate`. **Changes data at the remote system.**
 |---|---|---|
 | `--reader` | string | Reader name or part of it; default the first reader. |
 | `--slot` | string | PIV slot: 9a, 9c, 9d, 9e or a retired slot 82-95. Default `9a`. |
-| `--piv-pin` | string | PIV PIN; else IDPDBG_PIV_PIN or a no-echo prompt. Never tried with fewer than 2 attempts left, and never retried. Secret: falls back to `IDPDBG_PIV_PIN`, redacted in traces. |
-| `--management-key` | string | PIV management key in hex; else IDPDBG_MANAGEMENT_KEY, the card's PIN-protected key (ykman --protect), or a no-echo prompt. Secret: falls back to `IDPDBG_MANAGEMENT_KEY`, redacted in traces. |
+| `--piv-pin` | string | PIV PIN; else IDPDBG_PIV_PIN or a no-echo prompt. Never tried with fewer than 2 attempts left, and never retried. Secret: falls back to `IDPDBG_PIV_PIN`, redacted in traces. Over MCP it must be passed in the call, never taken from a profile or the environment. |
+| `--management-key` | string | PIV management key in hex; else IDPDBG_MANAGEMENT_KEY, the card's PIN-protected key (ykman --protect), or a no-echo prompt. Secret: falls back to `IDPDBG_MANAGEMENT_KEY`, redacted in traces. Over MCP it must be passed in the call, never taken from a profile or the environment. |
 | `--algorithm` | string | Key type. Default `rsa2048`. One of `rsa2048`, `eccp256`, `eccp384`. |
 | `--common-name` | string | Subject common name for the CSR. **Required.** |
 | `--upn` | string | User principal name to put in the CSR's subject alternative name (Microsoft UPN otherName). |
-| `--overwrite` | bool | Replace the key of a slot that already holds a certificate. |
+| `--overwrite` | bool | Replace the key of a slot that already holds a certificate. Over MCP it must be passed in the call, never taken from a profile or the environment. |
 
 Plus the [common parameters](README.md#common-parameters).
 
@@ -115,8 +115,8 @@ MCP tool: `card_piv_import`. **Changes data at the remote system.**
 |---|---|---|
 | `--reader` | string | Reader name or part of it; default the first reader. |
 | `--slot` | string | PIV slot: 9a, 9c, 9d, 9e or a retired slot 82-95. Default `9a`. |
-| `--piv-pin` | string | PIV PIN; else IDPDBG_PIV_PIN or a no-echo prompt. Never tried with fewer than 2 attempts left, and never retried. Secret: falls back to `IDPDBG_PIV_PIN`, redacted in traces. |
-| `--management-key` | string | PIV management key in hex; else IDPDBG_MANAGEMENT_KEY, the card's PIN-protected key (ykman --protect), or a no-echo prompt. Secret: falls back to `IDPDBG_MANAGEMENT_KEY`, redacted in traces. |
+| `--piv-pin` | string | PIV PIN; else IDPDBG_PIV_PIN or a no-echo prompt. Never tried with fewer than 2 attempts left, and never retried. Secret: falls back to `IDPDBG_PIV_PIN`, redacted in traces. Over MCP it must be passed in the call, never taken from a profile or the environment. |
+| `--management-key` | string | PIV management key in hex; else IDPDBG_MANAGEMENT_KEY, the card's PIN-protected key (ykman --protect), or a no-echo prompt. Secret: falls back to `IDPDBG_MANAGEMENT_KEY`, redacted in traces. Over MCP it must be passed in the call, never taken from a profile or the environment. |
 | `--cert` | string | The certificate (PEM). **Required.** May be a file path (CLI or profile only). |
 
 Plus the [common parameters](README.md#common-parameters).

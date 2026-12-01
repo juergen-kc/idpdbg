@@ -635,11 +635,15 @@ func runPIVGenerate(c *Ctx) (M, error) {
 	} else if old != nil && !c.Bool("overwrite") {
 		return out, fmt.Errorf("slot %02X already holds a certificate for %s: pass overwrite to replace its key", slot.key, old.Subject)
 	}
-	// The PIN is needed for the CSR; check it can be tried before changing anything.
+	// The PIN is needed for the CSR; verify it before changing anything, so
+	// no key is replaced when the PIN is missing or wrong.
 	if n, verified, err := card.pinRetries(); err != nil {
 		return out, err
 	} else if !verified && n < pivMinPINRetries {
 		return out, fmt.Errorf("the PIN has %d attempt(s) left: unblock it with the PUK first", n)
+	}
+	if err := unlockPIN(c, card); err != nil {
+		return out, err
 	}
 	key, err := managementKeyFor(c, card, out)
 	if err != nil {
@@ -658,6 +662,7 @@ func runPIVGenerate(c *Ctx) (M, error) {
 	pubDER, _ := x509.MarshalPKIXPublicKey(pub)
 	out["public_key"] = string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER}))
 
+	// Generating a key can reset the card's PIN-verified state.
 	if err := unlockPIN(c, card); err != nil {
 		return out, fmt.Errorf("the key is on the card, but the CSR needs the PIN: %w", err)
 	}
@@ -744,8 +749,11 @@ func init() {
 	cardSecrets := []Param{
 		{Name: "reader", Type: "string", Desc: "Reader name or part of it; default the first reader"},
 		{Name: "slot", Type: "string", Default: "9a", Desc: "PIV slot: 9a, 9c, 9d, 9e or a retired slot 82-95"},
-		{Name: "piv_pin", Type: "string", Secret: true, Desc: "PIV PIN; else IDPDBG_PIV_PIN or a no-echo prompt. Never tried with fewer than 2 attempts left, and never retried"},
-		{Name: "management_key", Type: "string", Secret: true, Desc: "PIV management key in hex; else IDPDBG_MANAGEMENT_KEY, the card's PIN-protected key (ykman --protect), or a no-echo prompt"},
+		// Changing a slot cannot be undone: over MCP the PIN and management
+		// key must be passed in the call, never taken from a profile or the
+		// environment (as for fido.credential_delete).
+		{Name: "piv_pin", Type: "string", Secret: true, Explicit: true, Desc: "PIV PIN; else IDPDBG_PIV_PIN or a no-echo prompt. Never tried with fewer than 2 attempts left, and never retried"},
+		{Name: "management_key", Type: "string", Secret: true, Explicit: true, Desc: "PIV management key in hex; else IDPDBG_MANAGEMENT_KEY, the card's PIN-protected key (ykman --protect), or a no-echo prompt"},
 	}
 	register(
 		&Op{
@@ -756,7 +764,7 @@ func init() {
 				{Name: "algorithm", Type: "string", Default: "rsa2048", Enum: []string{"rsa2048", "eccp256", "eccp384"}, Desc: "Key type"},
 				{Name: "common_name", Type: "string", Required: true, Desc: "Subject common name for the CSR"},
 				{Name: "upn", Type: "string", Desc: "User principal name to put in the CSR's subject alternative name (Microsoft UPN otherName)"},
-				{Name: "overwrite", Type: "bool", Desc: "Replace the key of a slot that already holds a certificate"},
+				{Name: "overwrite", Type: "bool", Explicit: true, Desc: "Replace the key of a slot that already holds a certificate"},
 			}),
 			Run: runPIVGenerate,
 		},

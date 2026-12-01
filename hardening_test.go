@@ -1,0 +1,97 @@
+package main
+
+import (
+	"bytes"
+	"compress/flate"
+	"encoding/base64"
+	"encoding/json"
+	"net/url"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Nested embedded CBOR (tag 24) is decoded only to a bounded depth, so a
+// small input cannot make memory grow with the square of its size.
+func TestMdocTag24NestingBounded(t *testing.T) {
+	b := []byte{0x01}
+	for i := 0; i < 3000; i++ {
+		hdr := []byte{0xd8, 0x18, 0x59, byte(len(b) >> 8), byte(len(b))} // tag 24, bstr with 2-byte length
+		if len(b) > 0xffff {
+			hdr = []byte{0xd8, 0x18, 0x5a, byte(len(b) >> 24), byte(len(b) >> 16), byte(len(b) >> 8), byte(len(b))}
+		}
+		b = append(hdr, b...)
+	}
+	v, _, err := cborDecodeTagged(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	start := time.Now()
+	if _, ok := mdocJSON(v).(string); !ok {
+		t.Error("deep nesting was decoded to the bottom")
+	}
+	runtime.ReadMemStats(&after)
+	if d, n := time.Since(start), after.TotalAlloc-before.TotalAlloc; d > 2*time.Second || n > 32<<20 {
+		t.Errorf("took %v and %d MiB for a %d-byte input", d, n>>20, len(b))
+	}
+}
+
+// An x5c certificate only counts for metadata trust when its key signed
+// this registration.
+func TestAttestationCertNeedsSignature(t *testing.T) {
+	_, cert, _, _ := selfSigned(t)
+	ad := &authData{CredKey: cert.PublicKey, AAGUID: make([]byte, 16)}
+	for _, f := range []string{"packed", "none", "tpm"} {
+		var cs Checks
+		att := map[any]any{"fmt": f, "attStmt": map[any]any{"alg": int64(-257), "sig": []byte{1, 2, 3}, "x5c": []any{cert.Raw}}}
+		if _, signed := verifyAttestation(&cs, att, []byte("auth"), make([]byte, 32), ad); signed {
+			t.Errorf("fmt %s: an unverified x5c counted as signing the registration", f)
+		}
+	}
+}
+
+// Only the answer to this run's request ends a loopback listener's wait.
+func TestSAMLListenerCorrelation(t *testing.T) {
+	r := &builtRequest{ID: "_req1"}
+	msg := func(irt string) string {
+		return base64.StdEncoding.EncodeToString([]byte(`<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" ID="_r" InResponseTo="` + irt + `"/>`))
+	}
+	if !samlCorrelated(url.Values{"SAMLResponse": {msg("_req1")}}, r) {
+		t.Error("the genuine response was refused")
+	}
+	if samlCorrelated(url.Values{"SAMLResponse": {msg("_other")}}, r) || samlCorrelated(url.Values{"SAMLResponse": {"bm90IHhtbA=="}}, r) {
+		t.Error("a response to another request was accepted")
+	}
+	// Redirect binding: deflated.
+	var buf bytes.Buffer
+	w, _ := flate.NewWriter(&buf, flate.DefaultCompression)
+	w.Write([]byte(`<samlp:LogoutResponse xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" InResponseTo="_req1"/>`))
+	w.Close()
+	if !samlCorrelated(url.Values{"SAMLResponse": {base64.StdEncoding.EncodeToString(buf.Bytes())}}, r) {
+		t.Error("a deflated genuine response was refused")
+	}
+	r.RelayState = "rs-123"
+	if !samlCorrelated(url.Values{"SAMLart": {"AAQ"}, "RelayState": {"rs-123"}}, r) || samlCorrelated(url.Values{"SAMLart": {"AAQ"}, "RelayState": {"x"}}, r) {
+		t.Error("RelayState correlation")
+	}
+}
+
+// A receiver token from the environment is a stored secret: over MCP it is
+// not echoed in the result.
+func TestSSFTransmitStoredTokenNotEchoed(t *testing.T) {
+	t.Setenv("IDPDBG_RECEIVER_TOKEN", "stored-receiver-token")
+	res, err := runOp(t.Context(), findOp("ssf.transmit"), M{"port": freePort(t), "wait": 1}, false, nil)
+	if res == nil {
+		t.Fatalf("ssf.transmit: %v", err)
+	}
+	if b, _ := json.Marshal(res); strings.Contains(string(b), "stored-receiver-token") {
+		t.Errorf("the stored token reached the MCP caller: %s", res["receiver_token"])
+	}
+	cli, _ := runOp(t.Context(), findOp("ssf.transmit"), M{"port": freePort(t), "wait": 1}, true, nil)
+	if cli == nil || cli["receiver_token"] != "stored-receiver-token" {
+		t.Errorf("CLI: %v", cli["receiver_token"])
+	}
+}

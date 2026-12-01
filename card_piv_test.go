@@ -223,6 +223,19 @@ func TestPIVKeyLifecycleAndPKINIT(t *testing.T) {
 	if _, err := tryOp(t, "card.piv_generate", with(secrets, M{"common_name": "alice"})); err == nil || !strings.Contains(err.Error(), "overwrite") {
 		t.Errorf("overwrite guard: %v", err)
 	}
+	// Over MCP a stored PIN or management key never replaces a slot's key:
+	// both must be passed in the call, and the PIN is checked first.
+	before := card.generated
+	t.Setenv("IDPDBG_PIV_PIN", "123456")
+	t.Setenv("IDPDBG_MANAGEMENT_KEY", hex.EncodeToString(mgmtKey))
+	if _, err := tryOp(t, "card.piv_generate", M{"common_name": "mallory", "overwrite": true}); err == nil || card.generated != before {
+		t.Errorf("MCP replaced a key with stored secrets: %v (generated %d)", err, card.generated)
+	}
+	if _, err := tryOp(t, "card.piv_generate", M{"common_name": "mallory", "overwrite": true, "management_key": hex.EncodeToString(mgmtKey)}); err == nil || card.generated != before {
+		t.Errorf("MCP replaced a key without a PIN in the call: %v (generated %d)", err, card.generated)
+	}
+	t.Setenv("IDPDBG_PIV_PIN", "")
+	t.Setenv("IDPDBG_MANAGEMENT_KEY", "")
 
 	// PKINIT with the card's key, in both modes (RSA decrypts on the card).
 	kdc := newMockKDC(t, "IDPDBG.TEST")
