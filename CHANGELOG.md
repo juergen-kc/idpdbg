@@ -14,6 +14,23 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Added
+- `krb spake`: get a TGT with SPAKE pre-authentication (RFC 9588), the
+  password-authenticated key exchange MIT Kerberos offers. It checks that
+  the KDC offers SPAKE, negotiates a group (edwards25519, P-256, P-384 or
+  P-521, in the order given with `--groups`; the KDC's optimistic challenge
+  is accepted when its group is offered), validates the KDC's public key,
+  answers with SF-NONE, and verifies that the AS-REP is encrypted in the
+  strengthened reply key. `--fast` runs it inside FAST, with the same armor
+  options as `krb fast`. Checked against RFC 9588's test vectors (whose
+  P-521 multiplier is 66 bytes, not the 48 its group registry lists) and
+  against MIT Kerberos 1.21 in CI.
+- `krb fast` and `krb spake`: armor from a principal in another realm
+  (`--armor-principal host/client@OTHER.REALM`, with `--armor-kdc` for its
+  KDCs): idpdbg gets its TGT there, exchanges it for a cross-realm TGT to
+  the client's realm and armors with that. Tested against MIT Kerberos with
+  a second, trusted realm.
+
 ## [0.39.0] - 2026-12-01
 
 ### Added

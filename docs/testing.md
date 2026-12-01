@@ -88,7 +88,10 @@ is in [development.md](development.md#interop-tests).
     roastable;
   - service tickets with MIT's PAC;
   - S4U2Self, and S4U2Proxy refused by its db2 database and explained;
-  - FAST, armored by a service account's TGT and by anonymous PKINIT;
+  - FAST, armored by a service account's TGT, by anonymous PKINIT and by
+    a cross-realm TGT from a second realm (OTHER.TEST) that MIT.TEST trusts;
+  - SPAKE pre-authentication (RFC 9588) in all four groups, a wrong
+    password refused, and SPAKE inside FAST;
   - PKINIT in both Diffie-Hellman and public-key encryption mode, and
     anonymous PKINIT with the KDC's contribution to the session key.
 
@@ -175,8 +178,9 @@ Compared with the upstream debugger, this version leaves out:
 - On smart cards: OpenPGP key generation and import, OpenPGP PINs hashed
   with a KDF, changing PIV PINs, PUKs or management keys, and secure
   messaging.
-- FAST with cross-realm armor, and FAST factors other than encrypted
-  challenge.
+- SPAKE second factors other than SF-NONE (none is registered yet), and
+  the KDC's optimistic SPAKE challenge against a real KDC (tested against
+  the emulated one).
 - For SPIRE: activating, tainting and revoking a new X.509 authority (only
   preparing one is tested against the real server, since activating would
   re-sign its SVID under a CA the test bundle lacks), and upstream

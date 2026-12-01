@@ -42,6 +42,7 @@ type mockKDC struct {
 	asReqs    int              // AS-REQs received
 	mu        sync.Mutex
 	pk        *mockPKINIT // answers PKINIT when set (krb_pkinit_test.go)
+	spake     *mockSPAKE  // offers SPAKE when set (krb_spake_test.go)
 }
 
 func newMockKDC(t *testing.T, realm string) *mockKDC {
@@ -136,7 +137,14 @@ func (k *mockKDC) as(b []byte) []byte {
 	info, _ := asn1.Marshal(types.ETypeInfo2{{EType: 18, Salt: k.realm + user}})
 	etypeInfo := types.PAData{PADataType: patype.PA_ETYPE_INFO2, PADataValue: info}
 	preauth := false
-	if !k.noPreauth[user] {
+	if k.spake != nil && !k.noPreauth[user] {
+		rep, key := k.spakeAS(req, b, clientKey, etypeInfo, tgs)
+		if rep != nil {
+			return rep
+		}
+		clientKey, preauth = key, true
+	}
+	if !k.noPreauth[user] && !preauth {
 		var ts *types.PAData
 		for i := range req.PAData {
 			if req.PAData[i].PADataType == patype.PA_ENC_TIMESTAMP {

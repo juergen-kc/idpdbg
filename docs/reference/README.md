@@ -17,7 +17,7 @@ Every operation runs as `idpdbg <group> <operation> [--param value ...]` and as 
 | [wstrust](wstrust.md) — WS-Trust | [`issue`](wstrust.md#wstrust-issue), [`validate`](wstrust.md#wstrust-validate) |
 | [scim](scim.md) — SCIM 2.0 provisioning | [`discover`](scim.md#scim-discover), [`request`](scim.md#scim-request), [`bulk`](scim.md#scim-bulk), [`scenario`](scim.md#scim-scenario) |
 | [ldap](ldap.md) — LDAP and Active Directory | [`rootdse`](ldap.md#ldap-rootdse), [`bind`](ldap.md#ldap-bind), [`search`](ldap.md#ldap-search), [`modify`](ldap.md#ldap-modify), [`add`](ldap.md#ldap-add), [`delete`](ldap.md#ldap-delete), [`rename`](ldap.md#ldap-rename), [`compare`](ldap.md#ldap-compare), [`passwd`](ldap.md#ldap-passwd) |
-| [krb](krb.md) — Kerberos | [`kinit`](krb.md#krb-kinit), [`service_ticket`](krb.md#krb-service_ticket), [`keytab`](krb.md#krb-keytab), [`decode`](krb.md#krb-decode), [`pac`](krb.md#krb-pac), [`fast`](krb.md#krb-fast), [`pkinit`](krb.md#krb-pkinit), [`s4u`](krb.md#krb-s4u) |
+| [krb](krb.md) — Kerberos | [`kinit`](krb.md#krb-kinit), [`service_ticket`](krb.md#krb-service_ticket), [`keytab`](krb.md#krb-keytab), [`decode`](krb.md#krb-decode), [`pac`](krb.md#krb-pac), [`fast`](krb.md#krb-fast), [`pkinit`](krb.md#krb-pkinit), [`s4u`](krb.md#krb-s4u), [`spake`](krb.md#krb-spake) |
 | [spnego](spnego.md) — SPNEGO (HTTP Negotiate) | [`http`](spnego.md#spnego-http) |
 | [pki](pki.md) — X.509 certificates, OCSP and CRLs | [`decode`](pki.md#pki-decode), [`verify`](pki.md#pki-verify), [`ca`](pki.md#pki-ca), [`issue`](pki.md#pki-issue), [`ocsp`](pki.md#pki-ocsp), [`crl`](pki.md#pki-crl) |
 | [tls](tls.md) — TLS servers | [`probe`](tls.md#tls-probe) |

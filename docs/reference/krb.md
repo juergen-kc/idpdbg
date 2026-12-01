@@ -101,9 +101,10 @@ MCP tool: `krb_fast`.
 | `--password` | string | Password (prefer env IDPDBG_PASSWORD or a profile). Secret: falls back to `IDPDBG_PASSWORD`, redacted in traces. |
 | `--keytab` | string | Client keytab instead of a password (a path, or base64). May be a file path (CLI or profile only). |
 | `--etypes` | list | Encryption types to request. Default `aes256-cts-hmac-sha1-96,aes128-cts-hmac-sha1-96,aes256-cts-hmac-sha384-192,aes128-cts-hmac-sha256-128`. |
-| `--armor-principal` | string | Principal whose TGT armors the request, usually a machine account (host/client.example.com, or CLIENT$ on Active Directory); default: the client itself. |
+| `--armor-principal` | string | Principal whose TGT armors the request, usually a machine account (host/client.example.com, or CLIENT$ on Active Directory); in another realm (user@OTHER.REALM) its TGT is exchanged for a cross-realm TGT; default: the client itself. |
 | `--armor-keytab` | string | Keytab of armor_principal (a path, or base64). May be a file path (CLI or profile only). |
 | `--armor-password` | string | Password of armor_principal. Secret: falls back to `IDPDBG_ARMOR_PASSWORD`, redacted in traces. |
+| `--armor-kdc` | list | KDC host[:port] list of armor_principal's realm when it is another realm; default: kdc. |
 | `--armor-anonymous` | bool | Armor with a TGT from anonymous PKINIT (RFC 8062) instead: no machine account needed, and the KDC is authenticated by its certificate (pass its CA as ca_cert). |
 | `--target-spn` | string | Also get a service ticket for this SPN inside FAST, e.g. HTTP/web.example.com. |
 
@@ -153,5 +154,30 @@ MCP tool: `krb_s4u`.
 | `--target-spn` | string | Service to delegate to (S4U2Proxy), e.g. cifs/files.example.com. |
 | `--rbcd` | bool | Send PA-PAC-OPTIONS asking for resource-based constrained delegation (needed by Windows KDCs for RBCD). Default `true`. |
 | `--target-keytab` | string | The target service's keytab, to decrypt the delegated ticket. May be a file path (CLI or profile only). |
+
+Plus the [common parameters](README.md#common-parameters).
+
+## krb spake
+
+Get a TGT with SPAKE pre-authentication (RFC 9588), the password-authenticated key exchange MIT Kerberos offers: checks the KDC offers it, negotiates a group (edwards25519, P-256, P-384, P-521; the KDC's optimistic challenge is accepted), validates the KDC's public key, proves the password without exposing anything to offline guessing, and verifies the reply key was strengthened. With fast it runs inside FAST armor (same armor options as krb.fast). Returns ticket descriptions only, never usable tickets or keys.
+
+MCP tool: `krb_spake`.
+
+| Parameter | Type | Description |
+|---|---|---|
+| `--principal` | string | Client principal, user or user@REALM. |
+| `--realm` | string | Realm, if not in principal. |
+| `--kdc` | list | KDC host[:port] list; default from krb5_conf or DNS SRV records. |
+| `--krb5-conf` | string | krb5.conf to use instead of kdc/etypes (a path from the CLI or a profile). May be a file path (CLI or profile only). |
+| `--password` | string | Password (prefer env IDPDBG_PASSWORD or a profile). Secret: falls back to `IDPDBG_PASSWORD`, redacted in traces. |
+| `--keytab` | string | Client keytab instead of a password (a path, or base64). May be a file path (CLI or profile only). |
+| `--etypes` | list | Encryption types to request. Default `aes256-cts-hmac-sha1-96,aes128-cts-hmac-sha1-96,aes256-cts-hmac-sha384-192,aes128-cts-hmac-sha256-128`. |
+| `--groups` | list | Groups to offer, most preferred first. Default `edwards25519,P-256,P-384,P-521`. |
+| `--fast` | bool | Run SPAKE inside FAST armor. |
+| `--armor-principal` | string | Principal whose TGT armors the request, usually a machine account (host/client.example.com, or CLIENT$ on Active Directory); in another realm (user@OTHER.REALM) its TGT is exchanged for a cross-realm TGT; default: the client itself. |
+| `--armor-keytab` | string | Keytab of armor_principal (a path, or base64). May be a file path (CLI or profile only). |
+| `--armor-password` | string | Password of armor_principal. Secret: falls back to `IDPDBG_ARMOR_PASSWORD`, redacted in traces. |
+| `--armor-kdc` | list | KDC host[:port] list of armor_principal's realm when it is another realm; default: kdc. |
+| `--armor-anonymous` | bool | Armor with a TGT from anonymous PKINIT (RFC 8062) instead: no machine account needed, and the KDC is authenticated by its certificate (pass its CA as ca_cert). |
 
 Plus the [common parameters](README.md#common-parameters).

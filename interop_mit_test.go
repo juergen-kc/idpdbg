@@ -142,4 +142,32 @@ func TestMITInterop(t *testing.T) {
 		kcWant(t, res, "DH: KDCDHKeyInfo nonce matches the PKAuthenticator", "warn")
 		kcWant(t, res, "RSA: content encryption", "warn")
 	})
+	t.Run("krb spake: every group", func(t *testing.T) {
+		for _, g := range []string{"edwards25519", "P-256", "P-384", "P-521"} {
+			res := kcRun(t, "krb.spake", mitArgs("alice", M{"password": pw, "groups": g}), nil)
+			kcClean(t, res)
+			kcWant(t, res, "AS-REP decrypts with the SPAKE reply key K'[0] (reply key strengthened)", "pass")
+			if res["spake"].(M)["group"] != g {
+				t.Errorf("%s: %v", g, res["spake"])
+			}
+		}
+		kcWant(t, kcRun(t, "krb.spake", mitArgs("alice", M{"password": "wrong"}), nil), "SPAKE response accepted (TGT issued)", "fail")
+	})
+
+	// OTHER.TEST, served by the same KDC, is trusted by MIT.TEST.
+	armor := M{"armor_principal": "host/armor.other.test@OTHER.TEST", "armor_keytab": mitKeytab(t, "armor-other")}
+	t.Run("krb fast: cross-realm armor", func(t *testing.T) {
+		res := kcRun(t, "krb.fast", mitArgs("alice", M{"password": pw}, armor), nil)
+		kcClean(t, res)
+		kcWant(t, res, "cross-realm TGT issued", "pass")
+		kcWant(t, res, "armor is a cross-realm TGT for MIT.TEST", "pass")
+		kcWant(t, res, "encrypted challenge accepted (TGT issued)", "pass")
+	})
+
+	t.Run("krb spake inside FAST with cross-realm armor", func(t *testing.T) {
+		res := kcRun(t, "krb.spake", mitArgs("alice", M{"password": pw, "fast": true}, armor), nil)
+		kcClean(t, res)
+		kcWant(t, res, "AS-REP carries PA-FX-FAST", "pass")
+		kcWant(t, res, "AS-REP decrypts with the SPAKE reply key K'[0] (reply key strengthened)", "pass")
+	})
 }

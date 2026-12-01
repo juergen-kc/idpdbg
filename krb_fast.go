@@ -14,9 +14,11 @@ import (
 	"time"
 
 	"github.com/jcmturner/gofork/encoding/asn1"
+	"github.com/jcmturner/gokrb5/v8/config"
 	"github.com/jcmturner/gokrb5/v8/crypto"
 	"github.com/jcmturner/gokrb5/v8/iana/errorcode"
 	"github.com/jcmturner/gokrb5/v8/iana/keyusage"
+	"github.com/jcmturner/gokrb5/v8/iana/nametype"
 	"github.com/jcmturner/gokrb5/v8/iana/patype"
 	"github.com/jcmturner/gokrb5/v8/messages"
 	"github.com/jcmturner/gokrb5/v8/types"
@@ -419,7 +421,7 @@ func armorTicket(c *Ctx, s *krbSetup, cs *Checks, out M) (*fastTunnel, error) {
 			name, realm = ap[:i], ap[i+1:]
 		}
 		if realm != s.realm {
-			return nil, fmt.Errorf("armor_principal is in realm %s: cross-realm armor is not supported, use a principal in %s", realm, s.realm)
+			return crossRealmArmor(c, s, name, realm, cs, out)
 		}
 		as := &krbSetup{cfg: s.cfg, realm: s.realm, user: name, kdcs: s.kdcs}
 		if k := c.Str("armor_keytab"); k != "" {
@@ -449,6 +451,76 @@ func armorTicket(c *Ctx, s *krbSetup, cs *Checks, out M) (*fastTunnel, error) {
 		cs.add("armor source", "info", note, "RFC 6113 §5.4.1.1")
 	}
 	return armorFromTGT(cl.Credentials.CName(), s.realm, rep.Ticket, rep.DecryptedEncPart.Key, out, who)
+}
+
+// crossRealmArmor armors with a principal of another realm: its TGT from
+// its own KDC, exchanged there for a cross-realm TGT to the client's realm
+// (krbtgt/CLIENT.REALM@ARMOR.REALM), which the client's KDC accepts as
+// armor when the realms trust each other.
+func crossRealmArmor(c *Ctx, s *krbSetup, name, realm string, cs *Checks, out M) (*fastTunnel, error) {
+	if !krbRealmRe.MatchString(realm) {
+		return nil, fmt.Errorf("armor_principal realm %q contains characters a realm may not", realm)
+	}
+	kdcs := c.List("armor_kdc")
+	if len(kdcs) == 0 {
+		for _, r := range s.cfg.Realms {
+			if r.Realm == realm {
+				kdcs = r.KDC
+			}
+		}
+	}
+	if len(kdcs) == 0 {
+		kdcs = s.kdcs
+	}
+	for i, k := range kdcs {
+		if !krbKDCRe.MatchString(k) {
+			return nil, fmt.Errorf("armor_kdc %q is not host[:port]", k)
+		}
+		if !strings.Contains(k, ":") {
+			kdcs[i] = k + ":88"
+		}
+		if err := c.allowDestination("Kerberos credentials", "kerberos://"+kdcs[i]); err != nil {
+			return nil, err
+		}
+	}
+	cfg := *s.cfg
+	cfg.Realms = append([]config.Realm{{Realm: realm, KDC: kdcs}}, s.cfg.Realms...)
+	as := &krbSetup{cfg: &cfg, realm: realm, user: name, kdcs: kdcs, cname: types.NewPrincipalName(nametype.KRB_NT_PRINCIPAL, name)}
+	if k := c.Str("armor_keytab"); k != "" {
+		var err error
+		if as.kt, err = loadKeytab(k); err != nil {
+			return nil, fmt.Errorf("armor_keytab: %w", err)
+		}
+	}
+	if as.kt == nil && c.Str("armor_password") == "" {
+		return nil, errors.New("pass armor_keytab or armor_password with armor_principal")
+	}
+	cl, err := as.client(&Ctx{Args: M{"password": c.Str("armor_password")}})
+	if err != nil {
+		return nil, err
+	}
+	who := name + "@" + realm
+	req, err := messages.NewASReqForTGT(realm, &cfg, cl.Credentials.CName())
+	if err != nil {
+		return nil, err
+	}
+	rep, err := cl.ASExchange(realm, req, 0)
+	if !cs.ok(err == nil, "armor TGT issued", detailOr(err, who+" from its own realm"), "RFC 6113 §5.4.1.1") {
+		return nil, nil
+	}
+	sname := types.NewPrincipalName(nametype.KRB_NT_SRV_INST, "krbtgt/"+s.realm)
+	tgsReq, err := messages.NewTGSReq(cl.Credentials.CName(), realm, &cfg, rep.Ticket, rep.DecryptedEncPart.Key, sname, false)
+	if err != nil {
+		return nil, err
+	}
+	_, tgsRep, err := cl.TGSExchange(tgsReq, realm, rep.Ticket, rep.DecryptedEncPart.Key, 0)
+	if !cs.ok(err == nil, "cross-realm TGT issued", detailOr(err, "krbtgt/"+s.realm+"@"+realm), "RFC 4120 §1.2") {
+		return nil, nil
+	}
+	cs.ok(tgsRep.Ticket.SName.PrincipalNameString() == "krbtgt/"+s.realm && strings.EqualFold(tgsRep.Ticket.Realm, realm), "armor is a cross-realm TGT for "+s.realm,
+		tgsRep.Ticket.SName.PrincipalNameString()+"@"+tgsRep.Ticket.Realm, "RFC 6113 §5.4.1.1")
+	out["armor_cross_realm"] = M{"armor_realm": realm, "armor_kdcs": kdcs, "ticket": describeTicket(tgsRep.Ticket)}
+	return armorFromTGT(cl.Credentials.CName(), realm, tgsRep.Ticket, tgsRep.DecryptedEncPart.Key, out, who+" (cross-realm)")
 }
 
 // armorFromTGT builds the FAST armor (an AP-REQ with a fresh subkey) and
@@ -873,11 +945,7 @@ func init() {
 		Summary: "Get a TGT inside Kerberos FAST armoring (RFC 6113): checks the KDC advertises FAST, armors the AS exchange with a TGT (a machine account's, one from anonymous PKINIT, or the client's own), " +
 			"authenticates with the encrypted challenge factor and verifies the armored replies: integrity-protected errors, the KDC's own challenge, the strengthened reply key and the ticket checksum. " +
 			"With target_spn it also gets a service ticket with FAST and implicit armor. Returns ticket descriptions only, never usable tickets or keys.",
-		Params: joinParams(krbParams, []Param{
-			{Name: "armor_principal", Type: "string", Desc: "Principal whose TGT armors the request, usually a machine account (host/client.example.com, or CLIENT$ on Active Directory); default: the client itself"},
-			{Name: "armor_keytab", Type: "string", Path: true, Desc: "Keytab of armor_principal (a path, or base64)"},
-			{Name: "armor_password", Type: "string", Secret: true, Desc: "Password of armor_principal"},
-			{Name: "armor_anonymous", Type: "bool", Desc: "Armor with a TGT from anonymous PKINIT (RFC 8062) instead: no machine account needed, and the KDC is authenticated by its certificate (pass its CA as ca_cert)"},
+		Params: joinParams(krbParams, fastArmorParams, []Param{
 			{Name: "target_spn", Type: "string", Desc: "Also get a service ticket for this SPN inside FAST, e.g. HTTP/web.example.com"},
 		}),
 		Run: runFAST,

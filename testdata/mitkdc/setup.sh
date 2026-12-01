@@ -1,10 +1,13 @@
 #!/bin/sh
-# Create MIT.TEST with the principals the interop tests use, export keytabs
-# and the PKINIT certificates to /export, then run the KDC in the foreground.
+# Create MIT.TEST with the principals the interop tests use, and OTHER.TEST,
+# a second realm that MIT.TEST trusts (for cross-realm FAST armor); export
+# keytabs and the PKINIT certificates to /export, then run the KDC for both
+# realms in the foreground. SPAKE pre-authentication (RFC 9588) is on.
 # Every password and key here belongs to this throwaway test realm only.
 set -eu
 
 REALM=MIT.TEST
+OTHER=OTHER.TEST
 PW='Idpdbg-Interop-1'
 OUT=/export
 KDB=/var/lib/krb5kdc
@@ -13,8 +16,12 @@ mkdir -p "$OUT" /etc/krb5kdc
 cat > /etc/krb5.conf <<CONF
 [libdefaults]
   default_realm = $REALM
+  spake_preauth_groups = edwards25519 P-256 P-384 P-521
 [realms]
   $REALM = {
+    kdc = localhost
+  }
+  $OTHER = {
     kdc = localhost
   }
 CONF
@@ -75,11 +82,19 @@ cat > /etc/krb5kdc/kdc.conf <<CONF
     pkinit_identity = FILE:$KDB/kdc.pem,$KDB/kdc.key
     pkinit_anchors = FILE:$KDB/ca.pem
   }
+  $OTHER = {
+    database_name = $KDB/other
+    key_stash_file = $KDB/other.stash
+    acl_file = /etc/krb5kdc/kadm5.acl
+    supported_enctypes = aes256-cts-hmac-sha1-96:normal aes128-cts-hmac-sha1-96:normal
+  }
 CONF
 touch /etc/krb5kdc/kadm5.acl
 
 kdb5_util create -s -r "$REALM" -P "$PW-master" >/dev/null
-k() { kadmin.local -q "$1" >/dev/null; }
+kdb5_util create -s -r "$OTHER" -P "$PW-master" >/dev/null
+k() { kadmin.local -r "$REALM" -q "$1" >/dev/null; }
+ko() { kadmin.local -r "$OTHER" -q "$1" >/dev/null; }
 k "addprinc +requires_preauth -pw $PW alice"
 # asrep does not require pre-authentication: AS-REP roastable.
 k "addprinc -pw $PW asrep"
@@ -91,6 +106,12 @@ k "addprinc +requires_preauth -e aes256-cts-hmac-sha384-192:normal -randkey HTTP
 k "addprinc +requires_preauth +ok_to_auth_as_delegate -randkey svc-web"
 # Anonymous PKINIT (RFC 8062), e.g. to armor FAST without a machine account.
 k "addprinc -randkey WELLKNOWN/ANONYMOUS"
+# OTHER.TEST -> MIT.TEST trust: the same cross-realm key in both databases.
+k "addprinc -e aes256-cts-hmac-sha1-96:normal -pw $PW-crossrealm krbtgt/$REALM@$OTHER"
+ko "addprinc -e aes256-cts-hmac-sha1-96:normal -pw $PW-crossrealm krbtgt/$REALM@$OTHER"
+# A machine account in OTHER.TEST whose TGT armors MIT.TEST requests.
+ko "addprinc +requires_preauth -randkey host/armor.other.test"
+ko "ktadd -k $OUT/armor-other.keytab host/armor.other.test"
 k "ktadd -k $OUT/alice.keytab -norandkey alice"
 k "ktadd -k $OUT/web.keytab HTTP/web.mit.test"
 k "ktadd -k $OUT/sha2.keytab -e aes256-cts-hmac-sha384-192:normal HTTP/sha2.mit.test"
@@ -98,4 +119,4 @@ k "ktadd -k $OUT/svc-web.keytab svc-web"
 chmod -R a+r "$OUT"
 krb5kdc -V 2>/dev/null > "$OUT/version" || dpkg-query -W -f='${Version}' krb5-kdc > "$OUT/version"
 touch "$OUT/ready"
-exec krb5kdc -n
+exec krb5kdc -n -r "$REALM" -r "$OTHER"
