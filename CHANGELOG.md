@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-01
+
 ### Added
 - `pki crl` checks indirect CRLs, which a separate CRL issuer signs for
   several CAs (RFC 5280 §5.2.5, §5.3.3, §6.3.3): the certificate's
@@ -964,7 +966,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.40.0...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.41.0...HEAD
+[0.41.0]: https://github.com/juergen-kc/idpdbg/compare/v0.40.0...v0.41.0
 [0.40.0]: https://github.com/juergen-kc/idpdbg/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/juergen-kc/idpdbg/compare/v0.38.0...v0.39.0
 [0.38.0]: https://github.com/juergen-kc/idpdbg/compare/v0.37.1...v0.38.0
