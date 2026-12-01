@@ -14,6 +14,30 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Added
+- `webauthn register`: the software authenticator attests in three more
+  formats, issued by `--attestation-ca` or a throwaway CA:
+  - `tpm`: a software TPM (FIDO's conformance-testing manufacturer ID,
+    ES256 or RS256 credentials), with a TPMS_ATTEST certify statement and
+    an AIK certificate as WebAuthn §8.3.1 requires. go-webauthn accepts it.
+  - `android-key`: a software-backed Android Keystore key, with the key
+    description bound to the client data hash.
+  - `apple`: Apple anonymous attestation, with the nonce extension.
+
+  Android Key and Apple attestation chains to that CA, not to Google's or
+  Apple's roots, so a relying party that pins those must reject it; the
+  result says so. The `bad_attestation_signature`,
+  `bad_attestation_certificate` and `broken_attestation_chain` tampers
+  work with all three.
+- `webauthn decode` (and the registration checks) verify `tpm`,
+  `android-key` and `apple` attestation statements instead of only
+  decoding them: signatures, the certified key, extraData, the AIK
+  certificate requirements, the Android key description (challenge,
+  origin, purpose, scope, security level) and the Apple nonce. A verified
+  statement now also counts for the FIDO metadata trust check. Checked
+  against attestation recorded from real devices: a Windows Hello TPM
+  (SHA-1), software and TEE Android keys, and Apple.
+
 ## [0.38.0] - 2026-12-01
 
 ### Added

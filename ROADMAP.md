@@ -47,8 +47,6 @@ Legacy or niche: planned when someone needs them.
 - OpenPGP cards whose PINs are hashed with a KDF (DO F9)
 - ML-DSA keys in COSE for the software authenticator (passkeys), once
   relying parties accept them
-- More attestation formats for the software authenticator: TPM, Android
-  and Apple
 - On Windows, the `fido` commands without administrator rights (Windows'
   WebAuthn API has no credential management for security keys)
 

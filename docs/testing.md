@@ -164,8 +164,11 @@ Compared with the upstream debugger, this version leaves out:
 - SAML 1.1 browser profiles; WS-Trust renew and cancel, and
   proof-of-possession keys.
 - The Digital Credentials API.
-- For the software authenticator, the TPM, Android and Apple attestation
-  formats; ML-DSA keys in COSE (passkeys).
+- For the software authenticator, ML-DSA keys in COSE (passkeys). Its TPM,
+  Android Key and Apple attestation is tested against go-webauthn (which
+  verifies TPM attestation in full, and rejects Android Key and Apple for
+  not chaining to Google's and Apple's roots) and idpdbg's own decoder,
+  not against a relying party that trusts its CA for those two.
 - On security keys: setting or changing the PIN, Bluetooth, and on Windows
   the `fido` commands without administrator rights. Credential management
   and NFC are tested against emulated keys only.

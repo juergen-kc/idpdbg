@@ -600,6 +600,8 @@ func verifyAttestation(cs *Checks, att map[any]any, authBytes, clientHash []byte
 		err := webauthnVerify("ES256", certs[0].PublicKey, data, sig)
 		certSigned = err == nil
 		cs.ok(err == nil, "attestation signature (fido-u2f)", detailOr(err, "by "+certs[0].Subject.String()), "WebAuthn §8.6")
+	case "tpm", "android-key", "apple":
+		certSigned = verifyFormatAttestation(cs, fmtName, stmt, authBytes, clientHash, ad, certs)
 	default:
 		cs.add("attestation signature", "info", "fmt "+fmtName+" is decoded but its signature is not verified by idpdbg", "WebAuthn §8")
 	}

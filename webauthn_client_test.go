@@ -596,3 +596,65 @@ func TestWebAuthnCertificateAttestation(t *testing.T) {
 		t.Error("an attestation_ca without its key was accepted")
 	}
 }
+
+// TPM, Android Key and Apple attestation from the software authenticator.
+// go-webauthn verifies TPM attestation in full; it pins Google's and Apple's
+// roots for the other two, so it must reject them, and idpdbg's decoder
+// checks them instead.
+func TestWebAuthnFormatAttestation(t *testing.T) {
+	rp := newTestRP(t)
+	rp.direct = true
+	reg := func(user string, extra M) M {
+		m := M{"server": rp.url, "username": user}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return run(t, "webauthn.register", m, nil)
+	}
+	decode := func(r M) M {
+		cred := r["credential_response"].(M)["response"].(M)
+		return run(t, "webauthn.decode", M{"attestation_object": cred["attestationObject"], "client_data_json": cred["clientDataJSON"]}, nil)
+	}
+
+	for _, alg := range []int{-7, -257} {
+		r := reg(fmt.Sprintf("tpm%d", alg), M{"attestation_format": "tpm", "alg": alg})
+		noFailures(t, r)
+		wantStatus(t, r, "server accepts the registration", "pass")
+		d := decode(r)
+		noFailures(t, d)
+		for _, n := range []string{"attestation signature (tpm, AIK over certInfo)", "pubArea is the credential public key",
+			"certInfo names the attested key (pubArea)", "AIK certificate has the tcg-kp-AIKCertificate key usage", "AIK certificate AAGUID matches the authenticator data"} {
+			wantStatus(t, d, n, "pass")
+		}
+	}
+	if _, err := tryOp(t, "webauthn.register", M{"server": rp.url, "username": "tpm-eddsa", "attestation_format": "tpm", "alg": -8}); err == nil {
+		t.Error("tpm with an EdDSA credential was not refused")
+	}
+	for tm, check := range map[string]string{"bad_attestation_signature": "attestation signature (tpm, AIK over certInfo)", "bad_attestation_certificate": "AIK certificate: version 3, empty subject, not a CA"} {
+		r := reg("tpm-"+tm, M{"attestation_format": "tpm", "tamper": tm})
+		wantStatus(t, r, "server rejects "+tamperWhat[tm], "pass")
+		wantStatus(t, decode(r), check, "fail")
+	}
+
+	for _, f := range []string{"android-key", "apple"} {
+		r := reg(f, M{"attestation_format": f})
+		// Not chained to the vendor's root: a conforming RP rejects it.
+		wantStatus(t, r, "server accepts the registration", "fail")
+		if c := checkOf(r, "server accepts the registration"); !strings.Contains(c.Detail, "x5c cert chain") {
+			t.Errorf("%s rejected for another reason: %s", f, c.Detail)
+		}
+		if r["attestation"].(M)["trust"] == nil {
+			t.Errorf("%s: no note on vendor roots", f)
+		}
+		d := decode(r)
+		noFailures(t, d)
+		wantStatus(t, d, "attestation certificate key is the credential key", "pass")
+		bad := decode(reg(f+"-bad", M{"attestation_format": f, "tamper": "bad_attestation_certificate"}))
+		name := map[string]string{"android-key": "attestationChallenge is the client data hash", "apple": "certificate nonce is the hash of authenticatorData and clientDataHash"}[f]
+		wantStatus(t, bad, name, "fail")
+	}
+	wantStatus(t, decode(reg("android-sig", M{"attestation_format": "android-key", "tamper": "bad_attestation_signature"})), "attestation signature (android-key)", "fail")
+	d := decode(reg("android-ed", M{"attestation_format": "android-key", "alg": -8}))
+	wantStatus(t, d, "attestation signature (android-key)", "pass")
+	wantStatus(t, d, "key security level", "warn")
+}

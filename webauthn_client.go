@@ -512,6 +512,10 @@ func (a *rpAPI) submit(c *Ctx, credJSON M) (*httpResult, error) {
 
 // ---- tampering ----
 
+// certFormats are the software authenticator's attestation formats with a
+// certificate chain.
+var certFormats = map[string]bool{"packed-x5c": true, "fido-u2f": true, "tpm": true, "android-key": true, "apple": true}
+
 var registerTampers = []string{"wrong_origin", "wrong_rp_id_hash", "wrong_challenge", "wrong_type", "no_user_present", "bad_attestation_signature",
 	"broken_attestation_chain", "bad_attestation_certificate"}
 var loginTampers = []string{"wrong_origin", "wrong_rp_id_hash", "wrong_challenge", "wrong_type", "no_user_present", "bad_signature", "counter_not_increased", "no_user_verified"}
@@ -522,9 +526,9 @@ var tamperWhat = map[string]string{
 	"wrong_challenge":             "a challenge the server never issued",
 	"wrong_type":                  "client data of the other ceremony's type",
 	"no_user_present":             "authenticator data without the user-present flag",
-	"bad_attestation_signature":   "a corrupted attestation signature",
+	"bad_attestation_signature":   "a corrupted attestation signature (for apple, which has none, a wrong nonce)",
 	"broken_attestation_chain":    "an attestation certificate from an impostor CA with the trusted CA's name",
-	"bad_attestation_certificate": "an attestation certificate that breaks the packed requirements (a CA certificate, wrong OU)",
+	"bad_attestation_certificate": "an attestation certificate that breaks its format's requirements (packed: a CA certificate, wrong OU; tpm: a subject and no AIK key usage; android-key: another attestationChallenge; apple: a wrong nonce)",
 	"bad_signature":               "a corrupted assertion signature",
 	"counter_not_increased":       "a signature counter that did not increase",
 	"no_user_verified":            "no user verification although the server required it",
@@ -679,11 +683,11 @@ func runWebAuthnRegister(c *Ctx) (M, error) {
 		switch {
 		case tamper == "bad_attestation_certificate" && attFmt == "fido-u2f":
 			return nil, errors.New("tamper bad_attestation_certificate needs attestation_format packed-x5c: fido-u2f sets no certificate requirements")
-		case (tamper == "broken_attestation_chain" || tamper == "bad_attestation_certificate") && attFmt != "fido-u2f":
+		case (tamper == "broken_attestation_chain" || tamper == "bad_attestation_certificate") && !certFormats[attFmt]:
 			attFmt = "packed-x5c"
 		}
 		aaguid := make([]byte, 16) // zeros: no model to name
-		if attFmt == "packed-x5c" {
+		if attFmt == "packed-x5c" || attFmt == "tpm" {
 			aaguid = idpdbgAAGUID
 		}
 		attested := append(append([]byte{}, aaguid...), byte(len(credID)>>8), byte(len(credID)))
@@ -692,7 +696,11 @@ func runWebAuthnRegister(c *Ctx) (M, error) {
 		cdHash := sha256.Sum256(cd)
 
 		stmt := map[any]any{}
-		if attFmt == "packed-x5c" || attFmt == "fido-u2f" {
+		if attFmt == "tpm" || attFmt == "android-key" || attFmt == "apple" {
+			if stmt, err = formatAttestation(c, attFmt, tamper, alg, ad, cdHash[:], key, out); err != nil {
+				return nil, err
+			}
+		} else if attFmt == "packed-x5c" || attFmt == "fido-u2f" {
 			rpHash := sha256.Sum256([]byte(rpHashID))
 			if stmt, err = certAttestation(c, attFmt, tamper, ad, cdHash[:], rpHash[:], credID, key, out); err != nil {
 				return nil, err
@@ -961,7 +969,7 @@ func init() {
 		&Op{
 			Name: "webauthn.register",
 			Summary: "Register a passkey with a relying party: fetches (or takes) the creation options and checks them (challenge, user handle, algorithms, RP ID against the origin), makes the credential, submits it and reports whether the server accepts it. " +
-				"The authenticator is a software one (ES256, EdDSA or RS256; none, packed self attestation, packed with an attestation certificate chain, or fido-u2f) or, with authenticator=usb, a real security key over CTAP2 or U2F, whose attestation is verified locally (the person must touch the key: tell them first). " +
+				"The authenticator is a software one (ES256, EdDSA or RS256; none, packed self attestation, packed with an attestation certificate chain, fido-u2f, tpm, android-key or apple) or, with authenticator=usb, a real security key over CTAP2 or U2F, whose attestation is verified locally (the person must touch the key: tell them first). " +
 				"Returns the credential for webauthn.login. tamper sends a deliberately broken response to test that the server rejects it.",
 			Mutating: true,
 			Params: joinParams(common, []Param{
@@ -969,8 +977,8 @@ func init() {
 				{Name: "resident_key", Type: "bool", Desc: "Security key: make a discoverable credential (stored on the key, using one of its slots)"},
 				{Name: "metadata", Type: "bool", Desc: "Security key: check the key's attestation against the FIDO Metadata Service (model, certification, security status, chain to the model's root)"},
 				{Name: "alg", Type: "int", Desc: "Software authenticator: COSE algorithm (-7 ES256, -8 EdDSA, -257 RS256); default the server's first supported"},
-				{Name: "attestation_format", Type: "string", Enum: []string{"none", "packed", "packed-x5c", "fido-u2f"}, Default: "none", Desc: "Software authenticator: attestation statement format: none, packed self attestation, packed with an attestation certificate (x5c), or fido-u2f (ES256 only)"},
-				{Name: "attestation_ca", Type: "string", Path: true, Explicit: true, Desc: "With packed-x5c or fido-u2f: certificate and private key (PEM) of the CA that issues the attestation certificate, one the relying party trusts; default a throwaway CA, whose root the result shows"},
+				{Name: "attestation_format", Type: "string", Enum: []string{"none", "packed", "packed-x5c", "fido-u2f", "tpm", "android-key", "apple"}, Default: "none", Desc: "Software authenticator: attestation statement format: none, packed self attestation, packed with an attestation certificate (x5c), fido-u2f (ES256 only), tpm (a software TPM with the FIDO test manufacturer ID; ES256 or RS256), android-key (a software-backed Android Keystore key) or apple (Apple anonymous). Android Key and Apple chain to attestation_ca, not Google's or Apple's roots, so a relying party that pins those must reject them"},
+				{Name: "attestation_ca", Type: "string", Path: true, Explicit: true, Desc: "With packed-x5c, fido-u2f, tpm, android-key or apple: certificate and private key (PEM) of the CA that issues the attestation certificate, one the relying party trusts; default a throwaway CA, whose root the result shows"},
 				{Name: "backup_eligible", Type: "bool", Desc: "Mark the credential as a synced passkey (BE and BS flags)"},
 				{Name: "tamper", Type: "string", Enum: registerTampers, Desc: "Send a broken response; the check passes if the server rejects it"},
 				{Name: "out", Type: "string", Desc: "Also write the credential to this file (CLI only)"},

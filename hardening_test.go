@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/url"
+	"os"
 	"runtime"
 	"strings"
 	"testing"
@@ -118,5 +119,31 @@ func TestSAMLDestinationScheme(t *testing.T) {
 	}
 	if f := (&builtRequest{Destination: "javascript:alert(1)", Param: "SAMLRequest"}).postForm(); strings.Contains(f, "javascript:") {
 		t.Errorf("postForm rendered an unsafe action: %s", f)
+	}
+}
+
+// Attestation recorded from real devices (testdata/webauthn, from
+// go-webauthn's tests) verifies with idpdbg's decoder: a Windows Hello TPM
+// with SHA-1, software and TEE Android keys, and Apple.
+func TestRealDeviceAttestation(t *testing.T) {
+	b, err := os.ReadFile("testdata/webauthn/attestations.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vecs []struct{ Name, Format, AttestationObject, ClientDataJSON string }
+	if err := json.Unmarshal(b, &vecs); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range vecs {
+		t.Run(v.Name, func(t *testing.T) {
+			d := run(t, "webauthn.decode", M{"attestation_object": v.AttestationObject, "client_data_json": v.ClientDataJSON}, nil)
+			noFailures(t, d)
+			if d["attestation"].(M)["fmt"] != v.Format {
+				t.Errorf("fmt %v", d["attestation"].(M)["fmt"])
+			}
+			want := map[string]string{"tpm": "attestation signature (tpm, AIK over certInfo)", "android-key": "attestation signature (android-key)",
+				"apple": "certificate nonce is the hash of authenticatorData and clientDataHash"}[v.Format]
+			wantStatus(t, d, want, "pass")
+		})
 	}
 }
