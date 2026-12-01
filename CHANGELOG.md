@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-01
+
 ### Added
 - SPIRE server administration, each step checked against the server's
   state before and after:
@@ -898,7 +900,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.37.1...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.38.0...HEAD
+[0.38.0]: https://github.com/juergen-kc/idpdbg/compare/v0.37.1...v0.38.0
 [0.37.1]: https://github.com/juergen-kc/idpdbg/compare/v0.37.0...v0.37.1
 [0.37.0]: https://github.com/juergen-kc/idpdbg/compare/v0.36.0...v0.37.0
 [0.36.0]: https://github.com/juergen-kc/idpdbg/compare/v0.35.1...v0.36.0
