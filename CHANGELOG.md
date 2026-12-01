@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-01
+
 ### Added
 - `card openpgp_sign` and `card openpgp_decrypt` work with OpenPGP cards
   that keep their PINs hashed (KDF-DO F9, as GnuPG's `kdf-setup` sets up):
@@ -997,7 +999,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.42.0...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.43.0...HEAD
+[0.43.0]: https://github.com/juergen-kc/idpdbg/compare/v0.42.0...v0.43.0
 [0.42.0]: https://github.com/juergen-kc/idpdbg/compare/v0.41.0...v0.42.0
 [0.41.0]: https://github.com/juergen-kc/idpdbg/compare/v0.40.0...v0.41.0
 [0.40.0]: https://github.com/juergen-kc/idpdbg/compare/v0.39.0...v0.40.0
