@@ -210,7 +210,12 @@ func (p *pgpCard) readPublic(s pgpSlot) (*pgpPublic, error) {
 			return nil, errors.New("EC public key without a point")
 		}
 		pub.point = pt.Value
-		raw := bytes.TrimPrefix(pt.Value, []byte{0x40}) // native 25519 keys may carry the 0x40 prefix
+		// Native 25519 keys may carry the 0x40 prefix: only a 33-byte point
+		// has one, since a 32-byte key may itself begin with 0x40.
+		raw := pt.Value
+		if len(raw) == 33 && raw[0] == 0x40 {
+			raw = raw[1:]
+		}
 		if pub.curve == "Ed25519" || pub.curve == "Curve25519" {
 			if len(raw) != 32 {
 				return nil, fmt.Errorf("%s point of %d bytes", pub.curve, len(raw))

@@ -334,8 +334,16 @@ func TestOpenPGPCardRSA(t *testing.T) {
 
 func TestOpenPGPCardECC(t *testing.T) {
 	sigKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	decKey, _ := ecdh.X25519().GenerateKey(rand.Reader)
-	_, authKey, _ := ed25519.GenerateKey(rand.Reader)
+	// Keys whose public value begins with 0x40, the byte that also prefixes
+	// native 25519 points: a 32-byte key must not lose it (one key in 256).
+	var decKey *ecdh.PrivateKey
+	for decKey == nil || decKey.PublicKey().Bytes()[0] != 0x40 {
+		decKey, _ = ecdh.X25519().GenerateKey(rand.Reader)
+	}
+	var authKey ed25519.PrivateKey
+	for authKey == nil || authKey.Public().(ed25519.PublicKey)[0] != 0x40 {
+		_, authKey, _ = ed25519.GenerateKey(rand.Reader)
+	}
 	f := newFakePGP(map[string]any{"signature": sigKey, "decryption": decKey, "authentication": authKey})
 	f.multiSig = true
 	p256oid, _ := hex.DecodeString("2A8648CE3D030107")

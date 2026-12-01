@@ -38,6 +38,11 @@ as the release notes, and refuses a tag without one.
   against attestation recorded from real devices: a Windows Hello TPM
   (SHA-1), software and TEE Android keys, and Apple.
 
+### Fixed
+- `card openpgp_sign` and `openpgp_decrypt`: an Ed25519 or Curve25519 key
+  whose public value begins with the byte 0x40 (one key in 256) was taken
+  for a 0x40-prefixed point, shortened to 31 bytes and refused.
+
 ## [0.38.0] - 2026-12-01
 
 ### Added
