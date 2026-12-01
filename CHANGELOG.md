@@ -19,7 +19,8 @@ as the release notes, and refuses a tag without one.
   several CAs (RFC 5280 §5.2.5, §5.3.3, §6.3.3): the certificate's
   distribution point must name that issuer as cRLIssuer, the CRL is
   verified with the CRL issuer's certificate (`--crl-issuer`, or from the
-  chain), whose issuance within the certificate's PKI is checked, and
+  chain), which must be issued by the certificate's issuer or a CA above it
+  in the chain (otherwise the status is undetermined), and
   entries count only under the issuer the last certificateIssuer named. A
   delta CRL is verified with the same signer. Before, an indirect CRL was
   only flagged as "not evaluated", and an entry of another CA with the same

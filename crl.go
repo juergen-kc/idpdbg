@@ -76,6 +76,26 @@ func crlIssuersOf(cert *x509.Certificate) (names [][]byte, uris [][]string) {
 	return names, uris
 }
 
+// crlAncestors returns issuer and the CAs above it, each found among
+// candidates by name and verified signature, up to a self-signed root.
+func crlAncestors(issuer *x509.Certificate, candidates []*x509.Certificate) []*x509.Certificate {
+	out := []*x509.Certificate{issuer}
+	for cur := issuer; len(out) < 8 && !bytes.Equal(cur.RawIssuer, cur.RawSubject); {
+		var next *x509.Certificate
+		for _, c := range candidates {
+			if c != cur && c.IsCA && bytes.Equal(c.RawSubject, cur.RawIssuer) && cur.CheckSignatureFrom(c) == nil {
+				next = c
+				break
+			}
+		}
+		if next == nil {
+			break
+		}
+		out, cur = append(out, next), next
+	}
+	return out
+}
+
 // crlEntriesFor returns the entries of a CRL that revoke cert: same serial,
 // and, on an indirect CRL, issued by cert's issuer. An entry's
 // certificateIssuer extension names the issuer for it and every entry after
@@ -220,12 +240,19 @@ func checkCRL(cs *Checks, prefix string, l *x509.RevocationList, cert, issuer *x
 			return out, nil
 		}
 		// The CRL issuer's certificate must chain to the certificate's trust
-		// anchor; idpdbg checks the step it can: issued by a CA of the chain.
-		chained := signer.CheckSignatureFrom(issuer) == nil
-		for _, ci := range crlIssuers {
-			chained = chained || (ci != signer && signer.CheckSignatureFrom(ci) == nil)
+		// anchor: it must be issued by the certificate's issuer or one of
+		// that issuer's own issuers, found by signature through the chain.
+		// Any other certificate (one a CRL server or the chain slipped in,
+		// self-signed with the right name) cannot vouch for the CRL.
+		var by *x509.Certificate
+		for _, a := range crlAncestors(issuer, crlIssuers) {
+			if a != signer && bytes.Equal(signer.RawIssuer, a.RawSubject) && signer.CheckSignatureFrom(a) == nil {
+				by = a
+			}
 		}
-		cs.warn(chained, prefix+"CRL issuer's certificate is issued within the certificate's PKI", "issued by "+signer.Issuer.String()+"; its path to the trust anchor is not validated further here", "RFC 5280 §6.3.3(f)")
+		if !cs.ok(by != nil, prefix+"CRL issuer's certificate is issued within the certificate's PKI", map[bool]string{true: "issued by " + signer.Issuer.String(), false: signer.Subject.String() + " is not issued by the certificate's issuer or any CA above it in the chain"}[by != nil], "RFC 5280 §6.3.3(f)") {
+			authoritative = false
+		}
 	}
 	if err := l.CheckSignatureFrom(signer); err != nil {
 		cs.add(prefix+"CRL signature", "fail", err.Error(), "RFC 5280 §6.3.3(f)")

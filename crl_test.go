@@ -347,6 +347,20 @@ func TestIndirectCRL(t *testing.T) {
 	if r["cert_status"] != "undetermined" {
 		t.Errorf("unnamed CRL issuer: %v", r["cert_status"])
 	}
+	// A self-signed impostor with the CRL issuer's name proves nothing.
+	impostor, impKey := ca("CRL Issuer", 9, nil, nil)
+	r = run(t, "pki.crl", M{"cert": chain(leaf(true)), "crl": crl(false, impostor, impKey, true), "crl_issuer": pemOf(impostor)}, nil)
+	wantStatus(t, r, "CRL issuer's certificate is issued within the certificate's PKI", "fail")
+	if r["cert_status"] != "undetermined" {
+		t.Errorf("impostor CRL issuer: %v", r["cert_status"])
+	}
+	// Nor does one issued by a CA outside the certificate's chain.
+	stranger, strangerKey := ca("Stranger Root", 10, nil, nil)
+	outsider, outKey := ca("CRL Issuer", 11, stranger, strangerKey)
+	r = run(t, "pki.crl", M{"cert": chain(leaf(true)) + pemOf(stranger), "crl": crl(false, outsider, outKey, true), "crl_issuer": pemOf(outsider)}, nil)
+	if c := checkOf(r, "CRL issuer's certificate is issued within the certificate's PKI"); c == nil || c.Status != "fail" || r["cert_status"] != "undetermined" {
+		t.Errorf("CRL issuer from another PKI: %+v %v", c, r["cert_status"])
+	}
 	// Without the CRL issuer's certificate the signature cannot be checked.
 	r = run(t, "pki.crl", M{"cert": chain(leaf(true)), "crl": crl(false, crlIssuer, crlKey, true)}, nil)
 	wantStatus(t, r, "CRL signature", "fail")
