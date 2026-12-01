@@ -28,7 +28,7 @@ Operations:
 	for i, ops := range opsByGroup() {
 		fmt.Fprintf(os.Stderr, "\n  %s — %s\n", groups[i].Name, groups[i].Title)
 		for _, op := range ops {
-			fmt.Fprintf(os.Stderr, "    %-20s %s\n", op.short(), firstSentence(op.Summary))
+			fmt.Fprintf(os.Stderr, "    %-23s %s\n", op.short(), firstSentence(op.Summary))
 		}
 	}
 	fmt.Fprint(os.Stderr, `
@@ -199,7 +199,7 @@ func main() {
 					fmt.Fprintf(os.Stderr, "Operations in %s:\n", args[0])
 				}
 				found = true
-				fmt.Fprintf(os.Stderr, "  %-20s %s\n", o.short(), o.Summary)
+				fmt.Fprintf(os.Stderr, "  %-23s %s\n", o.short(), o.Summary)
 			}
 		}
 		if !found || len(args) > 1 {
