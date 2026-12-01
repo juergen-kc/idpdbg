@@ -6,7 +6,7 @@
 
 ## wstrust issue
 
-Request a token from a WS-Trust STS (RST Issue over SOAP with a WS-Security UsernameToken, as AD FS usernamemixed expects) and check the response: SOAP faults, RSTR lifetime and AppliesTo, and the SAML 1.1 or 2.0 token's signature, audience and validity, decrypting it with rp_key if the STS encrypted it.
+Request a token from a WS-Trust STS (RST Issue over SOAP with a WS-Security UsernameToken, as AD FS usernamemixed expects) and check the response: SOAP faults, RSTR lifetime and AppliesTo, and the SAML 1.1 or 2.0 token's signature, audience and validity, decrypting it with rp_key if the STS encrypted it. With key_type it asks for a holder-of-key token and checks the proof key: a symmetric key computed from both sides' entropy (PSHA1) and, with rp_key, that the token confirms the same key; or that the token confirms the requestor's public key.
 
 MCP tool: `wstrust_issue`.
 
@@ -15,6 +15,8 @@ MCP tool: `wstrust_issue`.
 | `--endpoint` | string | STS endpoint, e.g. https://adfs.example.com/adfs/services/trust/13/usernamemixed. **Required.** |
 | `--applies-to` | string | Relying party identifier the token is for. **Required.** |
 | `--token-type` | string | Requested token type. Default `saml2`. One of `saml2`, `saml11`. |
+| `--key-type` | string | Bearer token, or a holder-of-key token with a symmetric proof key (from both sides' entropy, PSHA1) or the requestor's RSA public key. Default `bearer`. One of `bearer`, `symmetric`, `asymmetric`. |
+| `--proof-key` | string | With key_type asymmetric: the requestor's RSA private key (PEM); default a new one. May be a file path (CLI or profile only). Over MCP it must be passed in the call, never taken from a profile or the environment. |
 | `--username` | string | UsernameToken user (e.g. user@domain for AD FS usernamemixed). |
 | `--password` | string | UsernameToken password (prefer env IDPDBG_PASSWORD or a profile); only sent over https. Secret: falls back to `IDPDBG_PASSWORD`, redacted in traces. |
 | `--version` | string | WS-Trust version. Default `1.3`. One of `1.3`, `2005`. |
@@ -23,6 +25,46 @@ MCP tool: `wstrust_issue`.
 | `--sts-cert` | string | STS signing certificate (PEM). May be a file path (CLI or profile only). |
 | `--leeway` | int | Clock skew allowance in seconds. Default `120`. |
 | `--rp-key` | string | Relying party RSA private key (PEM inline or a path) to decrypt a token the STS encrypted to the relying party's certificate, as AD FS does when an encryption certificate is configured. May be a file path (CLI or profile only). Over MCP it must be passed in the call, never taken from a profile or the environment. |
+
+Plus the [common parameters](README.md#common-parameters).
+
+## wstrust renew
+
+Renew a token at a WS-Trust STS (RST Renew with RenewTarget) and check the new token: signature, a new ID and a later expiry.
+
+MCP tool: `wstrust_renew`. **Changes data at the remote system.**
+
+| Parameter | Type | Description |
+|---|---|---|
+| `--endpoint` | string | STS endpoint. **Required.** |
+| `--token` | string | Token XML to renew (CLI: @file). **Required.** CLI: `@path` reads a file, `-` reads stdin. |
+| `--applies-to` | string | Relying party the renewed token must be for. |
+| `--username` | string | UsernameToken user (e.g. user@domain for AD FS usernamemixed). |
+| `--password` | string | UsernameToken password (prefer env IDPDBG_PASSWORD or a profile); only sent over https. Secret: falls back to `IDPDBG_PASSWORD`, redacted in traces. |
+| `--version` | string | WS-Trust version. Default `1.3`. One of `1.3`, `2005`. |
+| `--soap` | string | SOAP version. Default `1.2`. One of `1.2`, `1.1`. |
+| `--metadata` | string | Federation metadata (URL, path or inline XML) for the STS signing certificates. May be a file path (CLI or profile only). |
+| `--sts-cert` | string | STS signing certificate (PEM). May be a file path (CLI or profile only). |
+| `--leeway` | int | Clock skew allowance in seconds. Default `120`. |
+| `--rp-key` | string | Relying party RSA private key (PEM inline or a path) to decrypt a token the STS encrypted to the relying party's certificate, as AD FS does when an encryption certificate is configured. May be a file path (CLI or profile only). Over MCP it must be passed in the call, never taken from a profile or the environment. |
+
+Plus the [common parameters](README.md#common-parameters).
+
+## wstrust cancel
+
+Cancel a token at a WS-Trust STS (RST Cancel with CancelTarget), and with validate_after check the STS no longer validates it.
+
+MCP tool: `wstrust_cancel`. **Changes data at the remote system.**
+
+| Parameter | Type | Description |
+|---|---|---|
+| `--endpoint` | string | STS endpoint. **Required.** |
+| `--token` | string | Token XML to cancel (CLI: @file). **Required.** CLI: `@path` reads a file, `-` reads stdin. |
+| `--validate-after` | bool | Then ask the STS to validate it, which must fail. |
+| `--username` | string | UsernameToken user (e.g. user@domain for AD FS usernamemixed). |
+| `--password` | string | UsernameToken password (prefer env IDPDBG_PASSWORD or a profile); only sent over https. Secret: falls back to `IDPDBG_PASSWORD`, redacted in traces. |
+| `--version` | string | WS-Trust version. Default `1.3`. One of `1.3`, `2005`. |
+| `--soap` | string | SOAP version. Default `1.2`. One of `1.2`, `1.1`. |
 
 Plus the [common parameters](README.md#common-parameters).
 

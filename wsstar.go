@@ -136,7 +136,12 @@ func analyzeRSTR(cs *Checks, root *etree.Element, ex *samlExpect, ref string) (M
 	}
 	if addr := text(kid(r, "AppliesTo", "EndpointReference", "Address")); addr != "" || ex.Audience != "" {
 		out["applies_to"] = addr
-		if ex.Audience != "" {
+		switch {
+		case ex.Audience == "":
+		case addr == "":
+			// AppliesTo is optional in an RSTR; the token's audience still counts.
+			cs.add("RSTR AppliesTo is the requested realm", "info", "the RSTR names no AppliesTo", ref)
+		default:
 			cs.ok(addr == ex.Audience, "RSTR AppliesTo is the requested realm", "AppliesTo="+addr, ref)
 		}
 	}
@@ -507,11 +512,18 @@ func runWSTrustIssue(c *Ctx) (M, error) {
 	epr := ap.CreateElement("a:EndpointReference")
 	epr.CreateAttr("xmlns:a", nsWSA)
 	epr.CreateElement("a:Address").SetText(c.Str("applies_to"))
-	rst.CreateElement("trust:KeyType").SetText(v.Bearer)
 	rst.CreateElement("trust:TokenType").SetText(map[string]string{"saml2": tokenSAML2, "saml11": tokenSAML11}[c.Str("token_type")])
+	pre := M{}
+	entropy, proofKey, err := addPoPRequest(c, v, rst, c.Str("key_type"), pre)
+	if err != nil {
+		return nil, err
+	}
 	root, status, err := soapCall(c, c.Str("endpoint"), v.IssueAction, rst)
 	var cs Checks
 	out := M{"endpoint": c.Str("endpoint"), "status": status}
+	for k, val := range pre {
+		out[k] = val
+	}
 	defer func() { out["checks"] = cs }()
 	if err != nil {
 		cs.add("STS response", "fail", err.Error(), "WS-Trust 1.3 §4")
@@ -534,6 +546,9 @@ func runWSTrustIssue(c *Ctx) (M, error) {
 		cs.ok(r["trust_namespace"] == v.NS, "response uses the requested WS-Trust version", fmt.Sprint(r["trust_namespace"]), "WS-Trust 1.3 §1.4")
 		if a, ok := r["token"].([]M); ok && len(a) == 1 {
 			out["token"] = a[0]
+		}
+		if kt := c.Str("key_type"); kt != "bearer" {
+			checkPoP(&cs, v, root, ex, kt, entropy, proofKey, out)
 		}
 	}
 	return out, err
@@ -668,13 +683,36 @@ func init() {
 			},
 		},
 		&Op{
-			Name:    "wstrust.issue",
-			Summary: "Request a token from a WS-Trust STS (RST Issue over SOAP with a WS-Security UsernameToken, as AD FS usernamemixed expects) and check the response: SOAP faults, RSTR lifetime and AppliesTo, and the SAML 1.1 or 2.0 token's signature, audience and validity, decrypting it with rp_key if the STS encrypted it.",
+			Name: "wstrust.issue",
+			Summary: "Request a token from a WS-Trust STS (RST Issue over SOAP with a WS-Security UsernameToken, as AD FS usernamemixed expects) and check the response: SOAP faults, RSTR lifetime and AppliesTo, and the SAML 1.1 or 2.0 token's signature, audience and validity, decrypting it with rp_key if the STS encrypted it. " +
+				"With key_type it asks for a holder-of-key token and checks the proof key: a symmetric key computed from both sides' entropy (PSHA1) and, with rp_key, that the token confirms the same key; or that the token confirms the requestor's public key.",
 			Params: join([]Param{
 				{Name: "endpoint", Type: "string", Required: true, Desc: "STS endpoint, e.g. https://adfs.example.com/adfs/services/trust/13/usernamemixed"},
 				{Name: "applies_to", Type: "string", Required: true, Desc: "Relying party identifier the token is for"},
-				{Name: "token_type", Type: "string", Enum: []string{"saml2", "saml11"}, Desc: "Requested token type", Default: "saml2"}}, trustAuth, stsTrust),
+				{Name: "token_type", Type: "string", Enum: []string{"saml2", "saml11"}, Desc: "Requested token type", Default: "saml2"},
+				{Name: "key_type", Type: "string", Enum: []string{"bearer", "symmetric", "asymmetric"}, Default: "bearer", Desc: "Bearer token, or a holder-of-key token with a symmetric proof key (from both sides' entropy, PSHA1) or the requestor's RSA public key"},
+				{Name: "proof_key", Type: "string", Path: true, Explicit: true, Desc: "With key_type asymmetric: the requestor's RSA private key (PEM); default a new one"}}, trustAuth, stsTrust),
 			Run: runWSTrustIssue,
+		},
+		&Op{
+			Name:     "wstrust.renew",
+			Mutating: true,
+			Summary:  "Renew a token at a WS-Trust STS (RST Renew with RenewTarget) and check the new token: signature, a new ID and a later expiry.",
+			Params: join([]Param{
+				{Name: "endpoint", Type: "string", Required: true, Desc: "STS endpoint"},
+				{Name: "token", Type: "string", Required: true, File: true, Desc: "Token XML to renew (CLI: @file)"},
+				{Name: "applies_to", Type: "string", Desc: "Relying party the renewed token must be for"}}, trustAuth, stsTrust),
+			Run: runWSTrustRenew,
+		},
+		&Op{
+			Name:     "wstrust.cancel",
+			Mutating: true,
+			Summary:  "Cancel a token at a WS-Trust STS (RST Cancel with CancelTarget), and with validate_after check the STS no longer validates it.",
+			Params: join([]Param{
+				{Name: "endpoint", Type: "string", Required: true, Desc: "STS endpoint"},
+				{Name: "token", Type: "string", Required: true, File: true, Desc: "Token XML to cancel (CLI: @file)"},
+				{Name: "validate_after", Type: "bool", Desc: "Then ask the STS to validate it, which must fail"}}, trustAuth),
+			Run: runWSTrustCancel,
 		},
 		&Op{
 			Name:    "wstrust.validate",

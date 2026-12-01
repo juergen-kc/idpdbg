@@ -14,7 +14,7 @@ Every operation runs as `idpdbg <group> <operation> [--param value ...]` and as 
 | [mdoc](mdoc.md) — mdoc credentials (ISO/IEC 18013-5) | [`decode`](mdoc.md#mdoc-decode) |
 | [saml](saml.md) — SAML 2.0 | [`metadata`](saml.md#saml-metadata), [`authn_request`](saml.md#saml-authn_request), [`login`](saml.md#saml-login), [`decode`](saml.md#saml-decode), [`sp_metadata`](saml.md#saml-sp_metadata), [`logout`](saml.md#saml-logout), [`resolve_artifact`](saml.md#saml-resolve_artifact), [`idp_logout`](saml.md#saml-idp_logout) |
 | [wsfed](wsfed.md) — WS-Federation | [`metadata`](wsfed.md#wsfed-metadata), [`login`](wsfed.md#wsfed-login), [`decode`](wsfed.md#wsfed-decode), [`signout_url`](wsfed.md#wsfed-signout_url) |
-| [wstrust](wstrust.md) — WS-Trust | [`issue`](wstrust.md#wstrust-issue), [`validate`](wstrust.md#wstrust-validate) |
+| [wstrust](wstrust.md) — WS-Trust | [`issue`](wstrust.md#wstrust-issue), [`renew`](wstrust.md#wstrust-renew), [`cancel`](wstrust.md#wstrust-cancel), [`validate`](wstrust.md#wstrust-validate) |
 | [scim](scim.md) — SCIM 2.0 provisioning | [`discover`](scim.md#scim-discover), [`request`](scim.md#scim-request), [`bulk`](scim.md#scim-bulk), [`scenario`](scim.md#scim-scenario) |
 | [ldap](ldap.md) — LDAP and Active Directory | [`rootdse`](ldap.md#ldap-rootdse), [`bind`](ldap.md#ldap-bind), [`search`](ldap.md#ldap-search), [`modify`](ldap.md#ldap-modify), [`add`](ldap.md#ldap-add), [`delete`](ldap.md#ldap-delete), [`rename`](ldap.md#ldap-rename), [`compare`](ldap.md#ldap-compare), [`passwd`](ldap.md#ldap-passwd) |
 | [krb](krb.md) — Kerberos | [`kinit`](krb.md#krb-kinit), [`service_ticket`](krb.md#krb-service_ticket), [`keytab`](krb.md#krb-keytab), [`decode`](krb.md#krb-decode), [`pac`](krb.md#krb-pac), [`fast`](krb.md#krb-fast), [`pkinit`](krb.md#krb-pkinit), [`s4u`](krb.md#krb-s4u), [`spake`](krb.md#krb-spake) |
@@ -86,6 +86,8 @@ They change state at the remote system (or, for the `card` writes, on the card) 
 - [`oidc register`](oidc.md#oidc-register) (`oidc_register`)
 - [`oidc register_manage`](oidc.md#oidc-register_manage) (`oidc_register_manage`)
 - [`oidc bcp_probe`](oidc.md#oidc-bcp_probe) (`oidc_bcp_probe`)
+- [`wstrust renew`](wstrust.md#wstrust-renew) (`wstrust_renew`)
+- [`wstrust cancel`](wstrust.md#wstrust-cancel) (`wstrust_cancel`)
 - [`scim request`](scim.md#scim-request) (`scim_request`)
 - [`scim bulk`](scim.md#scim-bulk) (`scim_bulk`)
 - [`scim scenario`](scim.md#scim-scenario) (`scim_scenario`)

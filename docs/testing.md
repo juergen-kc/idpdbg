@@ -164,8 +164,10 @@ planned.
 
 Compared with the upstream debugger, this version leaves out:
 
-- SAML 1.1 browser profiles; WS-Trust renew and cancel, and
-  proof-of-possession keys.
+- SAML 1.1 browser profiles.
+- WS-Trust proof-of-possession keys, renew and cancel against a real STS:
+  they are tested against a mock STS (symmetric keys computed with PSHA1
+  and confirmed in the token, asymmetric keys, renewal, cancellation).
 - A browser calling the Digital Credentials API: requests from
   `vp dc_request` are answered by idpdbg's own wallet (`vp present` with
   `origin`) and checked with `vp dc_response`, and the mdoc handover is

@@ -14,6 +14,23 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Added
+- `wstrust issue --key-type symmetric|asymmetric`: ask for a holder-of-key
+  token. Symmetric: idpdbg sends its entropy, computes the proof key with
+  PSHA1 from both sides' entropy (or takes the STS's), and with `rp_key`
+  checks that the token's holder-of-key confirmation carries the same key.
+  Asymmetric: idpdbg sends an RSA public key (`proof_key`, or a new one)
+  and checks the token confirms it. Only a fingerprint of the proof key is
+  shown.
+- `wstrust renew` (RST Renew) checks the renewed token: signature, a new
+  ID and a later expiry. `wstrust cancel` (RST Cancel) checks the STS
+  cancelled the token, and with `validate_after` that it no longer
+  validates.
+
+### Changed
+- An RSTR without AppliesTo is reported as info instead of failing: the
+  element is optional, and the token's audience is still checked.
+
 ## [0.43.0] - 2026-12-01
 
 ### Added

@@ -35,7 +35,6 @@ There is no phase 3 yet: what comes next depends on what people need.
 Legacy or niche: planned when someone needs them.
 
 - SAML 1.1 browser profiles
-- WS-Trust renew and cancel; proof-of-possession keys
 - XACML attribute selectors (XPath) and ALFA
 - Composite (hybrid ML-DSA plus classical) and SLH-DSA certificates, once
   Go's standard library supports them

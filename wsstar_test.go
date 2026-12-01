@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha1"
 	"crypto/tls"
@@ -13,6 +15,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -333,4 +336,176 @@ func TestWSEncryptedTokens(t *testing.T) {
 	}
 	r = run(t, "wsfed.decode", M{"wresult": rstr(nsTrust2005, "urn:idpdbg", string(b)), "sts_cert": certPEM, "rp_key": rpKeyPEM}, nil)
 	wantStatus(t, r, "token: decryption", "fail")
+}
+
+// resignAssertion changes a signed SAML 2.0 assertion and signs it again.
+func resignAssertion(t *testing.T, key *rsa.PrivateKey, cert *x509.Certificate, xmlStr string, change func(a *etree.Element)) string {
+	doc := etree.NewDocument()
+	doc.ReadFromString(xmlStr)
+	a := doc.Root()
+	if sig := kid(a, "Signature"); sig != nil {
+		a.RemoveChild(sig)
+	}
+	change(a)
+	s, _ := doc.WriteToString()
+	return signEnvelopedXML(t, key, cert, s)
+}
+
+// A WS-Trust STS with holder-of-key tokens, renew and cancel.
+func TestWSTrustPoPRenewCancel(t *testing.T) {
+	key, cert, certPEM, _ := selfSigned(t)
+	rpKey, _, _, rpKeyPEM := selfSigned(t)
+	var mu sync.Mutex
+	cancelled := map[string]bool{}
+	var stsMode string // "", "binary", "wrong_key", "no_hok"
+	serial := 0
+	sts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		doc := etree.NewDocument()
+		doc.ReadFrom(r.Body)
+		var action []*etree.Element
+		findAll(doc.Root(), "Action", &action)
+		w.Header().Set("Content-Type", "application/soap+xml; charset=utf-8")
+		env := func(body string) string {
+			return `<s:Envelope xmlns:s="` + nsSOAP12 + `"><s:Body>` + body + `</s:Body></s:Envelope>`
+		}
+		first := func(name string) *etree.Element {
+			var els []*etree.Element
+			findAll(doc.Root(), name, &els)
+			if len(els) == 0 {
+				return nil
+			}
+			return els[0]
+		}
+		serial++
+		id := fmt.Sprintf("_tok%d", serial)
+		hok := func(keyInfo string, expires time.Duration) string {
+			return resignAssertion(t, key, cert, saml2Assertion(t, key, cert, "urn:idpdbg"), func(a *etree.Element) {
+				a.CreateAttr("ID", id)
+				if cond := kid(a, "Conditions"); cond != nil {
+					cond.CreateAttr("NotOnOrAfter", time.Now().UTC().Add(expires).Format(samlTimeLayout))
+				}
+				if keyInfo == "" {
+					return
+				}
+				sc := kid(a, "Subject", "SubjectConfirmation")
+				sc.CreateAttr("Method", "urn:oasis:names:tc:SAML:2.0:cm:holder-of-key")
+				d := kid(sc, "SubjectConfirmationData")
+				if d == nil {
+					d = sc.CreateElement("saml:SubjectConfirmationData")
+				}
+				ki := etree.NewDocument()
+				ki.ReadFromString(keyInfo)
+				d.AddChild(ki.Root())
+			})
+		}
+		switch text(action[0]) {
+		case nsTrust13 + "/RST/Issue":
+			kt := text(first("KeyType"))
+			var proof, keyInfo string
+			ds := `xmlns:ds="http://www.w3.org/2000/09/xmldsig#"`
+			switch {
+			case strings.HasSuffix(kt, "/SymmetricKey"):
+				ce, _ := base64.StdEncoding.DecodeString(text(first("BinarySecret")))
+				srv := bytes.Repeat([]byte{7}, 32)
+				pk := pSHA1(ce, srv, 32)
+				if stsMode == "binary" {
+					pk = bytes.Repeat([]byte{9}, 32)
+					proof = `<trust:RequestedProofToken><trust:BinarySecret>` + base64.StdEncoding.EncodeToString(pk) + `</trust:BinarySecret></trust:RequestedProofToken>`
+				} else {
+					proof = `<trust:RequestedProofToken><trust:ComputedKey>` + nsTrust13 + `/CK/PSHA1</trust:ComputedKey></trust:RequestedProofToken>` +
+						`<trust:Entropy><trust:BinarySecret>` + base64.StdEncoding.EncodeToString(srv) + `</trust:BinarySecret></trust:Entropy><trust:KeySize>256</trust:KeySize>`
+				}
+				inToken := pk
+				if stsMode == "wrong_key" {
+					inToken = bytes.Repeat([]byte{1}, 32)
+				}
+				ct, _ := rsa.EncryptOAEP(sha1.New(), rand.Reader, &rpKey.PublicKey, inToken, nil)
+				keyInfo = `<ds:KeyInfo ` + ds + `><xenc:EncryptedKey xmlns:xenc="http://www.w3.org/2001/04/xmlenc#"><xenc:EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#rsa-oaep-mgf1p"/><xenc:CipherData><xenc:CipherValue>` +
+					base64.StdEncoding.EncodeToString(ct) + `</xenc:CipherValue></xenc:CipherData></xenc:EncryptedKey></ds:KeyInfo>`
+			case strings.HasSuffix(kt, "/PublicKey"):
+				m := first("Modulus")
+				keyInfo = `<ds:KeyInfo ` + ds + `><ds:KeyValue><ds:RSAKeyValue><ds:Modulus>` + text(m) + `</ds:Modulus><ds:Exponent>AQAB</ds:Exponent></ds:RSAKeyValue></ds:KeyValue></ds:KeyInfo>`
+			}
+			if stsMode == "no_hok" {
+				keyInfo = ""
+			}
+			tok := hok(keyInfo, time.Hour)
+			fmt.Fprint(w, env(`<trust:RequestSecurityTokenResponseCollection xmlns:trust="`+nsTrust13+`"><trust:RequestSecurityTokenResponse><trust:KeyType>`+kt+`</trust:KeyType>`+
+				`<trust:RequestedSecurityToken>`+tok+`</trust:RequestedSecurityToken>`+proof+
+				`<wsp:AppliesTo xmlns:wsp="`+nsWSP+`"><a:EndpointReference xmlns:a="`+nsWSA+`"><a:Address>urn:idpdbg</a:Address></a:EndpointReference></wsp:AppliesTo>`+
+				`</trust:RequestSecurityTokenResponse></trust:RequestSecurityTokenResponseCollection>`))
+		case nsTrust13 + "/RST/Renew":
+			fmt.Fprint(w, env(`<trust:RequestSecurityTokenResponse xmlns:trust="`+nsTrust13+`"><trust:RequestedSecurityToken>`+hok("", 3*time.Hour)+`</trust:RequestedSecurityToken></trust:RequestSecurityTokenResponse>`))
+		case nsTrust13 + "/RST/Cancel":
+			cancelled[first("Assertion").SelectAttrValue("ID", "")] = true
+			fmt.Fprint(w, env(`<trust:RequestSecurityTokenResponse xmlns:trust="`+nsTrust13+`"><trust:RequestedTokenCancelled/></trust:RequestSecurityTokenResponse>`))
+		case nsTrust13 + "/RST/Validate":
+			code := "valid"
+			if cancelled[first("Assertion").SelectAttrValue("ID", "")] {
+				code = "invalid"
+			}
+			fmt.Fprint(w, env(`<trust:RequestSecurityTokenResponse xmlns:trust="`+nsTrust13+`"><trust:Status><trust:Code>`+nsTrust13+`/status/`+code+`</trust:Code></trust:Status></trust:RequestSecurityTokenResponse>`))
+		default:
+			w.WriteHeader(500)
+			fmt.Fprint(w, env(`<s:Fault><s:Code><s:Value>s:Sender</s:Value><s:Subcode><s:Value>a:ActionNotSupported</s:Value></s:Subcode></s:Code><s:Reason><s:Text>no</s:Text></s:Reason></s:Fault>`))
+		}
+	}))
+	defer sts.Close()
+	base := func(extra M) M {
+		m := M{"endpoint": sts.URL + "/trust", "username": "alice", "password": "pw", "applies_to": "urn:idpdbg", "sts_cert": certPEM}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+
+	// Symmetric proof key, computed from both sides' entropy and found
+	// again in the token by the relying party.
+	res := run(t, "wstrust.issue", base(M{"key_type": "symmetric", "rp_key": rpKeyPEM}), nil)
+	noFailures(t, res)
+	for _, n := range []string{"computed key algorithm is PSHA1", "token: holder-of-key confirmation with a key", "token: confirmation key is the proof key", "RSTR key type is the requested one"} {
+		wantStatus(t, res, n, "pass")
+	}
+	wantStatus(t, res, "assertion: bearer SubjectConfirmation present", "info")
+	if strings.Contains(fmt.Sprint(res["proof_key"]), "0707") {
+		t.Errorf("the proof key itself is in the result: %v", res["proof_key"])
+	}
+	// Without the relying party's key the comparison is skipped, not failed.
+	wantStatus(t, run(t, "wstrust.issue", base(M{"key_type": "symmetric"}), nil), "token: confirmation key is the proof key", "info")
+	stsMode = "wrong_key"
+	wantStatus(t, run(t, "wstrust.issue", base(M{"key_type": "symmetric", "rp_key": rpKeyPEM}), nil), "token: confirmation key is the proof key", "fail")
+	stsMode = "binary"
+	res = run(t, "wstrust.issue", base(M{"key_type": "symmetric", "rp_key": rpKeyPEM}), nil)
+	wantStatus(t, res, "requestor entropy used", "info")
+	wantStatus(t, res, "token: confirmation key is the proof key", "pass")
+	stsMode = "no_hok"
+	wantStatus(t, run(t, "wstrust.issue", base(M{"key_type": "symmetric", "rp_key": rpKeyPEM}), nil), "token: holder-of-key confirmation with a key", "fail")
+	stsMode = ""
+
+	// Asymmetric: the token confirms the requestor's public key.
+	res = run(t, "wstrust.issue", base(M{"key_type": "asymmetric"}), nil)
+	noFailures(t, res)
+	wantStatus(t, res, "token: confirmation key is the requestor's public key", "pass")
+
+	// Renew and cancel.
+	tok := saml2Assertion(t, key, cert, "urn:idpdbg")
+	rn := run(t, "wstrust.renew", base(M{"token": tok}), nil)
+	noFailures(t, rn)
+	for _, n := range []string{"STS renewed the token", "renewed token is a new token (new ID)", "renewed token lasts longer"} {
+		wantStatus(t, rn, n, "pass")
+	}
+	cn := run(t, "wstrust.cancel", M{"endpoint": sts.URL + "/trust", "username": "alice", "password": "pw", "token": tok, "validate_after": true}, nil)
+	noFailures(t, cn)
+	wantStatus(t, cn, "STS cancelled the token (RequestedTokenCancelled)", "pass")
+	wantStatus(t, cn, "a cancelled token no longer validates", "pass")
+	// An STS without renewal says so.
+	r := run(t, "wstrust.renew", base(M{"token": tok, "version": "2005"}), nil)
+	if c := checkOf(r, "STS response"); c == nil || c.Status != "fail" || !strings.Contains(c.Detail, "may not support Renew") {
+		t.Errorf("unsupported renew: %+v", c)
+	}
+	if _, err := tryOp(t, "wstrust.cancel", M{"endpoint": sts.URL, "token": "not xml"}); err == nil {
+		t.Error("a token that is not XML was sent")
+	}
 }
