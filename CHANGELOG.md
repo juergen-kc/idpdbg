@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-01
+
 ### Security
 Fixes from a security audit. Over MCP, the model's arguments may come from
 untrusted content it read; these changes keep what the person stored from
@@ -868,7 +870,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.36.0...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.37.0...HEAD
+[0.37.0]: https://github.com/juergen-kc/idpdbg/compare/v0.36.0...v0.37.0
 [0.36.0]: https://github.com/juergen-kc/idpdbg/compare/v0.35.1...v0.36.0
 [0.35.1]: https://github.com/juergen-kc/idpdbg/compare/v0.35.0...v0.35.1
 [0.35.0]: https://github.com/juergen-kc/idpdbg/compare/v0.34.1...v0.35.0
