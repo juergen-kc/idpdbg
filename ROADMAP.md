@@ -39,7 +39,6 @@ Legacy or niche: planned when someone needs them.
 - XACML attribute selectors (XPath) and ALFA
 - Composite (hybrid ML-DSA plus classical) and SLH-DSA certificates, once
   Go's standard library supports them
-- OpenPGP cards whose PINs are hashed with a KDF (DO F9)
 - ML-DSA keys in COSE for the software authenticator (passkeys), once
   relying parties accept them
 - On Windows, the `fido` commands without administrator rights (Windows'

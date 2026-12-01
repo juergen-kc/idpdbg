@@ -9,7 +9,10 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/hex"
+	"hash"
 	"math/big"
 	"strings"
 	"testing"
@@ -133,7 +136,7 @@ func (f *fakePGP) Transmit(cmd []byte) ([]byte, error) {
 			c := f.sigCount
 			return sw(tlvBytes([]byte{0x7A}, tlvBytes([]byte{0x93}, []byte{byte(c >> 16), byte(c >> 8), byte(c)})), 0x9000), nil
 		case 0x00F9:
-			return sw(tlvBytes([]byte{0xF9}, tlvBytes([]byte{0x81}, []byte{3})), 0x9000), nil
+			return sw(tlvBytes([]byte{0xF9}, fakeKDFDO()), 0x9000), nil
 		}
 		return sw(nil, 0x6A88), nil
 	case 0x47:
@@ -151,7 +154,11 @@ func (f *fakePGP) Transmit(cmd []byte) ([]byte, error) {
 		if f.tries == 0 {
 			return sw(nil, 0x6983), nil
 		}
-		if string(data) != f.pin {
+		want := []byte(f.pin)
+		if f.kdf {
+			want = s2kIteratedSalted(sha256.New(), fakeKDFSalt, []byte(f.pin), 65536)
+		}
+		if !bytes.Equal(data, want) {
 			f.tries--
 			return sw(nil, 0x6982), nil
 		}
@@ -312,12 +319,6 @@ func TestOpenPGPCardRSA(t *testing.T) {
 	if _, err := tryOp(t, "card.openpgp_sign", M{}); err == nil || !strings.Contains(err.Error(), "openpgp_pin") || f.verifies != before+1 {
 		t.Fatalf("no PIN: %v", err)
 	}
-	// A KDF-hashed PIN is refused rather than sent wrongly.
-	f.kdf = true
-	if _, err := tryOp(t, "card.openpgp_sign", M{"openpgp_pin": "123456"}); err == nil || !strings.Contains(err.Error(), "KDF") {
-		t.Fatalf("KDF: %v", err)
-	}
-	f.kdf = false
 	// A fingerprint that does not match the key.
 	f.fps["signature"] = bytes.Repeat([]byte{7}, 20)
 	mism := run(t, "card.openpgp_sign", M{"openpgp_pin": "123456"}, nil)
@@ -412,5 +413,74 @@ func TestOpenPGPFingerprintsAgainstGnuPG(t *testing.T) {
 		if got := strings.ToUpper(hex.EncodeToString(c.pub.v4Fingerprint(c.created))); got != c.fpr {
 			t.Errorf("%s: %s, GnuPG says %s", c.name, got, c.fpr)
 		}
+	}
+}
+
+var fakeKDFSalt = []byte{1, 2, 3, 4, 5, 6, 7, 8}
+
+// fakeKDFDO is a KDF-DO as GnuPG's kdf-setup writes it, with a small
+// iteration count: KDF_ITERSALTED_S2K, SHA-256.
+func fakeKDFDO() []byte {
+	return bytes.Join([][]byte{
+		tlvBytes([]byte{0x81}, []byte{3}),
+		tlvBytes([]byte{0x82}, []byte{8}),
+		tlvBytes([]byte{0x83}, []byte{0, 1, 0, 0}),
+		tlvBytes([]byte{0x84}, fakeKDFSalt),
+		tlvBytes([]byte{0x85}, []byte{9, 9, 9, 9, 9, 9, 9, 9}),
+		tlvBytes([]byte{0x86}, []byte{8, 7, 6, 5, 4, 3, 2, 1}),
+	}, nil)
+}
+
+// RFC 4880 iterated and salted S2K, against values computed independently
+// (Python hashlib).
+func TestS2KIteratedSalted(t *testing.T) {
+	salt := []byte{1, 2, 3, 4, 5, 6, 7, 8}
+	for _, v := range []struct {
+		h     func() hash.Hash
+		pin   string
+		count int
+		want  string
+	}{
+		{sha256.New, "123456", 65536, "11d50ae2dcc9cf903568469192fee94369203b010e9671b27738ad80bd800cca"},
+		{sha512.New, "12345678", 100003, "fb2660c917cb52b6406dc74821e42d17e9cffc0d227578d8fb5a27956947d56110f203e6a3e17220378c0584c0ae6a454b677f49275c29d636390e10056f9268"},
+		{sha256.New, "123456", 4, "1ae0f1043e1492a1acffc2319de52fa4713cf4bfd7123563345550f0da8eee9a"},
+	} {
+		if got := hex.EncodeToString(s2kIteratedSalted(v.h(), salt, []byte(v.pin), v.count)); got != v.want {
+			t.Errorf("%s/%d: %s", v.pin, v.count, got)
+		}
+	}
+	kdf, _ := parseTLV(fakeKDFDO())
+	for _, bad := range [][]byte{
+		tlvBytes([]byte{0x81}, []byte{2}),
+		append(tlvBytes([]byte{0x81}, []byte{3}), tlvBytes([]byte{0x82}, []byte{0x09})...),
+	} {
+		b, _ := parseTLV(bad)
+		if _, err := pgpKDFPIN(b, "123456", 0x84); err == nil {
+			t.Errorf("accepted KDF-DO %x", bad)
+		}
+	}
+	if h, err := pgpKDFPIN(kdf, "123456", 0x86); err != nil || bytes.Equal(h, s2kIteratedSalted(sha256.New(), fakeKDFSalt, []byte("123456"), 65536)) {
+		t.Errorf("PW3 must use its own salt: %v", err)
+	}
+	if h, err := pgpKDFPIN(nil, "123456", 0x84); h != nil || err != nil {
+		t.Errorf("no KDF-DO: %x %v", h, err)
+	}
+}
+
+// A card that keeps its PINs hashed (GnuPG kdf-setup) gets the hash.
+func TestOpenPGPCardKDF(t *testing.T) {
+	sigKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	f := newFakePGP(map[string]any{"signature": sigKey})
+	p256oid, _ := hex.DecodeString("2A8648CE3D030107")
+	f.fps["signature"] = (&pgpPublic{algo: 0x13, oid: p256oid, curve: "P-256", point: elliptic.Marshal(elliptic.P256(), sigKey.X, sigKey.Y)}).v4Fingerprint(f.created) //nolint:staticcheck
+	f.kdf = true
+	useFakePGP(t, f)
+	res := run(t, "card.openpgp_sign", M{"openpgp_pin": "123456"}, nil)
+	noFailures(t, res)
+	wantStatus(t, res, "PIN sent as its KDF hash", "info")
+	wantStatus(t, res, "signature verifies with the slot's public key", "pass")
+	before := f.verifies
+	if _, err := tryOp(t, "card.openpgp_sign", M{"openpgp_pin": "654321"}); err == nil || !strings.Contains(err.Error(), "wrong PIN") || f.verifies != before+1 {
+		t.Errorf("wrong PIN with KDF: %v", err)
 	}
 }

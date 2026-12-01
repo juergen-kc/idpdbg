@@ -10,12 +10,15 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha1" //nolint:gosec // OpenPGP v4 fingerprints are SHA-1
+	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/x509"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"hash"
 	"math/big"
 	"strings"
 	"time"
@@ -53,6 +56,7 @@ type pgpCard struct {
 	conn   cardConn
 	reader string
 	ard    []tlv
+	pinKDF bool // the card takes PINs hashed with its KDF (DO F9)
 }
 
 func openPGPCard(c *Ctx) (*pgpCard, error) {
@@ -361,12 +365,18 @@ func (p *pgpCard) verifyPW1(c *Ctx, mode byte) error {
 	if left := int(status[4]); left < pgpMinRetries {
 		return fmt.Errorf("refusing to try PW1: %d attempt(s) left; unblock it with the reset code or admin PIN first", left)
 	}
+	var kdf []tlv
 	if ext := p.find(0xC0); len(ext) > 0 && ext[0]&0x01 != 0 {
-		if kdf, sw, err := p.getData(0x00F9); err == nil && sw == 0x9000 {
-			if ts, err := parseTLV(kdf); err == nil {
-				if a := findTLV(ts, 0x81); a != nil && len(a.Value) == 1 && a.Value[0] != 0 {
-					return errors.New("the card hashes PINs with a KDF (DO F9), which idpdbg does not do yet")
-				}
+		data, sw, err := p.getData(0x00F9)
+		if err != nil {
+			return err
+		}
+		if sw == 0x9000 {
+			if kdf, err = parseTLV(data); err != nil {
+				return fmt.Errorf("KDF-DO (F9): %w", err)
+			}
+			if len(kdf) == 1 && kdf[0].Tag == 0xF9 {
+				kdf = kdf[0].Kids
 			}
 		}
 	}
@@ -374,10 +384,23 @@ func (p *pgpCard) verifyPW1(c *Ctx, mode byte) error {
 	if err != nil {
 		return err
 	}
-	if len(pin) < 6 || len(pin) > int(status[1]) {
+	send := []byte(pin)
+	hashed, err := pgpKDFPIN(kdf, pin, 0x84)
+	if err != nil {
+		return err
+	}
+	if hashed != nil {
+		// The card keeps only the KDF of the PIN, and compares what it gets
+		// with that: the PIN itself never reaches it.
+		send = hashed
+		p.pinKDF = true
+		if len(pin) < 6 {
+			return errors.New("PW1 is at least 6 characters")
+		}
+	} else if len(pin) < 6 || len(pin) > int(status[1]) {
 		return fmt.Errorf("PW1 is 6 to %d bytes", status[1])
 	}
-	_, sw, err := cardAPDU(p.conn, 0x20, 0x00, mode, []byte(pin))
+	_, sw, err := cardAPDU(p.conn, 0x20, 0x00, mode, send)
 	switch {
 	case err != nil:
 		return err
@@ -395,6 +418,58 @@ func (p *pgpCard) verifyPW1(c *Ctx, mode byte) error {
 		return errors.New("PW1 is blocked")
 	}
 	return fmt.Errorf("VERIFY PW1: %s", swText(sw))
+}
+
+// pgpKDFPIN hashes a PIN as the card's KDF-DO (F9) says (OpenPGP card
+// 3.4 §4.3.2): KDF_ITERSALTED_S2K with the salt for this password (84 for
+// PW1, 85 for the reset code, 86 for PW3). nil means the card takes the
+// PIN as it is.
+func pgpKDFPIN(kdf []tlv, pin string, saltTag uint32) ([]byte, error) {
+	a := findTLV(kdf, 0x81)
+	if a == nil || len(a.Value) != 1 || a.Value[0] == 0 {
+		return nil, nil
+	}
+	if a.Value[0] != 3 {
+		return nil, fmt.Errorf("KDF-DO: KDF algorithm %#02x (only KDF_ITERSALTED_S2K, 03, is defined)", a.Value[0])
+	}
+	var h hash.Hash
+	switch hv := findTLV(kdf, 0x82); {
+	case hv == nil || len(hv.Value) != 1:
+		return nil, errors.New("KDF-DO: no hash algorithm (82)")
+	case hv.Value[0] == 0x08:
+		h = sha256.New()
+	case hv.Value[0] == 0x0A:
+		h = sha512.New()
+	default:
+		return nil, fmt.Errorf("KDF-DO: hash algorithm %#02x (SHA-256, 08, or SHA-512, 0A)", hv.Value[0])
+	}
+	cnt, salt := findTLV(kdf, 0x83), findTLV(kdf, saltTag)
+	if cnt == nil || len(cnt.Value) != 4 {
+		return nil, errors.New("KDF-DO: no iteration count (83)")
+	}
+	if salt == nil || len(salt.Value) != 8 {
+		return nil, fmt.Errorf("KDF-DO: no 8-byte salt (%X)", saltTag)
+	}
+	count := binary.BigEndian.Uint32(cnt.Value)
+	if count > 1<<30 {
+		return nil, fmt.Errorf("KDF-DO: iteration count %d is implausibly large", count)
+	}
+	return s2kIteratedSalted(h, salt.Value, []byte(pin), int(count)), nil
+}
+
+// s2kIteratedSalted is OpenPGP's iterated and salted S2K (RFC 4880
+// §3.7.1.3): hash salt||passphrase repeated to count octets (at least once).
+func s2kIteratedSalted(h hash.Hash, salt, pass []byte, count int) []byte {
+	data := append(append([]byte{}, salt...), pass...)
+	if count < len(data) {
+		count = len(data)
+	}
+	for count > 0 {
+		n := min(count, len(data))
+		h.Write(data[:n])
+		count -= n
+	}
+	return h.Sum(nil)
 }
 
 func pgpHash(name string) (crypto.Hash, error) {
@@ -449,6 +524,9 @@ func runOpenPGPSign(c *Ctx) (M, error) {
 	before, haveCount := card.signatureCount()
 	if err := card.verifyPW1(c, s.pw1Mode); err != nil {
 		return nil, err
+	}
+	if card.pinKDF {
+		cs.add("PIN sent as its KDF hash", "info", "the card keeps PINs hashed (KDF-DO F9, iterated and salted S2K), so idpdbg hashed PW1 the same way", "OpenPGP card 3.4 §4.3.2")
 	}
 	var sig []byte
 	var sw uint16
@@ -551,6 +629,9 @@ func runOpenPGPDecrypt(c *Ctx) (M, error) {
 	}
 	if err := card.verifyPW1(c, s.pw1Mode); err != nil {
 		return nil, err
+	}
+	if card.pinKDF {
+		cs.add("PIN sent as its KDF hash", "info", "the card keeps PINs hashed (KDF-DO F9, iterated and salted S2K), so idpdbg hashed PW1 the same way", "OpenPGP card 3.4 §4.3.2")
 	}
 	res, sw, err := cardAPDU(card.conn, 0x2A, 0x80, 0x86, input)
 	if err != nil {

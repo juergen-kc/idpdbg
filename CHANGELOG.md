@@ -14,6 +14,13 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Added
+- `card openpgp_sign` and `card openpgp_decrypt` work with OpenPGP cards
+  that keep their PINs hashed (KDF-DO F9, as GnuPG's `kdf-setup` sets up):
+  the PIN is sent as its iterated and salted S2K hash (SHA-256 or SHA-512,
+  with the card's salt and count) instead of being refused. The result
+  says when a PIN was hashed.
+
 ## [0.42.0] - 2026-12-01
 
 ### Added

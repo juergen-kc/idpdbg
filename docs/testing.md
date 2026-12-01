@@ -179,9 +179,11 @@ Compared with the upstream debugger, this version leaves out:
 - On security keys: setting or changing the PIN, Bluetooth, and on Windows
   the `fido` commands without administrator rights. Credential management
   and NFC are tested against emulated keys only.
-- On smart cards: OpenPGP key generation and import, OpenPGP PINs hashed
-  with a KDF, changing PIV PINs, PUKs or management keys, and secure
-  messaging.
+- On smart cards: OpenPGP key generation and import, changing PIV PINs,
+  PUKs or management keys, and secure messaging. OpenPGP PINs hashed with
+  a KDF (GnuPG's kdf-setup) are tested against the emulated card, with the
+  S2K checked against an independent implementation, not yet on a real
+  card.
 - SPAKE second factors other than SF-NONE (none is registered yet), and
   the KDC's optimistic SPAKE challenge against a real KDC (tested against
   the emulated one).
