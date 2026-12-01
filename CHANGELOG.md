@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-01
+
 ### Added
 - `webauthn register`: the software authenticator attests in three more
   formats, issued by `--attestation-ca` or a throwaway CA:
@@ -929,7 +931,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.38.0...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.39.0...HEAD
+[0.39.0]: https://github.com/juergen-kc/idpdbg/compare/v0.38.0...v0.39.0
 [0.38.0]: https://github.com/juergen-kc/idpdbg/compare/v0.37.1...v0.38.0
 [0.37.1]: https://github.com/juergen-kc/idpdbg/compare/v0.37.0...v0.37.1
 [0.37.0]: https://github.com/juergen-kc/idpdbg/compare/v0.36.0...v0.37.0
