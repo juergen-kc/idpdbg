@@ -239,6 +239,11 @@ func (l *idpLogout) receive(w http.ResponseWriter, req *http.Request) M {
 			http.Error(w, "idpdbg: no SingleLogoutService to answer to", http.StatusBadGateway)
 			return out
 		}
+		if err := samlDestinationOK("the SingleLogoutService", dest); err != nil {
+			cs.add("LogoutResponse sent", "fail", err.Error(), sloRef)
+			http.Error(w, "idpdbg: "+err.Error(), http.StatusBadGateway)
+			return out
+		}
 		if err := l.c.allowDestination("the LogoutResponse", dest); err != nil {
 			cs.add("LogoutResponse sent", "fail", err.Error(), sloRef)
 			http.Error(w, "idpdbg: "+err.Error(), http.StatusForbidden)

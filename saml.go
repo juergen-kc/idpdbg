@@ -824,6 +824,9 @@ func buildAuthnRequest(c *Ctx, sp *spConfig, ssoURL, binding string) (*builtRequ
 	if err := c.allowDestination("the AuthnRequest", ssoURL); err != nil {
 		return nil, err
 	}
+	if err := samlDestinationOK("the SingleSignOnService", ssoURL); err != nil {
+		return nil, err
+	}
 	r := &builtRequest{ID: newSAMLID(), Binding: binding, Destination: ssoURL, RelayState: c.Str("relay_state"), Param: "SAMLRequest"}
 	doc := etree.NewDocument()
 	el := doc.CreateElement("samlp:AuthnRequest")
@@ -861,7 +864,20 @@ func buildAuthnRequest(c *Ctx, sp *spConfig, ssoURL, binding string) (*builtRequ
 	return finishMessage(sp, doc, el, r, c.Bool("sign"))
 }
 
+// samlDestinationOK refuses a destination the browser must not be sent to:
+// it becomes the action of a form that submits itself, so a javascript: or
+// data: URL from metadata or a caller would run as a page on localhost.
+func samlDestinationOK(what, u string) error {
+	if !safeBrowserURL(u) {
+		return fmt.Errorf("%s %q is not an http(s) URL", what, u)
+	}
+	return nil
+}
+
 func (r *builtRequest) postForm() string {
+	if !safeBrowserURL(r.Destination) {
+		return `<!doctype html><meta charset="utf-8"><title>idpdbg</title><p>idpdbg: refusing to post to a destination that is not an http(s) URL.</p>`
+	}
 	relay := ""
 	if r.RelayState != "" {
 		relay = `<input type="hidden" name="RelayState" value="` + html.EscapeString(r.RelayState) + `">`

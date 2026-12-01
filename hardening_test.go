@@ -95,3 +95,28 @@ func TestSSFTransmitStoredTokenNotEchoed(t *testing.T) {
 		t.Errorf("CLI: %v", cli["receiver_token"])
 	}
 }
+
+// A SAML destination becomes the action of a self-submitting form on
+// localhost, so only http(s) URLs are accepted.
+func TestSAMLDestinationScheme(t *testing.T) {
+	base := M{"sp_entity_id": "https://sp.example", "binding": "post"}
+	with := func(u string) M {
+		m := M{"sso_url": u}
+		for k, v := range base {
+			m[k] = v
+		}
+		return m
+	}
+	for _, u := range []string{"javascript:alert(1)", "JavaScript:alert(1)", "data:text/html,<script>alert(1)</script>", "vbscript:x", " javascript:alert(1)"} {
+		if _, err := tryOp(t, "saml.authn_request", with(u)); err == nil {
+			t.Errorf("%q accepted as a SingleSignOnService", u)
+		}
+	}
+	res, err := tryOp(t, "saml.authn_request", with("https://idp.example/sso"))
+	if err != nil || !strings.Contains(str(res["post_form_html"]), `action="https://idp.example/sso"`) {
+		t.Errorf("https destination: %v %v", err, res["post_form_html"])
+	}
+	if f := (&builtRequest{Destination: "javascript:alert(1)", Param: "SAMLRequest"}).postForm(); strings.Contains(f, "javascript:") {
+		t.Errorf("postForm rendered an unsafe action: %s", f)
+	}
+}

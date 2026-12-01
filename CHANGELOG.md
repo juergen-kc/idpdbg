@@ -14,6 +14,13 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Security
+- `saml login`, `saml authn_request`, `saml logout` and `saml idp_logout`:
+  a SingleSignOnService or SingleLogoutService location that is not an
+  http(s) URL is refused. It becomes the action of a form that submits
+  itself on localhost, so a `javascript:` or `data:` URL from metadata or
+  an MCP caller could otherwise run there.
+
 ## [0.37.0] - 2026-12-01
 
 ### Security

@@ -473,6 +473,9 @@ func runSAMLLogout(c *Ctx) (M, error) {
 	port, path := c.Int("slo_port"), c.Str("slo_path")
 	spSLO := fmt.Sprintf("http://localhost:%d%s", port, path)
 
+	if err := samlDestinationOK("the SingleLogoutService", slo); err != nil {
+		return nil, err
+	}
 	r := &builtRequest{ID: newSAMLID(), Binding: binding, Destination: slo, RelayState: c.Str("relay_state"), Param: "SAMLRequest"}
 	doc := etree.NewDocument()
 	el := doc.CreateElement("samlp:LogoutRequest")
