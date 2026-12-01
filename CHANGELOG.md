@@ -14,6 +14,25 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Added
+- SPIRE server administration, each step checked against the server's
+  state before and after:
+  - `spire agent_ban` and `spire agent_delete`.
+  - `spire authority`: rotate the X.509 or JWT authority step by step
+    (prepare, activate, taint, revoke), or taint or revoke an upstream
+    X.509 authority. idpdbg refuses an authority ID that is not the one
+    the step acts on, and checks the effect on the bundle (published,
+    tainted, removed).
+  - `spire federation_set` (create or update a relationship, https_web or
+    https_spiffe, optionally with a starting bundle), `federation_delete`
+    and `federation_refresh`.
+  - `spire federated_bundle_set` and `federated_bundle_delete` (restrict,
+    dissociate or delete the entries that federate with it).
+
+  Tested against SPIRE 1.16 in CI: an X.509 authority prepared, a full JWT
+  rotation, federation relationships and bundles, and an agent banned and
+  deleted.
+
 ## [0.37.1] - 2026-12-01
 
 ### Security

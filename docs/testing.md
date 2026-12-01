@@ -119,8 +119,12 @@ PKINIT, although RFC 8062 says it should with Diffie-Hellman too.
   every push (`interop_spire_test.go`, set up by `scripts/spire.sh`). It
   covers the server API over mTLS with an admin X509-SVID (server, CA and
   bundle state, agents, entries created, listed and deleted, X509- and
-  JWT-SVIDs minted and checked, join tokens), the server refused when its CA
-  is not in the bundle, and a non-admin SVID refused; on Linux also the admin
+  JWT-SVIDs minted and checked, join tokens), administration (an X.509
+  authority prepared, a JWT authority prepared, activated, tainted and
+  revoked, a federation relationship created, updated and deleted, a
+  federated bundle set and deleted, a refresh from an unreachable endpoint
+  reported, and the agent banned and deleted), the server refused when its
+  CA is not in the bundle, and a non-admin SVID refused; on Linux also the admin
   socket with the debug API. A node alias from a join token that no agent
   has used yet is an entry without an attested parent, which idpdbg warns
   about.
@@ -170,6 +174,9 @@ Compared with the upstream debugger, this version leaves out:
   messaging.
 - FAST with cross-realm armor, and FAST factors other than encrypted
   challenge.
-- For SPIRE: banning or deleting agents, CA rotation and federation changes.
+- For SPIRE: activating, tainting and revoking a new X.509 authority (only
+  preparing one is tested against the real server, since activating would
+  re-sign its SVID under a CA the test bundle lacks), and upstream
+  authorities. Both are tested against an emulated server.
 - XACML AttributeSelector (XPath) and ALFA.
 - Composite (hybrid) and SLH-DSA certificates; indirect CRLs.

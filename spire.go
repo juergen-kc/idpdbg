@@ -46,7 +46,8 @@ import (
 // X509-SVID's SPIFFE ID must be one of the server's admin_ids or have an
 // admin entry. idpdbg reads what the server knows (entries, agents,
 // bundles, federation, its CA), mints SVIDs and checks them, and creates or
-// deletes entries and join tokens.
+// deletes entries and join tokens; spire_admin.go bans and deletes agents,
+// rotates the CA and manages federation.
 
 const (
 	spireRef           = "SPIRE Server API"
@@ -895,16 +896,19 @@ func runSPIREJoinToken(c *Ctx) (M, error) {
 	})
 }
 
+// spireConn are the connection parameters every SPIRE operation takes.
+var spireConn = []Param{
+	{Name: "socket", Type: "string", Desc: "The server's admin Unix socket (default " + spireDefaultSocket + "); the caller is an administrator"},
+	{Name: "server", Type: "string", Desc: "Instead of the socket: the server API over TCP with mTLS, host:port (default port 8081)"},
+	{Name: "svid", Type: "string", Path: true, Desc: "Over TCP: the client X509-SVID (PEM chain) whose SPIFFE ID is in the server's admin_ids"},
+	{Name: "svid_key", Type: "string", Path: true, Desc: "Its private key (PEM)"},
+	{Name: "workload_socket", Type: "string", Desc: "Over TCP: take the client SVID and the bundle from this Workload API (a SPIRE agent) instead"},
+	{Name: "trust_domain", Type: "string", Desc: "The server's trust domain (default: the client SVID's)"},
+	{Name: "bundle", Type: "string", Path: true, Desc: "Over TCP: the trust domain's X.509 authorities to verify the server with (PEM or a SPIFFE bundle)"},
+}
+
 func init() {
-	conn := []Param{
-		{Name: "socket", Type: "string", Desc: "The server's admin Unix socket (default " + spireDefaultSocket + "); the caller is an administrator"},
-		{Name: "server", Type: "string", Desc: "Instead of the socket: the server API over TCP with mTLS, host:port (default port 8081)"},
-		{Name: "svid", Type: "string", Path: true, Desc: "Over TCP: the client X509-SVID (PEM chain) whose SPIFFE ID is in the server's admin_ids"},
-		{Name: "svid_key", Type: "string", Path: true, Desc: "Its private key (PEM)"},
-		{Name: "workload_socket", Type: "string", Desc: "Over TCP: take the client SVID and the bundle from this Workload API (a SPIRE agent) instead"},
-		{Name: "trust_domain", Type: "string", Desc: "The server's trust domain (default: the client SVID's)"},
-		{Name: "bundle", Type: "string", Path: true, Desc: "Over TCP: the trust domain's X.509 authorities to verify the server with (PEM or a SPIFFE bundle)"},
-	}
+	conn := spireConn
 	register(
 		&Op{
 			Name:    "spire.info",

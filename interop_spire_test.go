@@ -139,4 +139,83 @@ func TestSPIREInterop(t *testing.T) {
 			t.Errorf("no debug information over the admin socket: %v", res)
 		}
 	})
+
+	// Administration. The X.509 authority is only prepared: activating a new
+	// one would re-sign the server's SVID under a CA the tests' bundle lacks.
+	t.Run("spire authority: prepare an X.509 authority", func(t *testing.T) {
+		res := kcRun(t, "spire.authority", merge(tcp, M{"kind": "x509", "action": "prepare"}), nil)
+		kcClean(t, res)
+		kcWant(t, res, "prepared authority is in the bundle", "pass")
+	})
+
+	t.Run("spire authority: a full JWT rotation", func(t *testing.T) {
+		info := kcRun(t, "spire.info", tcp, nil)
+		first := str(info["local_authorities"].(M)["jwt"].(M)["active"].(M)["authority_id"])
+		p := kcRun(t, "spire.authority", merge(tcp, M{"kind": "jwt", "action": "prepare"}), nil)
+		kcClean(t, p)
+		next := str(p["authority"].(M)["authority_id"])
+		if next == "" || next == first {
+			t.Fatalf("prepared %q (active %q)", next, first)
+		}
+		steps := []struct{ action, id, check string }{
+			{"activate", next, "previous authority is now old"},
+			{"taint", first, "authority tainted in the bundle"},
+			{"revoke", first, "authority removed from the bundle"},
+		}
+		for _, st := range steps {
+			res := kcRun(t, "spire.authority", merge(tcp, M{"kind": "jwt", "action": st.action, "authority_id": st.id}), nil)
+			kcClean(t, res)
+			kcWant(t, res, st.check, "pass")
+		}
+		// JWT-SVIDs are signed by the new authority and still verify.
+		j := kcRun(t, "spire.mint", merge(tcp, M{"spiffe_id": "spiffe://spire.test/idpdbg-interop/jwt", "type": "jwt", "audience": "interop"}), nil)
+		kcClean(t, j)
+	})
+
+	t.Run("spire federation: relationship, bundles, refresh, delete", func(t *testing.T) {
+		pki := newTestPKI(t)
+		set := kcRun(t, "spire.federation_set", merge(tcp, M{"federated_trust_domain": "partner.test", "bundle_endpoint_url": "https://partner.test:8443",
+			"endpoint_profile": "https_spiffe", "federated_bundle": pki.caPEM}), nil)
+		kcClean(t, set)
+		kcWant(t, set, "federation relationship created", "pass")
+		up := kcRun(t, "spire.federation_set", merge(tcp, M{"federated_trust_domain": "partner.test", "bundle_endpoint_url": "https://partner.test/bundle"}), nil)
+		kcClean(t, up)
+		kcWant(t, up, "federation relationship updated", "pass")
+		ls := kcRun(t, "spire.bundles", tcp, nil)
+		found := false
+		for _, r := range ls["federation_relationships"].([]M) {
+			found = found || r["trust_domain"] == "partner.test" && r["profile"] == "https_web"
+		}
+		if !found {
+			t.Errorf("relationship not listed: %v", ls["federation_relationships"])
+		}
+		// partner.test does not exist: the server cannot fetch its bundle.
+		kcWant(t, kcRun(t, "spire.federation_refresh", merge(tcp, M{"federated_trust_domain": "partner.test", "timeout": 20}), nil), "server fetched the bundle from the bundle endpoint", "fail")
+
+		bs := kcRun(t, "spire.federated_bundle_set", merge(tcp, M{"federated_trust_domain": "other.test", "federated_bundle": pki.caPEM}), nil)
+		kcClean(t, bs)
+		kcWant(t, bs, "server holds the bundle as given", "pass")
+		kcClean(t, kcRun(t, "spire.federated_bundle_delete", merge(tcp, M{"federated_trust_domains": "other.test"}), nil))
+		kcClean(t, kcRun(t, "spire.federation_delete", merge(tcp, M{"federated_trust_domains": "partner.test"}), nil))
+		kcClean(t, kcRun(t, "spire.federated_bundle_delete", merge(tcp, M{"federated_trust_domains": "partner.test"}), nil))
+	})
+
+	// Last: this removes the only agent (scripts/spire.sh brings it back).
+	t.Run("spire agent: ban, then delete", func(t *testing.T) {
+		var id string
+		for _, a := range kcRun(t, "spire.agents", tcp, nil)["agents"].([]M) {
+			if a["attestation_type"] == "join_token" {
+				id = str(a["id"])
+			}
+		}
+		if id == "" {
+			t.Fatal("no join_token agent")
+		}
+		ban := kcRun(t, "spire.agent_ban", merge(tcp, M{"id": id}), nil)
+		kcClean(t, ban)
+		kcWant(t, ban, "agent banned", "pass")
+		del := kcRun(t, "spire.agent_delete", merge(tcp, M{"id": id}), nil)
+		kcClean(t, del)
+		kcWant(t, del, "agent deleted", "pass")
+	})
 }

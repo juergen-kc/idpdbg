@@ -445,6 +445,7 @@ var notDestinations = map[string]bool{
 	"scope": true, "audience": true, "resource": true, "client_id": true, "client_assertion_aud": true,
 	"sp_entity_id": true, "filter": true, "username": true, "login_hint": true,
 	"endpoint_url": true, "applies_to": true, "wtrealm": true, "events": true, // where others send data, or identifiers
+	"bundle_endpoint_url": true, "endpoint_spiffe_id": true, // where a SPIRE server fetches a federated bundle
 }
 
 // credentialParams hold private keys. They are not Secret (they carry no

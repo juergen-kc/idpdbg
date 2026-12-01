@@ -172,3 +172,164 @@ MCP tool: `spire_join_token`. **Changes data at the remote system.**
 | `--agent-id` | string | Also give the agent this SPIFFE ID (a node alias entry). |
 
 Plus the [common parameters](README.md#common-parameters).
+
+## spire agent_ban
+
+Ban a SPIRE agent: it can no longer renew its SVID or get SVIDs for workloads, and cannot attest again until it is deleted. Checks the server reports it banned.
+
+MCP tool: `spire_agent_ban`. **Changes data at the remote system.**
+
+| Parameter | Type | Description |
+|---|---|---|
+| `--socket` | string | The server's admin Unix socket (default /tmp/spire-server/private/api.sock); the caller is an administrator. |
+| `--server` | string | Instead of the socket: the server API over TCP with mTLS, host:port (default port 8081). |
+| `--svid` | string | Over TCP: the client X509-SVID (PEM chain) whose SPIFFE ID is in the server's admin_ids. May be a file path (CLI or profile only). |
+| `--svid-key` | string | Its private key (PEM). May be a file path (CLI or profile only). |
+| `--workload-socket` | string | Over TCP: take the client SVID and the bundle from this Workload API (a SPIRE agent) instead. |
+| `--trust-domain` | string | The server's trust domain (default: the client SVID's). |
+| `--bundle` | string | Over TCP: the trust domain's X.509 authorities to verify the server with (PEM or a SPIFFE bundle). May be a file path (CLI or profile only). |
+| `--id` | string | The agent's SPIFFE ID (from spire.agents). **Required.** |
+
+Plus the [common parameters](README.md#common-parameters).
+
+## spire agent_delete
+
+Delete a SPIRE agent: the server forgets it, so it must attest again (a banned agent may then come back). Checks the server no longer knows it.
+
+MCP tool: `spire_agent_delete`. **Changes data at the remote system.**
+
+| Parameter | Type | Description |
+|---|---|---|
+| `--socket` | string | The server's admin Unix socket (default /tmp/spire-server/private/api.sock); the caller is an administrator. |
+| `--server` | string | Instead of the socket: the server API over TCP with mTLS, host:port (default port 8081). |
+| `--svid` | string | Over TCP: the client X509-SVID (PEM chain) whose SPIFFE ID is in the server's admin_ids. May be a file path (CLI or profile only). |
+| `--svid-key` | string | Its private key (PEM). May be a file path (CLI or profile only). |
+| `--workload-socket` | string | Over TCP: take the client SVID and the bundle from this Workload API (a SPIRE agent) instead. |
+| `--trust-domain` | string | The server's trust domain (default: the client SVID's). |
+| `--bundle` | string | Over TCP: the trust domain's X.509 authorities to verify the server with (PEM or a SPIFFE bundle). May be a file path (CLI or profile only). |
+| `--id` | string | The agent's SPIFFE ID (from spire.agents). **Required.** |
+
+Plus the [common parameters](README.md#common-parameters).
+
+## spire authority
+
+Rotate a SPIRE server's X.509 or JWT authority step by step: prepare a new one (published in the bundle), activate it, taint the old one (forcing SVIDs to be replaced) and revoke it (removing it from the bundle); or taint or revoke an upstream X.509 authority. Checks each step's effect on the authority state and the bundle.
+
+MCP tool: `spire_authority`. **Changes data at the remote system.**
+
+| Parameter | Type | Description |
+|---|---|---|
+| `--socket` | string | The server's admin Unix socket (default /tmp/spire-server/private/api.sock); the caller is an administrator. |
+| `--server` | string | Instead of the socket: the server API over TCP with mTLS, host:port (default port 8081). |
+| `--svid` | string | Over TCP: the client X509-SVID (PEM chain) whose SPIFFE ID is in the server's admin_ids. May be a file path (CLI or profile only). |
+| `--svid-key` | string | Its private key (PEM). May be a file path (CLI or profile only). |
+| `--workload-socket` | string | Over TCP: take the client SVID and the bundle from this Workload API (a SPIRE agent) instead. |
+| `--trust-domain` | string | The server's trust domain (default: the client SVID's). |
+| `--bundle` | string | Over TCP: the trust domain's X.509 authorities to verify the server with (PEM or a SPIFFE bundle). May be a file path (CLI or profile only). |
+| `--kind` | string | Which authority. Default `x509`. One of `x509`, `jwt`. |
+| `--action` | string | The rotation step. **Required.** One of `prepare`, `activate`, `taint`, `revoke`, `taint_upstream`, `revoke_upstream`. |
+| `--authority-id` | string | For activate the prepared authority, for taint and revoke the old one (from spire.info). |
+| `--subject-key-id` | string | For taint_upstream and revoke_upstream: the upstream authority's subject key ID. |
+
+Plus the [common parameters](README.md#common-parameters).
+
+## spire federation_set
+
+Create or update a SPIRE federation relationship: where the server fetches another trust domain's bundle (https_web, or https_spiffe with the endpoint's SPIFFE ID), optionally with that bundle to start from.
+
+MCP tool: `spire_federation_set`. **Changes data at the remote system.**
+
+| Parameter | Type | Description |
+|---|---|---|
+| `--socket` | string | The server's admin Unix socket (default /tmp/spire-server/private/api.sock); the caller is an administrator. |
+| `--server` | string | Instead of the socket: the server API over TCP with mTLS, host:port (default port 8081). |
+| `--svid` | string | Over TCP: the client X509-SVID (PEM chain) whose SPIFFE ID is in the server's admin_ids. May be a file path (CLI or profile only). |
+| `--svid-key` | string | Its private key (PEM). May be a file path (CLI or profile only). |
+| `--workload-socket` | string | Over TCP: take the client SVID and the bundle from this Workload API (a SPIRE agent) instead. |
+| `--trust-domain` | string | The server's trust domain (default: the client SVID's). |
+| `--bundle` | string | Over TCP: the trust domain's X.509 authorities to verify the server with (PEM or a SPIFFE bundle). May be a file path (CLI or profile only). |
+| `--federated-trust-domain` | string | The other trust domain, e.g. partner.example. **Required.** |
+| `--bundle-endpoint-url` | string | The other domain's bundle endpoint (https). **Required.** |
+| `--endpoint-profile` | string | How the endpoint is authenticated: Web PKI, or its SPIFFE ID and the other domain's bundle. Default `https_web`. One of `https_web`, `https_spiffe`. |
+| `--endpoint-spiffe-id` | string | With https_spiffe: the endpoint's SPIFFE ID (default spiffe://&lt;federated trust domain&gt;/spire/server). |
+| `--federated-bundle` | string | The other domain's bundle to start from (SPIFFE bundle or PEM); needed for https_spiffe until the first refresh. May be a file path (CLI or profile only). |
+
+Plus the [common parameters](README.md#common-parameters).
+
+## spire federation_delete
+
+Delete SPIRE federation relationships; the server stops refreshing those bundles (it keeps the ones it holds).
+
+MCP tool: `spire_federation_delete`. **Changes data at the remote system.**
+
+| Parameter | Type | Description |
+|---|---|---|
+| `--socket` | string | The server's admin Unix socket (default /tmp/spire-server/private/api.sock); the caller is an administrator. |
+| `--server` | string | Instead of the socket: the server API over TCP with mTLS, host:port (default port 8081). |
+| `--svid` | string | Over TCP: the client X509-SVID (PEM chain) whose SPIFFE ID is in the server's admin_ids. May be a file path (CLI or profile only). |
+| `--svid-key` | string | Its private key (PEM). May be a file path (CLI or profile only). |
+| `--workload-socket` | string | Over TCP: take the client SVID and the bundle from this Workload API (a SPIRE agent) instead. |
+| `--trust-domain` | string | The server's trust domain (default: the client SVID's). |
+| `--bundle` | string | Over TCP: the trust domain's X.509 authorities to verify the server with (PEM or a SPIFFE bundle). May be a file path (CLI or profile only). |
+| `--federated-trust-domains` | list | The other trust domains. **Required.** |
+
+Plus the [common parameters](README.md#common-parameters).
+
+## spire federation_refresh
+
+Have the SPIRE server fetch a federated trust domain's bundle from its endpoint now, and check what it got.
+
+MCP tool: `spire_federation_refresh`. **Changes data at the remote system.**
+
+| Parameter | Type | Description |
+|---|---|---|
+| `--socket` | string | The server's admin Unix socket (default /tmp/spire-server/private/api.sock); the caller is an administrator. |
+| `--server` | string | Instead of the socket: the server API over TCP with mTLS, host:port (default port 8081). |
+| `--svid` | string | Over TCP: the client X509-SVID (PEM chain) whose SPIFFE ID is in the server's admin_ids. May be a file path (CLI or profile only). |
+| `--svid-key` | string | Its private key (PEM). May be a file path (CLI or profile only). |
+| `--workload-socket` | string | Over TCP: take the client SVID and the bundle from this Workload API (a SPIRE agent) instead. |
+| `--trust-domain` | string | The server's trust domain (default: the client SVID's). |
+| `--bundle` | string | Over TCP: the trust domain's X.509 authorities to verify the server with (PEM or a SPIFFE bundle). May be a file path (CLI or profile only). |
+| `--federated-trust-domain` | string | The other trust domain, e.g. partner.example. **Required.** |
+
+Plus the [common parameters](README.md#common-parameters).
+
+## spire federated_bundle_set
+
+Set the bundle a SPIRE server holds for another trust domain (SPIFFE bundle or PEM certificates), and check it was stored as given.
+
+MCP tool: `spire_federated_bundle_set`. **Changes data at the remote system.**
+
+| Parameter | Type | Description |
+|---|---|---|
+| `--socket` | string | The server's admin Unix socket (default /tmp/spire-server/private/api.sock); the caller is an administrator. |
+| `--server` | string | Instead of the socket: the server API over TCP with mTLS, host:port (default port 8081). |
+| `--svid` | string | Over TCP: the client X509-SVID (PEM chain) whose SPIFFE ID is in the server's admin_ids. May be a file path (CLI or profile only). |
+| `--svid-key` | string | Its private key (PEM). May be a file path (CLI or profile only). |
+| `--workload-socket` | string | Over TCP: take the client SVID and the bundle from this Workload API (a SPIRE agent) instead. |
+| `--trust-domain` | string | The server's trust domain (default: the client SVID's). |
+| `--bundle` | string | Over TCP: the trust domain's X.509 authorities to verify the server with (PEM or a SPIFFE bundle). May be a file path (CLI or profile only). |
+| `--federated-trust-domain` | string | The other trust domain, e.g. partner.example. **Required.** |
+| `--federated-bundle` | string | The other domain's bundle (SPIFFE bundle or PEM). **Required.** May be a file path (CLI or profile only). |
+
+Plus the [common parameters](README.md#common-parameters).
+
+## spire federated_bundle_delete
+
+Delete the bundles a SPIRE server holds for other trust domains. Mode restrict refuses while entries federate with them, dissociate removes them from those entries, delete deletes those entries.
+
+MCP tool: `spire_federated_bundle_delete`. **Changes data at the remote system.**
+
+| Parameter | Type | Description |
+|---|---|---|
+| `--socket` | string | The server's admin Unix socket (default /tmp/spire-server/private/api.sock); the caller is an administrator. |
+| `--server` | string | Instead of the socket: the server API over TCP with mTLS, host:port (default port 8081). |
+| `--svid` | string | Over TCP: the client X509-SVID (PEM chain) whose SPIFFE ID is in the server's admin_ids. May be a file path (CLI or profile only). |
+| `--svid-key` | string | Its private key (PEM). May be a file path (CLI or profile only). |
+| `--workload-socket` | string | Over TCP: take the client SVID and the bundle from this Workload API (a SPIRE agent) instead. |
+| `--trust-domain` | string | The server's trust domain (default: the client SVID's). |
+| `--bundle` | string | Over TCP: the trust domain's X.509 authorities to verify the server with (PEM or a SPIFFE bundle). May be a file path (CLI or profile only). |
+| `--federated-trust-domains` | list | The other trust domains. **Required.** |
+| `--mode` | string | What to do with entries that federate with them. Default `restrict`. One of `restrict`, `dissociate`, `delete`. |
+
+Plus the [common parameters](README.md#common-parameters).

@@ -40,8 +40,6 @@ Legacy or niche: planned when someone needs them.
   challenge (such as SPAKE)
 - XACML attribute selectors (XPath) and ALFA
 - Indirect CRLs
-- SPIRE: banning and deleting agents, CA rotation (prepare, activate,
-  taint, revoke), and changing federation relationships and bundles
 - Composite (hybrid ML-DSA plus classical) and SLH-DSA certificates, once
   Go's standard library supports them
 - The Digital Credentials API: it is a browser API, so idpdbg could at most

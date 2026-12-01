@@ -27,7 +27,7 @@ Every operation runs as `idpdbg <group> <operation> [--param value ...]` and as 
 | [oath](oath.md) — OATH one-time passwords | [`code`](oath.md#oath-code) |
 | [yubico](yubico.md) — Yubico OTP | [`otp`](yubico.md#yubico-otp) |
 | [spiffe](spiffe.md) — SPIFFE workload identity | [`id`](spiffe.md#spiffe-id), [`svid`](spiffe.md#spiffe-svid), [`bundle`](spiffe.md#spiffe-bundle), [`fetch`](spiffe.md#spiffe-fetch) |
-| [spire](spire.md) — SPIRE Server API | [`info`](spire.md#spire-info), [`bundles`](spire.md#spire-bundles), [`entries`](spire.md#spire-entries), [`agents`](spire.md#spire-agents), [`mint`](spire.md#spire-mint), [`entry_create`](spire.md#spire-entry_create), [`entry_delete`](spire.md#spire-entry_delete), [`join_token`](spire.md#spire-join_token) |
+| [spire](spire.md) — SPIRE Server API | [`info`](spire.md#spire-info), [`bundles`](spire.md#spire-bundles), [`entries`](spire.md#spire-entries), [`agents`](spire.md#spire-agents), [`mint`](spire.md#spire-mint), [`entry_create`](spire.md#spire-entry_create), [`entry_delete`](spire.md#spire-entry_delete), [`join_token`](spire.md#spire-join_token), [`agent_ban`](spire.md#spire-agent_ban), [`agent_delete`](spire.md#spire-agent_delete), [`authority`](spire.md#spire-authority), [`federation_set`](spire.md#spire-federation_set), [`federation_delete`](spire.md#spire-federation_delete), [`federation_refresh`](spire.md#spire-federation_refresh), [`federated_bundle_set`](spire.md#spire-federated_bundle_set), [`federated_bundle_delete`](spire.md#spire-federated_bundle_delete) |
 | [ssf](ssf.md) — Shared Signals (CAEP, RISC) | [`discover`](ssf.md#ssf-discover), [`stream`](ssf.md#ssf-stream), [`poll`](ssf.md#ssf-poll), [`receive`](ssf.md#ssf-receive), [`set`](ssf.md#ssf-set), [`transmit`](ssf.md#ssf-transmit) |
 | [gnap](gnap.md) — GNAP | [`grant`](gnap.md#gnap-grant), [`continue`](gnap.md#gnap-continue), [`rotate`](gnap.md#gnap-rotate), [`revoke`](gnap.md#gnap-revoke) |
 | [vci](vci.md) — OpenID for Verifiable Credential Issuance | [`metadata`](vci.md#vci-metadata), [`issue`](vci.md#vci-issue) |
@@ -101,6 +101,14 @@ They change state at the remote system (or, for the `card` writes, on the card) 
 - [`spire entry_create`](spire.md#spire-entry_create) (`spire_entry_create`)
 - [`spire entry_delete`](spire.md#spire-entry_delete) (`spire_entry_delete`)
 - [`spire join_token`](spire.md#spire-join_token) (`spire_join_token`)
+- [`spire agent_ban`](spire.md#spire-agent_ban) (`spire_agent_ban`)
+- [`spire agent_delete`](spire.md#spire-agent_delete) (`spire_agent_delete`)
+- [`spire authority`](spire.md#spire-authority) (`spire_authority`)
+- [`spire federation_set`](spire.md#spire-federation_set) (`spire_federation_set`)
+- [`spire federation_delete`](spire.md#spire-federation_delete) (`spire_federation_delete`)
+- [`spire federation_refresh`](spire.md#spire-federation_refresh) (`spire_federation_refresh`)
+- [`spire federated_bundle_set`](spire.md#spire-federated_bundle_set) (`spire_federated_bundle_set`)
+- [`spire federated_bundle_delete`](spire.md#spire-federated_bundle_delete) (`spire_federated_bundle_delete`)
 - [`ssf stream`](ssf.md#ssf-stream) (`ssf_stream`)
 - [`ssf poll`](ssf.md#ssf-poll) (`ssf_poll`)
 - [`ssf receive`](ssf.md#ssf-receive) (`ssf_receive`)
