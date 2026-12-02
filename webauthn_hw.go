@@ -48,6 +48,9 @@ func hwOriginGuard(c *Ctx, cs *Checks, api *rpAPI, origin, rpID string) (withhol
 		return false, fmt.Errorf("refusing to send a security key's response for %s to %s over MCP: a localhost relying party's response stays on this machine", rpID, dest)
 	}
 	if !c.CLI && !local {
+		if o, err := originOf(origin); err == nil {
+			origin = o // compare serialized origins, not spellings
+		}
 		// The site's own options (its challenge) and its own result URL,
 		// and the signed response goes only there.
 		switch {

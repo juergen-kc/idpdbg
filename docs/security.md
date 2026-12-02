@@ -95,15 +95,21 @@ explicitly is always used as given.
 - Over MCP, a private key that signs or decrypts what the caller supplies
   (`sp_key`, `rp_key`, JWT and JWE keys, a CA's or a holder's key) must be
   passed inline in the call; it is never taken from a profile or the
-  environment. Keys that authenticate idpdbg to a server (`client_key`,
-  `mtls_key`, `dpop_key`, keytabs) may come from a profile, and then only
-  go to the profile's origins.
-- Deleting a passkey from a security key (`fido.credential_delete`) cannot
-  be undone. Without `confirm` it is a dry run, and over MCP both `confirm`
-  and the key's PIN must be passed in the call: a stored `IDPDBG_PIN` lists
-  passkeys but never deletes one.
+  environment. Keytabs that decrypt what the caller supplies
+  (`service_keytab`, `target_keytab`, the `keytab` of `krb.decode` and
+  `krb.pac`) count as such keys. Keys that authenticate idpdbg to a server
+  (`client_key`, `mtls_key`, `dpop_key`, a client keytab) may come from a
+  profile, and then only go to the profile's origins.
+- Credential management on a security key has no relying party to bind a
+  stored PIN to. Over MCP, `fido.credentials` (every site's accounts) and
+  `fido.credential_delete` take the key's PIN only from the call, never a
+  stored `IDPDBG_PIN` or profile. Deleting cannot be undone: without
+  `confirm` it is a dry run.
 - `spire` operations with administrator access can mint an SVID for any
-  identity in the trust domain. Over TCP idpdbg verifies the server against
+  identity in the trust domain. Over MCP the admin `socket` passed in a
+  call may only be the default one; another comes from a profile. A
+  Workload API address in a call (`spiffe.fetch`'s `socket`, `spire`'s
+  `workload_socket`) must be a `unix://` socket. Over TCP idpdbg verifies the server against
   the trust domain's X.509 authorities and accepts only
   `spiffe://<trust domain>/spire/server`. The client key (`svid_key`) is
   treated like the other private keys: from a profile it only goes to the

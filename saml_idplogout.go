@@ -55,6 +55,9 @@ type idpLogout struct {
 	trusted []*x509.Certificate
 	sp      *spConfig
 	spSLO   string
+
+	mu   sync.Mutex
+	seen map[string]bool // LogoutRequest IDs already received
 }
 
 // receive checks a LogoutRequest that arrived on the local
@@ -155,6 +158,20 @@ func (l *idpLogout) receive(w http.ResponseWriter, req *http.Request) M {
 
 	// Who sent it, to whom, and when.
 	cs.ok(reqID != "", "LogoutRequest: ID present", "", "SAML Core §3.2.1")
+	if reqID != "" {
+		l.mu.Lock()
+		replay := l.seen[reqID]
+		if l.seen == nil {
+			l.seen = map[string]bool{}
+		}
+		l.seen[reqID] = true
+		l.mu.Unlock()
+		if replay {
+			cs.add("LogoutRequest: not a replay", "fail", "this ID was already received: a replayed request; not answered", "SAML Core §3.2.1")
+			http.Error(w, "idpdbg: replayed LogoutRequest", http.StatusBadRequest)
+			return out
+		}
+	}
 	if l.meta != nil {
 		cs.ok(request["issuer"] == l.meta.EntityID, "LogoutRequest: Issuer is the IdP entity ID", fmt.Sprint(request["issuer"]), sloRef)
 	}
@@ -170,6 +187,8 @@ func (l *idpLogout) receive(w http.ResponseWriter, req *http.Request) M {
 	if v, ok := request["not_on_or_after"].(string); ok {
 		t, okT := samlTime(v)
 		cs.ok(okT && now.Before(t.Add(leeway)), "LogoutRequest: not expired (NotOnOrAfter)", v, "SAML Core §3.7.1")
+	} else {
+		cs.add("LogoutRequest: NotOnOrAfter", "info", "absent: the request never expires, so only its ID (kept here for this run) stops a replay", "SAML Core §3.7.1")
 	}
 
 	// Signed: required on the front channel, where the browser carries it.
@@ -179,8 +198,9 @@ func (l *idpLogout) receive(w http.ResponseWriter, req *http.Request) M {
 			enveloped = true
 		}
 	}
+	verified := redirectSigned || enveloped
 	switch {
-	case redirectSigned || enveloped:
+	case verified:
 		cs.add("LogoutRequest signed", "pass", map[bool]string{true: "Redirect-binding signature", false: "enveloped signature"}[redirectSigned], sloRef)
 	case binding == bindSOAP:
 		cs.add("LogoutRequest signed", "warn", "unsigned: over SOAP only the TLS connection could authenticate the IdP, and this listener is plain http", sloRef)
@@ -271,7 +291,13 @@ func (l *idpLogout) receive(w http.ResponseWriter, req *http.Request) M {
 	if binding == bindSOAP {
 		r.Binding = bindPOST // an enveloped signature, as for the POST binding
 	}
-	if r, err = finishMessage(l.sp, rdoc, el, r, l.c.Bool("sign")); err != nil {
+	// Never sign an answer to a request no one authenticated: that would
+	// hand anyone who can reach this listener SP-signed messages.
+	sign := l.c.Bool("sign") && verified
+	if l.c.Bool("sign") && !verified {
+		cs.add("LogoutResponse signed", "warn", "not signed: the LogoutRequest's signature did not verify, and idpdbg signs only answers to authenticated requests", sloRef)
+	}
+	if r, err = finishMessage(l.sp, rdoc, el, r, sign); err != nil {
 		cs.add("LogoutResponse sent", "fail", err.Error(), sloRef)
 		http.Error(w, "idpdbg: "+err.Error(), http.StatusInternalServerError)
 		return out
@@ -281,7 +307,7 @@ func (l *idpLogout) receive(w http.ResponseWriter, req *http.Request) M {
 	if !matched {
 		cs.add("LogoutResponse status", "info", "answered "+l.c.Str("status")+" although the request names another session; a real SP would answer for the session it names", sloRef)
 	}
-	cs.warn(r.Signed, "LogoutResponse signed", map[bool]string{true: "signed with sp_key", false: "unsigned (pass sign with sp_key and sp_cert); IdPs that require signed logout messages reject it"}[r.Signed], "SAML Profiles §4.4.4.2")
+	cs.warn(r.Signed || l.c.Bool("sign"), "LogoutResponse signed", map[bool]string{true: "signed with sp_key", false: "unsigned (pass sign with sp_key and sp_cert); IdPs that require signed logout messages reject it"}[r.Signed], "SAML Profiles §4.4.4.2")
 	switch binding {
 	case bindRedirect:
 		http.Redirect(w, req, r.RedirectURL, http.StatusFound)
@@ -402,9 +428,10 @@ func runSAMLIdPLogout(c *Ctx) (M, error) {
 
 func init() {
 	register(&Op{
-		Name:    "saml.idp_logout",
-		Browser: true,
-		Summary: "Receive IdP-initiated SAML Single Logout: run a local SingleLogoutService, wait for the IdP's LogoutRequest (Redirect or POST binding through the browser, or SOAP back channel), check its signature, issuer, Destination, timestamps and the NameID and SessionIndex it names, and answer with a LogoutResponse (optionally signed, optionally not Success to see how the IdP copes). Start the logout at the IdP yourself, or pass start_url to open its logout page.",
+		Name:        "saml.idp_logout",
+		SideEffects: true,
+		Browser:     true,
+		Summary:     "Receive IdP-initiated SAML Single Logout: run a local SingleLogoutService, wait for the IdP's LogoutRequest (Redirect or POST binding through the browser, or SOAP back channel), check its signature, issuer, Destination, timestamps and the NameID and SessionIndex it names, and answer with a LogoutResponse (optionally signed, optionally not Success to see how the IdP copes). Start the logout at the IdP yourself, or pass start_url to open its logout page.",
 		Params: joinParams(samlIDPParams, samlSPParams, []Param{
 			{Name: "start_url", Type: "string", Desc: "Page to open to start the logout at the IdP, e.g. Keycloak's /realms/<realm>/protocol/openid-connect/logout; default: none, sign out at the IdP yourself"},
 			{Name: "slo_url", Type: "string", Desc: "Where to send the LogoutResponse, overriding the IdP metadata's SingleLogoutService"},

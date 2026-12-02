@@ -138,9 +138,44 @@ func TestSAMLIdPInitiatedLogout(t *testing.T) {
 		"other-session":     {"LogoutRequest names the expected session", "fail"},
 	} {
 		t.Run(m, func(t *testing.T) {
-			wantStatus(t, run(t, "saml.idp_logout", args(setup(m), nil), followURL(t, nil)), want[0], want[1])
+			res := run(t, "saml.idp_logout", args(setup(m), nil), followURL(t, nil))
+			wantStatus(t, res, want[0], want[1])
+			if m == "unsigned" {
+				// No SP signature on an answer to an unauthenticated request.
+				wantStatus(t, res, "LogoutResponse signed", "warn")
+				mu.Lock()
+				defer mu.Unlock()
+				if got.Get("Signature") != "" {
+					t.Errorf("signed a response to an unverified request: %v", got)
+				}
+			}
 		})
 	}
+
+	t.Run("replayed request ID", func(t *testing.T) {
+		l := &idpLogout{c: &Ctx{Args: M{"leeway": 60, "status": "success"}}, sp: &spConfig{EntityID: "https://sp.example"}, spSLO: "http://localhost:1/slo"}
+		soap := `<soap11:Envelope xmlns:soap11="` + nsSOAP11 + `"><soap11:Body>` + idpLogoutRequest("", "alice@example.com", "s-1") + `</soap11:Body></soap11:Envelope>`
+		send := func() (int, Checks) {
+			rr := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/slo", strings.NewReader(soap))
+			req.Header.Set("Content-Type", "text/xml")
+			out := l.receive(rr, req)
+			return rr.Code, out["checks"].(Checks)
+		}
+		if code, _ := send(); code != http.StatusOK {
+			t.Fatalf("first request: HTTP %d", code)
+		}
+		code, cs := send()
+		replay := ""
+		for _, c := range cs {
+			if c.Name == "LogoutRequest: not a replay" {
+				replay = c.Status
+			}
+		}
+		if code != http.StatusBadRequest || replay != "fail" {
+			t.Errorf("replay: HTTP %d, %v", code, cs)
+		}
+	})
 
 	t.Run("POST binding, partial logout", func(t *testing.T) {
 		port := setup("ok")

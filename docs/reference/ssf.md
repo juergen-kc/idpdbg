@@ -110,7 +110,7 @@ Plus the [common parameters](README.md#common-parameters).
 
 Run a local Shared Signals transmitter (SSF 1.0, CAEP Interoperability Profile) on https://localhost to test a receiver: it serves the configuration, RS256 keys, stream management, verification and poll endpoints, pushes to the receiver's endpoint, sends the CAEP events asked for after the receiver verifies its stream, and with tamper also broken SETs. Reports what the receiver did: configuration and keys fetched, token use, stream requests, verification, every SET acknowledged, and every broken one rejected with the right error.
 
-MCP tool: `ssf_transmit`.
+MCP tool: `ssf_transmit`. Has side effects (not read-only).
 
 | Parameter | Type | Description |
 |---|---|---|

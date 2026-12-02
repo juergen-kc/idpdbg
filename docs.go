@@ -169,6 +169,8 @@ func referenceDocs() map[string][]byte {
 
 	idx.WriteString("\n## Operations that change data\n\nThey change state at the remote system (or, for the `card` writes, on the card) and are annotated as not read-only over MCP; confirm before running them against a real system.\n\n")
 	idx.WriteString(opList(byGroup, func(op *Op) bool { return op.Mutating }))
+	idx.WriteString("\n## Operations with side effects\n\nThey destroy nothing, but are not read-only either: they end a session, use up a single-use code or artifact, rotate a token or push events. Over MCP they are not advertised as read-only.\n\n")
+	idx.WriteString(opList(byGroup, func(op *Op) bool { return op.SideEffects }))
 	idx.WriteString("\n## Operations that open a browser\n\nThey open the browser on the machine running idpdbg and wait for a person to finish.\n\n")
 	idx.WriteString(opList(byGroup, func(op *Op) bool { return op.Browser }))
 	files["README.md"] = idx.Bytes()
@@ -188,6 +190,8 @@ func referenceDocs() map[string][]byte {
 			fmt.Fprintf(&b, "MCP tool: `%s`.", op.tool())
 			if op.Mutating {
 				b.WriteString(" **Changes data at the remote system.**")
+			} else if op.SideEffects {
+				b.WriteString(" Has side effects (not read-only).")
 			}
 			if op.Browser {
 				b.WriteString(" Opens a browser and waits for a person.")

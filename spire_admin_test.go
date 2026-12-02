@@ -402,8 +402,9 @@ func (f *adminSPIRE) BatchDeleteFederatedBundle(_ context.Context, r *bundlev1.B
 
 func TestSPIREAdmin(t *testing.T) {
 	f := newAdminSPIRE(t)
+	prof := socketProfile(t, f.socket)
 	with := func(m M) M {
-		out := M{"socket": f.socket}
+		out := M{"profile": prof["profile"]}
 		for k, v := range m {
 			out[k] = v
 		}

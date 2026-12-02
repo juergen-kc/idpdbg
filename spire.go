@@ -83,6 +83,11 @@ func spireDial(c *Ctx, cs *Checks, out M) (*spireClient, error) {
 	fail := func(err error) (*spireClient, error) { sc.close(); return nil, err }
 
 	if c.Str("server") == "" {
+		// The admin socket makes the caller a SPIRE administrator: over MCP
+		// only the default one, or one a profile names.
+		if s := c.Str("socket"); !c.CLI && c.fromCall("socket") && s != "" && strings.TrimPrefix(s, "unix://") != spireDefaultSocket {
+			return fail(fmt.Errorf("socket: over MCP only the default admin socket (%s) may be passed in the call; name another in a profile or use the CLI", spireDefaultSocket))
+		}
 		path := strings.TrimPrefix(c.Str("socket"), "unix://")
 		if path == "" {
 			path = spireDefaultSocket
@@ -124,6 +129,9 @@ func spireDial(c *Ctx, cs *Checks, out M) (*spireClient, error) {
 		client, src = s, staticSVID{s}
 	case c.Str("workload_socket") != "":
 		ws := c.Str("workload_socket")
+		if err := localSocketOK(c, "workload_socket", ws); err != nil {
+			return fail(err)
+		}
 		if !strings.Contains(ws, "://") {
 			ws = "unix://" + ws
 		}

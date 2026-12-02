@@ -13,7 +13,7 @@ MCP tool: `fido_credentials`.
 | Parameter | Type | Description |
 |---|---|---|
 | `--device` | string | Which key: index or path from fido.devices (default: the only one on USB); nfc, or nfc:&lt;part of the reader name&gt;, for a key on an NFC reader. |
-| `--pin` | string | Security key PIN (prefer env IDPDBG_PIN or a profile; from a terminal idpdbg asks). Never retried: a wrong PIN costs one of the key's attempts. Secret: falls back to `IDPDBG_PIN`, redacted in traces. |
+| `--pin` | string | Security key PIN (from a terminal idpdbg asks; over MCP only from the call). Never retried: a wrong PIN costs one of the key's attempts. Secret: falls back to `IDPDBG_PIN`, redacted in traces. Over MCP it must be passed in the call, never taken from a profile or the environment. |
 | `--rp-id` | string | Show only this relying party's passkeys. |
 
 Plus the [common parameters](README.md#common-parameters).
@@ -27,7 +27,7 @@ MCP tool: `fido_credential_delete`. **Changes data at the remote system.**
 | Parameter | Type | Description |
 |---|---|---|
 | `--device` | string | Which key: index or path from fido.devices (default: the only one on USB); nfc, or nfc:&lt;part of the reader name&gt;, for a key on an NFC reader. |
-| `--pin` | string | Security key PIN (from a terminal idpdbg asks). Never retried: a wrong PIN costs one of the key's attempts. Secret: falls back to `IDPDBG_PIN`, redacted in traces. Over MCP it must be passed in the call, never taken from a profile or the environment. |
+| `--pin` | string | Security key PIN (from a terminal idpdbg asks; over MCP only from the call). Never retried: a wrong PIN costs one of the key's attempts. Secret: falls back to `IDPDBG_PIN`, redacted in traces. Over MCP it must be passed in the call, never taken from a profile or the environment. |
 | `--credential-id` | string | The passkey's credential ID (base64url, from fido.credentials). **Required.** |
 | `--rp-id` | string | Refuse unless the passkey belongs to this relying party. |
 | `--confirm` | bool | Really delete it. Without it nothing is deleted. Over MCP it must be passed in the call, never taken from a profile or the environment. |

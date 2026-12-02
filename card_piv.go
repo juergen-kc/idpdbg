@@ -200,6 +200,21 @@ func (p *pivCard) verifyPIN(pin string) error {
 	return fmt.Errorf("PIN: %s", swText(sw))
 }
 
+// slotHasKey asks the card (GET METADATA, YubiKey 5.3 and later) whether
+// a slot holds a private key. known is false where the card cannot say.
+func (p *pivCard) slotHasKey(slot byte) (has, known bool) {
+	_, sw, err := p.apdu(0xF7, 0x00, slot, nil)
+	switch {
+	case err != nil:
+		return false, false
+	case sw == 0x9000:
+		return true, true
+	case sw == 0x6A88 || sw == 0x6A82: // reference data / object not found
+		return false, true
+	}
+	return false, false
+}
+
 // managementCipher picks the management key's algorithm: from GET METADATA
 // where the card has it (YubiKey 5.3 and later), else by key length, with
 // 24 bytes meaning 3DES as on older YubiKeys.
@@ -634,6 +649,14 @@ func runPIVGenerate(c *Ctx) (M, error) {
 		return out, err
 	} else if old != nil && !c.Bool("overwrite") {
 		return out, fmt.Errorf("slot %02X already holds a certificate for %s: pass overwrite to replace its key", slot.key, old.Subject)
+	} else if old == nil {
+		// A key with no certificate (yet) is still someone's key.
+		switch has, known := card.slotHasKey(slot.key); {
+		case has && !c.Bool("overwrite"):
+			return out, fmt.Errorf("slot %02X already holds a key (with no certificate): pass overwrite to replace it", slot.key)
+		case !known:
+			cs.add("slot empty", "info", "the card cannot report whether the slot holds a key (no GET METADATA); a key without a certificate would be replaced", "SP 800-73-4 Part 2 §3.3.2")
+		}
 	}
 	// The PIN is needed for the CSR; verify it before changing anything, so
 	// no key is replaced when the PIN is missing or wrong.

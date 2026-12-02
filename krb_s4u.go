@@ -374,7 +374,7 @@ func init() {
 			{Name: "impersonate", Type: "string", Required: true, Desc: "The user to act for: name, name@REALM, or a UPN"},
 			{Name: "target_spn", Type: "string", Desc: "Service to delegate to (S4U2Proxy), e.g. cifs/files.example.com"},
 			{Name: "rbcd", Type: "bool", Default: true, Desc: "Send PA-PAC-OPTIONS asking for resource-based constrained delegation (needed by Windows KDCs for RBCD)"},
-			{Name: "target_keytab", Type: "string", Path: true, Desc: "The target service's keytab, to decrypt the delegated ticket"},
+			{Name: "target_keytab", Type: "string", Path: true, Explicit: true, Desc: "The target service's keytab, to decrypt the delegated ticket"},
 		}),
 		Run: runS4U,
 	})

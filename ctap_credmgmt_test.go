@@ -174,10 +174,13 @@ func TestFIDOCredentialManagement(t *testing.T) {
 		t.Fatalf("delete: %v, %d left", res, len(k.rks))
 	}
 
-	// Over MCP a stored PIN lists, but never deletes.
+	// Over MCP a stored PIN neither lists every site's accounts nor deletes.
 	t.Setenv("IDPDBG_PIN", "123456")
-	if _, err := runOp(context.Background(), findOp("fido.credentials"), M{}, false, nil); err != nil {
-		t.Fatalf("list with IDPDBG_PIN: %v", err)
+	if _, err := runOp(context.Background(), findOp("fido.credentials"), M{}, false, nil); err == nil || !strings.Contains(err.Error(), "needs the key's PIN") {
+		t.Fatalf("list with IDPDBG_PIN over MCP: %v", err)
+	}
+	if _, err := runOp(context.Background(), findOp("fido.credentials"), M{}, true, nil); err != nil {
+		t.Fatalf("list with IDPDBG_PIN from the CLI: %v", err)
 	}
 	_, err := runOp(context.Background(), findOp("fido.credential_delete"), M{"credential_id": b64url(k.rks[0].id), "confirm": true}, false, nil)
 	if err == nil || !strings.Contains(err.Error(), "needs the key's PIN") || len(k.rks) != 2 {

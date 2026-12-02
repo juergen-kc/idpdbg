@@ -114,7 +114,7 @@ Plus the parameters [every oidc operation](#every-oidc-operation) takes and the 
 
 Exchange an authorization code at the token endpoint and validate the tokens returned.
 
-MCP tool: `oidc_exchange_code`.
+MCP tool: `oidc_exchange_code`. Has side effects (not read-only).
 
 | Parameter | Type | Description |
 |---|---|---|
@@ -196,7 +196,7 @@ Plus the parameters [every oidc operation](#every-oidc-operation) takes and the 
 
 Redeem a refresh token and report whether it was rotated.
 
-MCP tool: `oidc_refresh`.
+MCP tool: `oidc_refresh`. Has side effects (not read-only).
 
 | Parameter | Type | Description |
 |---|---|---|
@@ -251,7 +251,7 @@ Plus the parameters [every oidc operation](#every-oidc-operation) takes and the 
 
 Poll the token endpoint with a device_code until the person approves, the code expires or the wait runs out.
 
-MCP tool: `oidc_device_poll`.
+MCP tool: `oidc_device_poll`. Has side effects (not read-only).
 
 | Parameter | Type | Description |
 |---|---|---|
@@ -413,7 +413,7 @@ Plus the parameters [every oidc operation](#every-oidc-operation) takes and the 
 
 Run RP-Initiated Logout: build the end_session request, send the browser there and wait on a loopback post-logout redirect to confirm the provider returns with the same state. With url_only it just builds the URL.
 
-MCP tool: `oidc_logout`. Opens a browser and waits for a person.
+MCP tool: `oidc_logout`. Has side effects (not read-only). Opens a browser and waits for a person.
 
 | Parameter | Type | Description |
 |---|---|---|

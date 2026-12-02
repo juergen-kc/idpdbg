@@ -280,9 +280,10 @@ func init() {
 	join := joinParams
 	register(
 		&Op{
-			Name:    "gnap.grant",
-			Browser: true,
-			Summary: "Request a GNAP grant (RFC 9635): send a grant request bound to the client key with HTTP message signatures (RFC 9421, Content-Digest RFC 9530). With interact, send the person to the AS, verify the finish hash on a loopback redirect and continue the grant. Checks token key binding, continuation and errors.",
+			Name:        "gnap.grant",
+			SideEffects: true,
+			Browser:     true,
+			Summary:     "Request a GNAP grant (RFC 9635): send a grant request bound to the client key with HTTP message signatures (RFC 9421, Content-Digest RFC 9530). With interact, send the person to the AS, verify the finish hash on a loopback redirect and continue the grant. Checks token key binding, continuation and errors.",
 			Params: join([]Param{
 				{Name: "grant_endpoint", Type: "string", Required: true, Desc: "AS grant endpoint"},
 				{Name: "access", Type: "json", Required: true, Desc: `Access rights: [{"type":"photo-api","actions":["read"]}] or references ["read-photos"]`},

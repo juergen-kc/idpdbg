@@ -39,7 +39,7 @@ MCP tool: `krb_service_ticket`.
 | `--keytab` | string | Client keytab instead of a password (a path, or base64). May be a file path (CLI or profile only). |
 | `--etypes` | list | Encryption types to request. Default `aes256-cts-hmac-sha1-96,aes128-cts-hmac-sha1-96,aes256-cts-hmac-sha384-192,aes128-cts-hmac-sha256-128`. |
 | `--spn` | string | Service principal name, e.g. HTTP/web.example.com. **Required.** |
-| `--service-keytab` | string | The service's keytab, to decrypt the ticket and verify the PAC. May be a file path (CLI or profile only). |
+| `--service-keytab` | string | The service's keytab, to decrypt the ticket and verify the PAC. May be a file path (CLI or profile only). Over MCP it must be passed in the call, never taken from a profile or the environment. |
 | `--spnego-token` | bool | Also return an Authorization: Negotiate header value. |
 
 Plus the [common parameters](README.md#common-parameters).
@@ -65,7 +65,7 @@ MCP tool: `krb_decode`.
 | Parameter | Type | Description |
 |---|---|---|
 | `--message` | string | The message (CLI: @file or - for stdin). **Required.** CLI: `@path` reads a file, `-` reads stdin. |
-| `--keytab` | string | Service keytab to decrypt tickets (a path, or base64). May be a file path (CLI or profile only). |
+| `--keytab` | string | Service keytab to decrypt tickets (a path, or base64). May be a file path (CLI or profile only). Over MCP it must be passed in the call, never taken from a profile or the environment. |
 
 Plus the [common parameters](README.md#common-parameters).
 
@@ -78,7 +78,7 @@ MCP tool: `krb_pac`.
 | Parameter | Type | Description |
 |---|---|---|
 | `--pac` | string | The PAC, hex or base64. **Required.** CLI: `@path` reads a file, `-` reads stdin. |
-| `--keytab` | string | Service keytab to verify the signature. May be a file path (CLI or profile only). |
+| `--keytab` | string | Service keytab to verify the signature. May be a file path (CLI or profile only). Over MCP it must be passed in the call, never taken from a profile or the environment. |
 | `--service-principal` | string | Service principal in the keytab, e.g. HTTP/web.example.com. |
 | `--realm` | string | Realm of the service principal. |
 | `--kvno` | int | Key version; 0 for the latest. Default `0`. |
@@ -153,7 +153,7 @@ MCP tool: `krb_s4u`.
 | `--impersonate` | string | The user to act for: name, name@REALM, or a UPN. **Required.** |
 | `--target-spn` | string | Service to delegate to (S4U2Proxy), e.g. cifs/files.example.com. |
 | `--rbcd` | bool | Send PA-PAC-OPTIONS asking for resource-based constrained delegation (needed by Windows KDCs for RBCD). Default `true`. |
-| `--target-keytab` | string | The target service's keytab, to decrypt the delegated ticket. May be a file path (CLI or profile only). |
+| `--target-keytab` | string | The target service's keytab, to decrypt the delegated ticket. May be a file path (CLI or profile only). Over MCP it must be passed in the call, never taken from a profile or the environment. |
 
 Plus the [common parameters](README.md#common-parameters).
 

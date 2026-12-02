@@ -959,7 +959,7 @@ func init() {
 			Summary: "Get a service ticket (TGS exchange) for an SPN and report its encryption type (RC4 means Kerberoastable), key version and flags. With the service keytab it also decrypts the ticket and decodes and verifies the PAC (groups, SIDs, UPN). Can emit a ready Negotiate header.",
 			Params: join(krbParams, []Param{
 				{Name: "spn", Type: "string", Required: true, Desc: "Service principal name, e.g. HTTP/web.example.com"},
-				{Name: "service_keytab", Type: "string", Path: true, Desc: "The service's keytab, to decrypt the ticket and verify the PAC"},
+				{Name: "service_keytab", Type: "string", Path: true, Explicit: true, Desc: "The service's keytab, to decrypt the ticket and verify the PAC"},
 				{Name: "spnego_token", Type: "bool", Desc: "Also return an Authorization: Negotiate header value"}}),
 			Run: runServiceTicket,
 		},
@@ -974,7 +974,7 @@ func init() {
 			Summary: "Decode a Kerberos or SPNEGO message (hex, base64, or an Authorization: Negotiate header): AS-REQ/REP, TGS-REQ/REP, AP-REQ/REP, KRB-ERROR (with ETYPE-INFO2 salts), NegTokenInit/Resp (mechanisms, NTLM offered). With the service keytab it decrypts tickets and authenticators and verifies the PAC.",
 			Params: []Param{
 				{Name: "message", Type: "string", Required: true, File: true, Desc: "The message (CLI: @file or - for stdin)"},
-				{Name: "keytab", Type: "string", Path: true, Desc: "Service keytab to decrypt tickets (a path, or base64)"}},
+				{Name: "keytab", Type: "string", Path: true, Explicit: true, Desc: "Service keytab to decrypt tickets (a path, or base64)"}},
 			Run: runKrbDecode,
 		},
 		&Op{
@@ -982,7 +982,7 @@ func init() {
 			Summary: "Decode a Microsoft PAC (MS-PAC): logon info (user, groups and SIDs, logon server, account control), UPN/DNS info, client info, delegation info; verify its server signature with the service key.",
 			Params: []Param{
 				{Name: "pac", Type: "string", Required: true, File: true, Desc: "The PAC, hex or base64"},
-				{Name: "keytab", Type: "string", Path: true, Desc: "Service keytab to verify the signature"},
+				{Name: "keytab", Type: "string", Path: true, Explicit: true, Desc: "Service keytab to verify the signature"},
 				{Name: "service_principal", Type: "string", Desc: "Service principal in the keytab, e.g. HTTP/web.example.com"},
 				{Name: "realm", Type: "string", Desc: "Realm of the service principal"},
 				{Name: "kvno", Type: "int", Desc: "Key version; 0 for the latest", Default: 0},

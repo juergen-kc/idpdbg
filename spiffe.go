@@ -333,6 +333,9 @@ func runSPIFFEFetch(c *Ctx) (M, error) {
 	if addr == "" {
 		return nil, errors.New("pass socket, or set SPIFFE_ENDPOINT_SOCKET")
 	}
+	if err := localSocketOK(c, "socket", addr); err != nil {
+		return nil, err
+	}
 	if !strings.Contains(addr, "://") {
 		addr = "unix://" + addr
 	}

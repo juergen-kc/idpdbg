@@ -310,9 +310,10 @@ func applyMTLS(c *Ctx) error {
 func init() {
 	register(
 		&Op{
-			Name:    "oidc.logout",
-			Browser: true,
-			Summary: "Run RP-Initiated Logout: build the end_session request, send the browser there and wait on a loopback post-logout redirect to confirm the provider returns with the same state. With url_only it just builds the URL.",
+			Name:        "oidc.logout",
+			SideEffects: true,
+			Browser:     true,
+			Summary:     "Run RP-Initiated Logout: build the end_session request, send the browser there and wait on a loopback post-logout redirect to confirm the provider returns with the same state. With url_only it just builds the URL.",
 			Params: append([]Param{pIssuer, pClientID,
 				{Name: "end_session_endpoint", Type: "string", Desc: "End session endpoint, overriding discovery"},
 				{Name: "id_token_hint", Type: "string", File: true, Desc: "ID token previously issued to this client (recommended)"},

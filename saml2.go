@@ -619,9 +619,10 @@ func init() {
 	leeway := Param{Name: "leeway", Type: "int", Desc: "Clock skew allowance in seconds", Default: 120}
 	register(
 		&Op{
-			Name:    "saml.logout",
-			Browser: true,
-			Summary: "Run SP-initiated SAML Single Logout: send a LogoutRequest through the browser (Redirect or POST binding), capture the LogoutResponse on a local SingleLogoutService and check its status, InResponseTo, issuer and signature (enveloped or Redirect-binding). Use the NameID and SessionIndex from a saml login.",
+			Name:        "saml.logout",
+			SideEffects: true,
+			Browser:     true,
+			Summary:     "Run SP-initiated SAML Single Logout: send a LogoutRequest through the browser (Redirect or POST binding), capture the LogoutResponse on a local SingleLogoutService and check its status, InResponseTo, issuer and signature (enveloped or Redirect-binding). Use the NameID and SessionIndex from a saml login.",
 			Params: join(idp, sp, []Param{
 				{Name: "slo_url", Type: "string", Desc: "IdP SingleLogoutService URL, overriding metadata"},
 				{Name: "binding", Type: "string", Enum: []string{"redirect", "post"}, Desc: "Binding used to send the LogoutRequest", Default: "redirect"},
@@ -636,8 +637,9 @@ func init() {
 			Run: runSAMLLogout,
 		},
 		&Op{
-			Name:    "saml.resolve_artifact",
-			Summary: "Resolve a SAML artifact (HTTP-Artifact binding): decode it, check its SourceID against the IdP, send a (signed) ArtifactResolve over SOAP to the IdP's ArtifactResolutionService, and analyse the message it returns like saml decode. Artifacts are single-use.",
+			Name:        "saml.resolve_artifact",
+			SideEffects: true,
+			Summary:     "Resolve a SAML artifact (HTTP-Artifact binding): decode it, check its SourceID against the IdP, send a (signed) ArtifactResolve over SOAP to the IdP's ArtifactResolutionService, and analyse the message it returns like saml decode. Artifacts are single-use.",
 			Params: join([]Param{{Name: "artifact", Type: "string", Required: true, Desc: "The SAMLart value"},
 				{Name: "ars_url", Type: "string", Desc: "ArtifactResolutionService URL, overriding metadata"}},
 				idp, sp, []Param{

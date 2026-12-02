@@ -80,8 +80,12 @@ type Op struct {
 	Summary  string
 	Params   []Param
 	Mutating bool // changes state at the remote system
-	Browser  bool // opens a browser and waits for a person
-	Run      func(c *Ctx) (M, error)
+	// SideEffects: not read-only, though nothing is destroyed: it ends a
+	// session, uses up a single-use code or artifact, rotates a token, or
+	// pushes events. Over MCP the tool is not advertised as read-only.
+	SideEffects bool
+	Browser     bool // opens a browser and waits for a person
+	Run         func(c *Ctx) (M, error)
 }
 
 var commonParams = []Param{
@@ -124,9 +128,26 @@ type Ctx struct {
 	Rec   *Recorder
 	TLS   *tls.Config // base TLS client configuration: insecure and ca_cert applied
 	CLI   bool
-	dpop  crypto.Signer                 // DPoP key for this run, created on first use
-	guard *secretGuard                  // where stored credentials may go, when one is in use
-	Log   func(format string, a ...any) // progress for a person (stderr / MCP log notification)
+	dpop  crypto.Signer // DPoP key for this run, created on first use
+	guard *secretGuard  // where stored credentials may go, when one is in use
+	// stored says which arguments came from a profile or the environment
+	// rather than from the call ("profile" or "env").
+	stored map[string]string
+	Log    func(format string, a ...any) // progress for a person (stderr / MCP log notification)
+}
+
+// fromCall reports whether an argument was passed in the call itself, not
+// taken from a profile or the environment.
+func (c *Ctx) fromCall(n string) bool { return c.stored[n] == "" }
+
+// localSocketOK holds an MCP caller to Unix sockets for a local service
+// (a SPIRE agent's Workload API): no TCP endpoint from the call. A profile
+// or the CLI may name any address.
+func localSocketOK(c *Ctx, param, addr string) error {
+	if c.CLI || !c.fromCall(param) || !strings.Contains(addr, "://") || strings.HasPrefix(addr, "unix://") {
+		return nil
+	}
+	return fmt.Errorf("%s: over MCP only a unix:// socket may be passed in the call; set a TCP address in a profile or use the CLI", param)
 }
 
 func (c *Ctx) Str(n string) string {
@@ -451,7 +472,7 @@ var notDestinations = map[string]bool{
 // credentialParams hold private keys. They are not Secret (they carry no
 // environment fallback and may be file paths), but whatever they sign is a
 // credential, so when they come from a profile they are guarded like secrets.
-var credentialParams = map[string]bool{"client_key": true, "mtls_key": true, "dpop_key": true, "sp_key": true, "keytab": true, "armor_keytab": true, "pkinit_key": true, "holder_key": true, "svid_key": true}
+var credentialParams = map[string]bool{"client_key": true, "mtls_key": true, "dpop_key": true, "sp_key": true, "keytab": true, "armor_keytab": true, "pkinit_key": true, "holder_key": true, "svid_key": true, "tls_key": true}
 
 // guardStoredSecrets stops a stored secret (profile or environment) from being
 // sent anywhere the caller picked. A profile's secrets only go to the exact
@@ -546,28 +567,48 @@ func guardStoredSecrets(op *Op, args, raw, prof M, stored map[string]string, cli
 		if notDestinations[name] {
 			continue
 		}
-		s, isStr := args[name].(string)
-		if !isStr || !strings.Contains(s, "://") {
-			continue
+		// A list is checked element by element, as each may be a destination.
+		var vals []string
+		switch v := args[name].(type) {
+		case string:
+			vals = []string{v}
+		case []string:
+			vals = v
+		}
+		for _, s := range vals {
+			if err := guardDestination(secret, name, s, params[name], allowed); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return &secretGuard{active: true, secret: secret, allowed: allowed}, nil
+}
+
+// guardDestination checks one destination-like value against the origins
+// a stored secret may go to.
+func guardDestination(secret, name, s string, p Param, allowed map[string]bool) error {
+	{
+		if !strings.Contains(s, "://") {
+			return nil
 		}
 		// Anything that reads as an http(s) or ldap(s) URL is checked, whatever
 		// the parameter. Only parameters that carry content (a file, inline
 		// XML/PEM/JSON) may hold other text with "://" in it; the URLs inside
 		// such content are checked when they are about to be used.
 		o := targetOrigin(s)
-		if p := params[name]; o == "" && (p.Path || p.File || p.Type == "json") {
-			continue
+		if o == "" && (p.Path || p.File || p.Type == "json") {
+			return nil
 		}
 		// Fail closed: a URL this guard cannot place (unknown scheme, parse
 		// error) is refused rather than waved through.
 		if o == "" {
-			return nil, fmt.Errorf("refusing to use the stored secret %q with %s=%v: only http, https, ldap and ldaps URLs are accepted while a stored secret is in use", secret, name, s)
+			return fmt.Errorf("refusing to use the stored secret %q with %s=%v: only http, https, ldap and ldaps URLs are accepted while a stored secret is in use", secret, name, s)
 		}
 		if !allowed[o] {
-			return nil, fmt.Errorf("refusing to use the stored secret %q with %s=%v: the origin %s is not named in the active profile or in IDPDBG_ALLOWED_HOSTS. Pass the secret explicitly, or add the origin", secret, name, s, o)
+			return fmt.Errorf("refusing to use the stored secret %q with %s=%v: the origin %s is not named in the active profile or in IDPDBG_ALLOWED_HOSTS. Pass the secret explicitly, or add the origin", secret, name, s, o)
 		}
 	}
-	return &secretGuard{active: true, secret: secret, allowed: allowed}, nil
+	return nil
 }
 
 func looksInline(s string) bool {
@@ -693,14 +734,14 @@ func resolveArgs(op *Op, raw M, cli bool) (M, map[string]string, M, error) {
 
 // runOp prepares arguments, runs the operation and attaches the HTTP trace.
 func runOp(ctx context.Context, op *Op, raw M, cli bool, log func(string, ...any)) (M, error) {
-	args, _, guard, err := prepareGuarded(op, raw, cli)
+	args, stored, guard, err := prepareGuarded(op, raw, cli)
 	if err != nil {
 		return nil, err
 	}
 	if log == nil {
 		log = func(string, ...any) {}
 	}
-	c := &Ctx{Context: ctx, Op: op, Args: args, CLI: cli, Log: log, guard: guard}
+	c := &Ctx{Context: ctx, Op: op, Args: args, CLI: cli, Log: log, guard: guard, stored: stored}
 	if c.TLS, err = baseTLSConfig(c.Bool("insecure"), c.Str("ca_cert")); err != nil {
 		return nil, err
 	}

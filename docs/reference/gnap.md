@@ -8,7 +8,7 @@
 
 Request a GNAP grant (RFC 9635): send a grant request bound to the client key with HTTP message signatures (RFC 9421, Content-Digest RFC 9530). With interact, send the person to the AS, verify the finish hash on a loopback redirect and continue the grant. Checks token key binding, continuation and errors.
 
-MCP tool: `gnap_grant`. Opens a browser and waits for a person.
+MCP tool: `gnap_grant`. Has side effects (not read-only). Opens a browser and waits for a person.
 
 | Parameter | Type | Description |
 |---|---|---|

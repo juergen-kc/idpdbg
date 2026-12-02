@@ -208,7 +208,19 @@ func originOf(u string) (string, error) {
 	if err != nil || p.Scheme == "" || p.Host == "" {
 		return "", fmt.Errorf("%q is not an origin", u)
 	}
-	return p.Scheme + "://" + p.Host, nil
+	// Serialized as a browser does: lowercase, no default port, so two
+	// spellings of one origin compare equal.
+	scheme, host, port := strings.ToLower(p.Scheme), strings.ToLower(p.Hostname()), p.Port()
+	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
+		port = ""
+	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	if port != "" {
+		host += ":" + port
+	}
+	return scheme + "://" + host, nil
 }
 
 // rpIDValid applies the browser's rule: the RP ID must be the origin's host

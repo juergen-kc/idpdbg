@@ -135,7 +135,7 @@ Plus the [common parameters](README.md#common-parameters).
 
 Run SP-initiated SAML Single Logout: send a LogoutRequest through the browser (Redirect or POST binding), capture the LogoutResponse on a local SingleLogoutService and check its status, InResponseTo, issuer and signature (enveloped or Redirect-binding). Use the NameID and SessionIndex from a saml login.
 
-MCP tool: `saml_logout`. Opens a browser and waits for a person.
+MCP tool: `saml_logout`. Has side effects (not read-only). Opens a browser and waits for a person.
 
 | Parameter | Type | Description |
 |---|---|---|
@@ -163,7 +163,7 @@ Plus the [common parameters](README.md#common-parameters).
 
 Resolve a SAML artifact (HTTP-Artifact binding): decode it, check its SourceID against the IdP, send a (signed) ArtifactResolve over SOAP to the IdP's ArtifactResolutionService, and analyse the message it returns like saml decode. Artifacts are single-use.
 
-MCP tool: `saml_resolve_artifact`.
+MCP tool: `saml_resolve_artifact`. Has side effects (not read-only).
 
 | Parameter | Type | Description |
 |---|---|---|
@@ -186,7 +186,7 @@ Plus the [common parameters](README.md#common-parameters).
 
 Receive IdP-initiated SAML Single Logout: run a local SingleLogoutService, wait for the IdP's LogoutRequest (Redirect or POST binding through the browser, or SOAP back channel), check its signature, issuer, Destination, timestamps and the NameID and SessionIndex it names, and answer with a LogoutResponse (optionally signed, optionally not Success to see how the IdP copes). Start the logout at the IdP yourself, or pass start_url to open its logout page.
 
-MCP tool: `saml_idp_logout`. Opens a browser and waits for a person.
+MCP tool: `saml_idp_logout`. Has side effects (not read-only). Opens a browser and waits for a person.
 
 | Parameter | Type | Description |
 |---|---|---|

@@ -75,15 +75,25 @@ can't send them elsewhere:
 - **Shared Signals listeners.** `ssf_receive` and `ssf_transmit` listen on
   localhost and wait, for up to `wait` seconds, for your transmitter or
   receiver to connect.
-- **Deleting a passkey.** `fido_credential_delete` is a dry run unless
-  `confirm` is set, and over MCP it needs both `confirm` and the key's PIN
-  in the call: a PIN from the environment lists passkeys but never deletes
-  one.
+- **Passkeys on a security key.** Over MCP, `fido_credentials` and
+  `fido_credential_delete` take the key's PIN only from the call: a PIN
+  from the environment or a profile never lists every site's accounts or
+  deletes a passkey. `fido_credential_delete` is also a dry run unless
+  `confirm` is set.
 - **PIV slots.** Over MCP, `card_piv_generate` and `card_piv_import` take
   the PIV PIN, the management key and `overwrite` only from the call, so a
   PIN in the environment or a profile can never replace a slot's key. A
   management key kept PIN-protected on the card still works, unlocked with
-  the PIN from the call.
+  the PIN from the call. Where the card can tell (a YubiKey from 5.3),
+  `card_piv_generate` also refuses a slot holding a key without a
+  certificate unless `overwrite` is set.
+- **SPIRE sockets.** Over MCP, a SPIRE admin socket other than the default
+  comes only from a profile, and a Workload API address passed in the call
+  must be a `unix://` socket.
+- **Local listeners.** Listeners on localhost (OIDC redirect, Shared
+  Signals, SAML logout) answer only requests whose Host is `localhost`, a
+  `*.localhost` name or a loopback address, so a web page cannot reach them
+  through DNS rebinding.
 - **OpenPGP cards.** Over MCP, `card_openpgp_sign` and `card_openpgp_decrypt`
   only sign and decrypt idpdbg's own test values, so a conversation cannot
   make your card sign or decrypt anything else; use the CLI for that.

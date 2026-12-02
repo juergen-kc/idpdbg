@@ -29,7 +29,7 @@ const (
 	cmMaxEnumerated        = 1000 // a key that claims more is not believed
 	credMgmtRef            = "CTAP 2.1 §6.8"
 	credProtectRef         = "CTAP 2.1 §12.1"
-	credMgmtNoPINRefusal   = "credential management needs the key's PIN; " + pinMissingHint
+	credMgmtNoPINRefusal   = "credential management needs the key's PIN; pass pin in the call (over MCP a stored PIN is not used), or run from a terminal to be asked for it"
 	credMgmtNotSetRefusal  = "the key has no PIN set, and credential management needs one (set it with the vendor's tool or a browser)"
 	credMgmtNoSupportShort = "not supported"
 )
@@ -360,16 +360,17 @@ func runFIDOCredentialDelete(c *Ctx) (M, error) {
 func init() {
 	device := Param{Name: "device", Type: "string", Desc: "Which key: index or path from fido.devices (default: the only one on USB); nfc, or nfc:<part of the reader name>, for a key on an NFC reader"}
 	pin := Param{Name: "pin", Type: "string", Secret: true, Desc: "Security key PIN (prefer env IDPDBG_PIN or a profile; from a terminal idpdbg asks). Never retried: a wrong PIN costs one of the key's attempts"}
-	// Deleting cannot be undone and has no relying party to bind a stored
-	// PIN to, so over MCP the PIN must come in the call.
-	deletePIN := pin
-	deletePIN.Explicit = true
-	deletePIN.Desc = "Security key PIN (from a terminal idpdbg asks). Never retried: a wrong PIN costs one of the key's attempts"
+	// Credential management has no relying party to bind a stored PIN to:
+	// listing shows every site's accounts, deleting cannot be undone. Over
+	// MCP the PIN must come in the call.
+	callPIN := pin
+	callPIN.Explicit = true
+	callPIN.Desc = "Security key PIN (from a terminal idpdbg asks; over MCP only from the call). Never retried: a wrong PIN costs one of the key's attempts"
 	register(
 		&Op{
 			Name:    "fido.credentials",
 			Summary: "List the passkeys (discoverable credentials) stored on a FIDO security key with CTAP 2.1 credential management: per relying party the credential ID, user handle and name, public key and credProtect level, plus how many are stored and how much room is left. Needs the key's PIN; needs no touch.",
-			Params: joinParams([]Param{device, pin}, []Param{
+			Params: joinParams([]Param{device, callPIN}, []Param{
 				{Name: "rp_id", Type: "string", Desc: "Show only this relying party's passkeys"},
 			}),
 			Run: runFIDOCredentials,
@@ -378,7 +379,7 @@ func init() {
 			Name:     "fido.credential_delete",
 			Mutating: true,
 			Summary:  "Delete one passkey from a FIDO security key (CTAP 2.1 credential management). Without confirm it is a dry run that shows which passkey and account would go; with confirm the key deletes it and idpdbg lists again to see that it is gone. Cannot be undone. Needs the key's PIN.",
-			Params: joinParams([]Param{device, deletePIN}, []Param{
+			Params: joinParams([]Param{device, callPIN}, []Param{
 				{Name: "credential_id", Type: "string", Required: true, Desc: "The passkey's credential ID (base64url, from fido.credentials)"},
 				{Name: "rp_id", Type: "string", Desc: "Refuse unless the passkey belongs to this relying party"},
 				{Name: "confirm", Type: "bool", Explicit: true, Desc: "Really delete it. Without it nothing is deleted"},

@@ -1013,8 +1013,9 @@ func init() {
 			},
 		},
 		&Op{
-			Name:    "oidc.exchange_code",
-			Summary: "Exchange an authorization code at the token endpoint and validate the tokens returned.",
+			Name:        "oidc.exchange_code",
+			SideEffects: true,
+			Summary:     "Exchange an authorization code at the token endpoint and validate the tokens returned.",
 			Params: clientParams(
 				Param{Name: "code", Type: "string", Required: true, Desc: "Authorization code from the redirect"},
 				Param{Name: "redirect_uri", Type: "string", Required: true, Desc: "The redirect URI used in the authorization request"},
@@ -1066,8 +1067,9 @@ func init() {
 			},
 		},
 		&Op{
-			Name:    "oidc.refresh",
-			Summary: "Redeem a refresh token and report whether it was rotated.",
+			Name:        "oidc.refresh",
+			SideEffects: true,
+			Summary:     "Redeem a refresh token and report whether it was rotated.",
 			Params: clientParams(pScope,
 				Param{Name: "refresh_token", Type: "string", Required: true, Secret: true, File: true, Desc: "Refresh token"}),
 			Run: func(c *Ctx) (M, error) {
@@ -1161,8 +1163,9 @@ func init() {
 			},
 		},
 		&Op{
-			Name:    "oidc.device_poll",
-			Summary: "Poll the token endpoint with a device_code until the person approves, the code expires or the wait runs out.",
+			Name:        "oidc.device_poll",
+			SideEffects: true,
+			Summary:     "Poll the token endpoint with a device_code until the person approves, the code expires or the wait runs out.",
 			Params: clientParams(
 				Param{Name: "device_code", Type: "string", Required: true, Desc: "device_code from oidc device"},
 				Param{Name: "code_verifier", Type: "string", Desc: "code_verifier from oidc device, when it was run with pkce"},

@@ -231,8 +231,8 @@ func (t *ssfTransmitter) pushAllowed(u *url.URL) bool {
 	if t.c.CLI {
 		return true
 	}
-	h := u.Hostname()
-	if h == "localhost" {
+	h := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
 		return true
 	}
 	ip := net.ParseIP(h)
@@ -868,8 +868,9 @@ func caepInteropSET(cs *Checks, token string, keys []M) {
 
 func init() {
 	register(&Op{
-		Name:    "ssf.transmit",
-		Summary: "Run a local Shared Signals transmitter (SSF 1.0, CAEP Interoperability Profile) on https://localhost to test a receiver: it serves the configuration, RS256 keys, stream management, verification and poll endpoints, pushes to the receiver's endpoint, sends the CAEP events asked for after the receiver verifies its stream, and with tamper also broken SETs. Reports what the receiver did: configuration and keys fetched, token use, stream requests, verification, every SET acknowledged, and every broken one rejected with the right error.",
+		Name:        "ssf.transmit",
+		SideEffects: true,
+		Summary:     "Run a local Shared Signals transmitter (SSF 1.0, CAEP Interoperability Profile) on https://localhost to test a receiver: it serves the configuration, RS256 keys, stream management, verification and poll endpoints, pushes to the receiver's endpoint, sends the CAEP events asked for after the receiver verifies its stream, and with tamper also broken SETs. Reports what the receiver did: configuration and keys fetched, token use, stream requests, verification, every SET acknowledged, and every broken one rejected with the right error.",
 		Params: []Param{
 			{Name: "port", Type: "int", Default: 8769, Desc: "Loopback port; the issuer is https://localhost:<port>"},
 			{Name: "events", Type: "list", Default: "session-revoked,credential-change,device-compliance-change", Desc: "Events to send after verification: CAEP short names (session-revoked, credential-change, device-compliance-change, assurance-level-change, token-claims-change, session-established, session-presented, risk-level-change) or full RISC event type URIs"},

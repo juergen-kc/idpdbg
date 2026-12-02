@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"math/big"
 	"net"
 	"net/url"
@@ -246,9 +247,36 @@ func (f *fakeSPIRE) MintJWTSVID(_ context.Context, r *svidv1.MintJWTSVIDRequest)
 	return &svidv1.MintJWTSVIDResponse{Svid: &types.JWTSVID{Token: tok, Id: r.Id, ExpiresAt: exp}}, nil
 }
 
+// socketProfile names an admin socket the way an MCP caller must when it
+// is not the default one: in a profile.
+func socketProfile(t *testing.T, path string) M {
+	t.Helper()
+	cfg := filepath.Join(t.TempDir(), "config.json")
+	b, _ := json.Marshal(M{"profiles": M{"spire": M{"socket": path}}})
+	if err := os.WriteFile(cfg, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("IDPDBG_CONFIG", cfg)
+	return M{"profile": "spire"}
+}
+
 func TestSPIREAdminSocket(t *testing.T) {
 	f := newFakeSPIRE(t)
-	sock := M{"socket": f.socket}
+	// Over MCP an admin socket other than the default comes only from a
+	// profile; the CLI may name any.
+	if _, err := tryOp(t, "spire.info", M{"socket": f.socket}); err == nil || !strings.Contains(err.Error(), "default admin socket") {
+		t.Errorf("MCP call named another admin socket: %v", err)
+	}
+	if res, err := runOp(t.Context(), findOp("spire.info"), M{"socket": f.socket}, true, nil); err != nil || res["trust_domain"] != "spire.test" {
+		t.Errorf("CLI: %v", err)
+	}
+	if _, err := tryOp(t, "spire.info", M{"server": "localhost:1", "workload_socket": "tcp://127.0.0.1:1"}); err == nil || !strings.Contains(err.Error(), "unix://") {
+		t.Errorf("MCP call named a TCP Workload API: %v", err)
+	}
+	if _, err := tryOp(t, "spiffe.fetch", M{"socket": "tcp://127.0.0.1:1", "timeout": 1}); err == nil || !strings.Contains(err.Error(), "unix://") {
+		t.Errorf("MCP call named a TCP Workload API for spiffe.fetch: %v", err)
+	}
+	sock := socketProfile(t, f.socket)
 
 	info := run(t, "spire.info", sock, nil)
 	wantStatus(t, info, "server SVID is spiffe://spire.test/spire/server", "pass")
@@ -259,7 +287,7 @@ func TestSPIREAdminSocket(t *testing.T) {
 	}
 	if wd, err := os.Getwd(); err == nil {
 		if rel, err := filepath.Rel(wd, f.socket); err == nil {
-			if r := run(t, "spire.info", M{"socket": rel}, nil); r["trust_domain"] != "spire.test" {
+			if r, err := runOp(t.Context(), findOp("spire.info"), M{"socket": rel}, true, nil); err != nil || r["trust_domain"] != "spire.test" {
 				t.Errorf("relative socket path: %v", r)
 			}
 		}
@@ -343,7 +371,7 @@ func TestSPIREAdminSocket(t *testing.T) {
 	}
 
 	// No server on the socket: says so.
-	if _, err := tryOp(t, "spire.info", M{"socket": filepath.Join(filepath.Dir(f.socket), "none.sock"), "timeout": 2}); err == nil || !strings.Contains(err.Error(), "socket_path") {
+	if _, err := runOp(t.Context(), findOp("spire.info"), M{"socket": filepath.Join(filepath.Dir(f.socket), "none.sock"), "timeout": 2}, true, nil); err == nil || !strings.Contains(err.Error(), "socket_path") {
 		t.Errorf("no server: %v", err)
 	}
 }

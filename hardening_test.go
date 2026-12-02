@@ -242,3 +242,47 @@ func TestScrubPrefixBoundary(t *testing.T) {
 		t.Errorf("short body: %q", got)
 	}
 }
+
+func TestLoopbackHostOnly(t *testing.T) {
+	for h, want := range map[string]bool{
+		"localhost:8080": true, "LOCALHOST.:8080": true, "app.localhost:1": true, "127.0.0.1:9": true, "[::1]:9": true, "127.0.0.2": true,
+		"evil.example:8080": false, "localhost.evil.example": false, "10.0.0.1:80": false, "": false,
+	} {
+		if got := loopbackHost(h); got != want {
+			t.Errorf("loopbackHost(%q) = %v", h, got)
+		}
+	}
+	h := loopbackHostOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) }))
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "http://rebound.example:8080/callback", nil)
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusMisdirectedRequest {
+		t.Errorf("rebinding Host answered: %d", rr.Code)
+	}
+}
+
+func TestOriginOfSerializes(t *testing.T) {
+	for in, want := range map[string]string{
+		"HTTPS://Example.COM:443/path": "https://example.com",
+		"http://localhost:80":          "http://localhost",
+		"https://example.com:8443/x":   "https://example.com:8443",
+		"https://[::1]:443/":           "https://[::1]",
+	} {
+		if got, err := originOf(in); err != nil || got != want {
+			t.Errorf("originOf(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+}
+
+func TestSSFPushAllowedLocalhostSubdomain(t *testing.T) {
+	tr := &ssfTransmitter{c: &Ctx{}}
+	for u, want := range map[string]bool{
+		"http://receiver.localhost:9000/push": true, "http://localhost/push": true, "http://127.0.0.1/x": true,
+		"https://receiver.example/push": false, "http://localhost.example/push": false,
+	} {
+		p, _ := url.Parse(u)
+		if got := tr.pushAllowed(p); got != want {
+			t.Errorf("pushAllowed(%s) = %v", u, got)
+		}
+	}
+}

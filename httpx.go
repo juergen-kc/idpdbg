@@ -646,7 +646,7 @@ func serveLoopbackTLS(port int, mux *http.ServeMux, cert *tls.Certificate) (stop
 	if err != nil {
 		return nil, fmt.Errorf("cannot listen on port %d: %w", port, err)
 	}
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: loopbackHostOnly(mux), ReadHeaderTimeout: 10 * time.Second}
 	go srv.Serve(l4)
 	// Browsers try localhost on ::1 first. If another process already holds
 	// that port, it would receive the redirect (and the code) instead of
@@ -667,6 +667,32 @@ func serveLoopbackTLS(port int, mux *http.ServeMux, cert *tls.Certificate) (stop
 			srv.Close()
 		}
 	}, nil
+}
+
+// loopbackHostOnly answers only requests whose Host names this machine, so
+// a web page cannot reach the listener through DNS rebinding (a name of
+// its own that it re-points at 127.0.0.1).
+func loopbackHostOnly(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !loopbackHost(r.Host) {
+			http.Error(w, "idpdbg: this listener answers only localhost", http.StatusMisdirectedRequest)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+func loopbackHost(hostport string) bool {
+	h := hostport
+	if host, _, err := net.SplitHostPort(hostport); err == nil {
+		h = host
+	}
+	h = strings.ToLower(strings.TrimSuffix(strings.Trim(h, "[]"), "."))
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
 }
 
 // noIPv6 reports whether a listen error means the machine has no IPv6

@@ -121,6 +121,20 @@ They change state at the remote system (or, for the `card` writes, on the card) 
 - [`vci issue`](vci.md#vci-issue) (`vci_issue`)
 - [`vp present`](vp.md#vp-present) (`vp_present`)
 
+## Operations with side effects
+
+They destroy nothing, but are not read-only either: they end a session, use up a single-use code or artifact, rotate a token or push events. Over MCP they are not advertised as read-only.
+
+- [`oidc exchange_code`](oidc.md#oidc-exchange_code) (`oidc_exchange_code`)
+- [`oidc refresh`](oidc.md#oidc-refresh) (`oidc_refresh`)
+- [`oidc device_poll`](oidc.md#oidc-device_poll) (`oidc_device_poll`)
+- [`oidc logout`](oidc.md#oidc-logout) (`oidc_logout`)
+- [`saml logout`](saml.md#saml-logout) (`saml_logout`)
+- [`saml resolve_artifact`](saml.md#saml-resolve_artifact) (`saml_resolve_artifact`)
+- [`saml idp_logout`](saml.md#saml-idp_logout) (`saml_idp_logout`)
+- [`ssf transmit`](ssf.md#ssf-transmit) (`ssf_transmit`)
+- [`gnap grant`](gnap.md#gnap-grant) (`gnap_grant`)
+
 ## Operations that open a browser
 
 They open the browser on the machine running idpdbg and wait for a person to finish.

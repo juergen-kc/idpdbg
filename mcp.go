@@ -64,7 +64,7 @@ func toolList() []M {
 			"name":        op.tool(),
 			"description": op.Summary,
 			"inputSchema": toolSchema(op),
-			"annotations": M{"readOnlyHint": !op.Mutating, "destructiveHint": op.Mutating, "openWorldHint": true},
+			"annotations": M{"readOnlyHint": !op.Mutating && !op.SideEffects, "destructiveHint": op.Mutating, "openWorldHint": true},
 		})
 	}
 	return tools
