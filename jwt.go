@@ -278,6 +278,10 @@ func verifySig(alg string, key any, signingInput string, sig []byte) error {
 		if !ok {
 			return fmt.Errorf("%s needs an EC key", alg)
 		}
+		// RFC 7518 §3.4: each ES alg names its curve.
+		if want := map[string]string{"ES256": "P-256", "ES384": "P-384", "ES512": "P-521"}[alg]; want != "" && pub.Curve.Params().Name != want {
+			return fmt.Errorf("%s needs a %s key, not %s", alg, want, pub.Curve.Params().Name)
+		}
 		if len(sig)%2 != 0 || len(sig) == 0 {
 			return errors.New("malformed ECDSA signature (expected raw r||s)")
 		}
@@ -328,8 +332,46 @@ func jwksKeys(set any) []M {
 }
 
 // verifyWithJWKS tries the key named by kid, or every key when there is no kid.
+// jwsCritOK rejects a crit header: it names extensions the verifier must
+// understand, and idpdbg processes none (RFC 7515 §4.1.11).
+func jwsCritOK(h M) error {
+	v, ok := h["crit"]
+	if !ok {
+		return nil
+	}
+	return fmt.Errorf("crit header names extensions idpdbg does not process (%v): a verifier must reject the token (RFC 7515 §4.1.11)", v)
+}
+
+// jwkSignsWith says why a JWK may not verify a signature with alg: its
+// use, key_ops or alg say otherwise (RFC 7517 §4.2-4.4).
+func jwkSignsWith(k M, alg string) error {
+	name := "key " + str(k["kid"])
+	if str(k["kid"]) == "" {
+		name = "the key"
+	}
+	if u := str(k["use"]); u != "" && u != "sig" {
+		return fmt.Errorf("%s is for use %q, not signatures", name, u)
+	}
+	if ops, ok := k["key_ops"].([]any); ok {
+		verify := false
+		for _, o := range ops {
+			verify = verify || o == "verify"
+		}
+		if !verify {
+			return fmt.Errorf("%s: its key_ops do not include verify", name)
+		}
+	}
+	if a := str(k["alg"]); a != "" && a != alg {
+		return fmt.Errorf("%s is for %s, not %s", name, a, alg)
+	}
+	return nil
+}
+
 func verifyWithJWKS(p *jwtParts, keys []M) (used string, err error) {
 	alg, kid := str(p.Header["alg"]), str(p.Header["kid"])
+	if err := jwsCritOK(p.Header); err != nil {
+		return "", err
+	}
 	var candidates []M
 	for _, k := range keys {
 		if kid == "" || str(k["kid"]) == kid {
@@ -345,6 +387,10 @@ func verifyWithJWKS(p *jwtParts, keys []M) (used string, err error) {
 	}
 	err = errors.New("no usable key")
 	for _, k := range candidates {
+		if kerr := jwkSignsWith(k, alg); kerr != nil {
+			err = kerr
+			continue
+		}
 		pub, kerr := jwkPublicKey(k)
 		if kerr != nil {
 			err = kerr
@@ -448,8 +494,24 @@ func fetchJWKS(c *Ctx, u string) ([]M, error) {
 	if res.Status != 200 {
 		return nil, fmt.Errorf("JWKS %s returned HTTP %d", u, res.Status)
 	}
-	keys := jwksKeys(res.JSON)
+	var keys []M
+	oct := 0
+	for _, k := range jwksKeys(res.JSON) {
+		// A published symmetric key is no secret: anyone could sign with
+		// it, so it never verifies anything.
+		if str(k["kty"]) == "oct" {
+			oct++
+			continue
+		}
+		keys = append(keys, k)
+	}
+	if oct > 0 {
+		c.Log("JWKS %s publishes %d symmetric (oct) key(s); they are not used", u, oct)
+	}
 	if len(keys) == 0 {
+		if oct > 0 {
+			return nil, fmt.Errorf("JWKS %s publishes only symmetric (oct) keys: a published HMAC key is no secret, so it never verifies a token", u)
+		}
 		return nil, fmt.Errorf("JWKS %s contains no keys", u)
 	}
 	return keys, nil
@@ -511,7 +573,7 @@ func init() {
 					if c.Str("issuer") == "" {
 						return nil, errors.New("pass issuer or jwks_uri")
 					}
-					meta, _, err := fetchMeta(c, c.Str("issuer"))
+					meta, err := issuerMeta(c, c.Str("issuer"))
 					if err != nil {
 						return nil, err
 					}
@@ -588,13 +650,13 @@ func runJWTVerify(c *Ctx) (M, error) {
 			if iss == "" && p.Claims != nil {
 				iss = str(p.Claims["iss"])
 				if iss != "" {
-					cs.add("key source", "warn", "keys were discovered from the token's own iss claim ("+iss+"); pass issuer to pin whom you trust", "RFC 8725 §3.8")
+					cs.add("key source", "fail", "keys were discovered from the token's own iss claim ("+iss+"), so anyone can mint a token that verifies: pass issuer, jwks_uri, jwks or pem to pin whom you trust", "RFC 8725 §3.8")
 				}
 			}
 			if iss == "" {
 				return nil, errors.New("no key source: pass issuer, jwks_uri, jwks, pem or secret")
 			}
-			meta, _, err := fetchMeta(c, iss)
+			meta, err := issuerMeta(c, iss)
 			if err != nil {
 				return nil, err
 			}
@@ -610,7 +672,10 @@ func runJWTVerify(c *Ctx) (M, error) {
 	out["key_source"] = source
 
 	if direct != nil {
-		verr := verifySig(alg, direct, p.SigningInput, p.Sig)
+		verr := jwsCritOK(p.Header)
+		if verr == nil {
+			verr = verifySig(alg, direct, p.SigningInput, p.Sig)
+		}
 		cs.ok(verr == nil, "signature", detailOr(verr, alg+" verified with "+source), "RFC 7515 §5.2")
 	} else {
 		used, verr := verifyWithJWKS(p, keys)

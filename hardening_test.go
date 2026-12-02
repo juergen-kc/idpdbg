@@ -3,10 +3,17 @@ package main
 import (
 	"bytes"
 	"compress/flate"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -274,10 +281,10 @@ func TestOriginOfSerializes(t *testing.T) {
 	}
 }
 
-func TestSSFPushAllowedLocalhostSubdomain(t *testing.T) {
+func TestSSFPushAllowedLoopbackOnly(t *testing.T) {
 	tr := &ssfTransmitter{c: &Ctx{}}
 	for u, want := range map[string]bool{
-		"http://receiver.localhost:9000/push": true, "http://localhost/push": true, "http://127.0.0.1/x": true,
+		"http://receiver.localhost:9000/push": false, "http://LOCALHOST./push": true, "http://127.0.0.1/x": true, "http://[::1]/x": true,
 		"https://receiver.example/push": false, "http://localhost.example/push": false,
 	} {
 		p, _ := url.Parse(u)
@@ -285,4 +292,81 @@ func TestSSFPushAllowedLocalhostSubdomain(t *testing.T) {
 			t.Errorf("pushAllowed(%s) = %v", u, got)
 		}
 	}
+}
+
+func TestJOSEKeyBinding(t *testing.T) {
+	// ES256 with a P-384 key: the curve must match the alg.
+	k384, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	d := sha256.Sum256([]byte("a.b"))
+	r, s, _ := ecdsa.Sign(rand.Reader, k384, d[:])
+	sig := append(r.FillBytes(make([]byte, 48)), s.FillBytes(make([]byte, 48))...)
+	if err := verifySig("ES256", &k384.PublicKey, "a.b", sig); err == nil || !strings.Contains(err.Error(), "P-256") {
+		t.Errorf("ES256 with P-384: %v", err)
+	}
+
+	key, _ := rsa.GenerateKey(rand.Reader, 2048)
+	jwk := func(extra M) M {
+		k := M{"kty": "RSA", "kid": "k1", "n": b64url(key.N.Bytes()), "e": b64url(big.NewInt(int64(key.E)).Bytes())}
+		for n, v := range extra {
+			k[n] = v
+		}
+		return k
+	}
+	tok := signRS256(t, key, "k1", M{"sub": "x"})
+	p, _ := parseJWT(tok)
+	if _, err := verifyWithJWKS(p, []M{jwk(nil)}); err != nil {
+		t.Fatalf("plain key: %v", err)
+	}
+	for _, extra := range []M{{"use": "enc"}, {"alg": "PS256"}, {"key_ops": []any{"encrypt"}}} {
+		if _, err := verifyWithJWKS(p, []M{jwk(extra)}); err == nil {
+			t.Errorf("key with %v verified a signature", extra)
+		}
+	}
+	if _, err := verifyWithJWKS(p, []M{jwk(M{"use": "sig", "alg": "RS256", "key_ops": []any{"verify"}})}); err != nil {
+		t.Errorf("signing key with matching metadata: %v", err)
+	}
+
+	// crit names an extension nobody processes: rejected.
+	h, _ := json.Marshal(M{"alg": "RS256", "kid": "k1", "crit": []string{"exp-ext"}, "exp-ext": 1})
+	input := b64url(h) + "." + b64url([]byte(`{"sub":"x"}`))
+	hd := sha256.Sum256([]byte(input))
+	csig, _ := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, hd[:])
+	cp, _ := parseJWT(input + "." + b64url(csig))
+	if _, err := verifyWithJWKS(cp, []M{jwk(nil)}); err == nil || !strings.Contains(err.Error(), "crit") {
+		t.Errorf("crit header: %v", err)
+	}
+	res := run(t, "jwt.verify", M{"token": input + "." + b64url(csig), "pem": publicKeyPEM(&key.PublicKey)}, nil)
+	wantStatus(t, res, "signature", "fail")
+}
+
+func TestJOSERemoteKeySources(t *testing.T) {
+	key, _ := rsa.GenerateKey(rand.Reader, 2048)
+	// A JWKS that publishes only an HMAC key never verifies anything.
+	octSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"keys":[{"kty":"oct","kid":"h","k":"` + b64url([]byte("published")) + `"}]}`))
+	}))
+	defer octSrv.Close()
+	hs := run(t, "jwt.sign", M{"claims": map[string]any{"sub": "x"}, "secret": "published", "kid": "h"}, nil)
+	if _, err := tryOp(t, "jwt.verify", M{"token": hs["token"], "jwks_uri": octSrv.URL}); err == nil || !strings.Contains(err.Error(), "oct") {
+		t.Errorf("published oct key: %v", err)
+	}
+
+	// Metadata naming another issuer supplies no keys.
+	var self string
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(M{"issuer": "https://elsewhere.example", "jwks_uri": self + "/jwks"})
+	}))
+	defer other.Close()
+	self = other.URL
+	if _, err := tryOp(t, "jwt.verify", M{"token": signRS256(t, key, "k1", M{"iss": other.URL}), "issuer": other.URL}); err == nil || !strings.Contains(err.Error(), "names issuer") {
+		t.Errorf("issuer mismatch: %v", err)
+	}
+
+	// Keys looked up from the token's own iss are a fail, not a warn.
+	op := mockOP(t, key)
+	defer op.Close()
+	res := run(t, "jwt.verify", M{"token": signRS256(t, key, "k1", M{"iss": op.URL, "exp": time.Now().Add(time.Hour).Unix()}), "allow_private_urls": true}, nil)
+	wantStatus(t, res, "key source", "fail")
 }

@@ -49,8 +49,23 @@ func getMeta(c *Ctx) (M, error) {
 	if c.Str("issuer") == "" {
 		return M{}, nil
 	}
-	m, _, err := fetchMeta(c, c.Str("issuer"))
-	return m, err
+	return issuerMeta(c, c.Str("issuer"))
+}
+
+// issuerMeta loads an issuer's metadata and holds it to the issuer it was
+// asked for (OIDC Discovery §4.3, RFC 8414 §3.3): a document naming
+// another issuer must not supply that issuer's keys or endpoints.
+// oidc.discover reports a mismatch instead; a metadata URL passed as the
+// issuer is taken as is.
+func issuerMeta(c *Ctx, issuer string) (M, error) {
+	m, _, err := fetchMeta(c, issuer)
+	if err != nil || strings.Contains(issuer, "/.well-known/") {
+		return m, err
+	}
+	if got := str(m["issuer"]); got != "" && strings.TrimSuffix(got, "/") != strings.TrimSuffix(issuer, "/") {
+		return nil, fmt.Errorf("the metadata for %s names issuer %s: refusing its endpoints and keys (OIDC Discovery §4.3); run oidc.discover to see it", issuer, got)
+	}
+	return m, nil
 }
 
 // endpoint prefers an explicit parameter over the discovered value.

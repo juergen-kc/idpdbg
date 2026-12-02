@@ -57,7 +57,7 @@ func TestJOSEMLDSA(t *testing.T) {
 	pub65, _ := publicJWK(k65.Public())
 	set, _ := json.Marshal(M{"keys": []M{pub65}})
 	bad := run(t, "jwt.verify", M{"token": tok["token"], "jwks": string(set)}, nil)
-	if c := checkOf(bad, "signature"); c == nil || c.Status != "fail" || !strings.Contains(c.Detail, "ML-DSA-44 needs an ML-DSA-44 key") {
+	if c := checkOf(bad, "signature"); c == nil || c.Status != "fail" || !strings.Contains(c.Detail, "is for ML-DSA-65, not ML-DSA-44") {
 		t.Errorf("mismatched size: %+v", c)
 	}
 	// A tampered payload fails.

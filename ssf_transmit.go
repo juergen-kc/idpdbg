@@ -231,8 +231,10 @@ func (t *ssfTransmitter) pushAllowed(u *url.URL) bool {
 	if t.c.CLI {
 		return true
 	}
+	// Only the literal name: a *.localhost name goes to the resolver, which
+	// need not answer with a loopback address.
 	h := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
-	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+	if h == "localhost" {
 		return true
 	}
 	ip := net.ParseIP(h)

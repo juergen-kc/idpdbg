@@ -143,7 +143,7 @@ func checkJWTSVID(cs *Checks, token string, bundle *spiffeBundle, audience, expe
 	}
 	out := describeJWT(p)
 	alg := str(p.Header["alg"])
-	cs.ok(jwtSVIDAlgs[alg], "algorithm is an allowed asymmetric one", "alg="+alg, ref+" §2.1")
+	algOK := cs.ok(jwtSVIDAlgs[alg], "algorithm is an allowed asymmetric one", "alg="+alg, ref+" §2.1")
 	if typ := str(p.Header["typ"]); typ != "" {
 		cs.ok(typ == "JWT" || typ == "JOSE", "typ is JWT or JOSE", "typ="+typ, ref+" §2.3")
 	}
@@ -183,7 +183,14 @@ func checkJWTSVID(cs *Checks, token string, bundle *spiffeBundle, audience, expe
 	if !cs.ok(ok, "kid is a JWT authority of the trust domain", "kid="+kid, ref+" §4") {
 		return out
 	}
-	verr := verifySig(alg, key, p.SigningInput, p.Sig)
+	if !algOK {
+		cs.add("signature", "fail", "not verified: alg "+alg+" is not allowed for a JWT-SVID", ref+" §2.1")
+		return out
+	}
+	verr := jwsCritOK(p.Header)
+	if verr == nil {
+		verr = verifySig(alg, key, p.SigningInput, p.Sig)
+	}
 	cs.ok(verr == nil, "signature", detailOr(verr, "verified with JWT authority "+kid), ref+" §4")
 	return out
 }

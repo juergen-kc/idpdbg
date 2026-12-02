@@ -133,7 +133,10 @@ func checkSET(cs *Checks, token string, keys []M, direct any, issuer, aud string
 	case alg == "none" || alg == "":
 		cs.add("SET is signed", "fail", "alg="+alg, "RFC 8417 §5")
 	case direct != nil:
-		verr := verifySig(alg, direct, p.SigningInput, p.Sig)
+		verr := jwsCritOK(p.Header)
+		if verr == nil {
+			verr = verifySig(alg, direct, p.SigningInput, p.Sig)
+		}
 		cs.ok(verr == nil, "SET signature", detailOr(verr, ""), "RFC 8417 §5")
 	case len(keys) > 0:
 		used, verr := verifyWithJWKS(p, keys)

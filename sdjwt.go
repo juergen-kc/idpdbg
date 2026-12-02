@@ -157,7 +157,7 @@ func issuerKeys(c *Ctx, p *jwtParts, cs *Checks) (keys []M, direct any, source s
 	iss := c.Str("issuer")
 	if iss == "" && p.Claims != nil {
 		if iss = str(p.Claims["iss"]); iss != "" {
-			cs.add("issuer key source", "warn", "keys were looked up from the token's own iss ("+iss+"); pass issuer to pin whom you trust", "RFC 8725 §3.8")
+			cs.add("issuer key source", "fail", "keys were looked up from the token's own iss ("+iss+"), so anyone can mint a credential that verifies: pass issuer, jwks_uri, jwks or pem to pin whom you trust", "RFC 8725 §3.8")
 		}
 	}
 	if iss == "" {
@@ -180,9 +180,9 @@ func issuerKeys(c *Ctx, p *jwtParts, cs *Checks) (keys []M, direct any, source s
 			}
 		}
 	}
-	meta, _, err := fetchMeta(c, iss)
+	meta, err := issuerMeta(c, iss)
 	if err != nil {
-		return nil, nil, "", fmt.Errorf("no jwt-vc-issuer or OAuth metadata found for %s", iss)
+		return nil, nil, "", fmt.Errorf("no usable jwt-vc-issuer or OAuth metadata for %s: %w", iss, err)
 	}
 	k, err := fetchJWKS(c, str(meta["jwks_uri"]))
 	return k, nil, str(meta["jwks_uri"]), err
@@ -276,7 +276,10 @@ func runSDJWT(c *Ctx) (M, error) {
 	case kerr != nil:
 		cs.add("issuer signature", "fail", kerr.Error(), "RFC 9901 §7.1")
 	case direct != nil:
-		verr := verifySig(str(ip.Header["alg"]), direct, ip.SigningInput, ip.Sig)
+		verr := jwsCritOK(ip.Header)
+		if verr == nil {
+			verr = verifySig(str(ip.Header["alg"]), direct, ip.SigningInput, ip.Sig)
+		}
 		cs.ok(verr == nil, "issuer signature", detailOr(verr, "verified with "+source), "RFC 9901 §7.1")
 	case len(keys) > 0:
 		used, verr := verifyWithJWKS(ip, keys)
