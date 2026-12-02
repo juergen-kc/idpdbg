@@ -177,7 +177,10 @@ type xattr struct {
 	V               xv
 }
 
-type xrequest struct{ attrs []xattr }
+type xrequest struct {
+	attrs   []xattr
+	content map[string]*etree.Element // category -> its <Content>, for AttributeSelector
+}
 
 var jsonCategories = map[string]string{
 	"AccessSubject": catSubject, "Resource": catResource, "Action": catAction, "Environment": catEnv,
@@ -189,7 +192,7 @@ var jsonCategories = map[string]string{
 
 func parseXACMLRequest(s string) (*xrequest, error) {
 	s = strings.TrimSpace(s)
-	r := &xrequest{}
+	r := &xrequest{content: map[string]*etree.Element{}}
 	if strings.HasPrefix(s, "<") {
 		doc := etree.NewDocument()
 		if err := doc.ReadFromString(s); err != nil || doc.Root() == nil {
@@ -197,6 +200,9 @@ func parseXACMLRequest(s string) (*xrequest, error) {
 		}
 		for _, as := range kids(doc.Root(), "Attributes") {
 			cat := as.SelectAttrValue("Category", "")
+			if ct := kid(as, "Content"); ct != nil {
+				r.content[cat] = ct
+			}
 			for _, a := range kids(as, "Attribute") {
 				for _, av := range kids(a, "AttributeValue") {
 					v, err := parseXV(shortType(av.SelectAttrValue("DataType", "string")), av.Text())
@@ -232,6 +238,14 @@ func parseXACMLRequest(s string) (*xrequest, error) {
 				if full := jsonCategories[id]; full != "" {
 					cat = full
 				}
+			}
+			if ct := str(m["Content"]); ct != "" {
+				// The JSON Profile carries XML content as a string.
+				d := etree.NewDocument()
+				if err := d.ReadFromString("<Content>" + ct + "</Content>"); err != nil {
+					return fmt.Errorf("Content of %s is not XML: %w", cat, err)
+				}
+				r.content[cat] = d.Root()
 			}
 			list, _ := m["Attribute"].([]any)
 			for _, ai := range list {
@@ -340,7 +354,7 @@ func (e *xeval) expr(el *etree.Element) (any, *xerr) {
 	case "AttributeDesignator":
 		return e.designator(el)
 	case "AttributeSelector":
-		return nil, perr("AttributeSelector (XPath over request content) is not supported")
+		return e.selector(el)
 	case "Function":
 		return xfn{fnName(el.SelectAttrValue("FunctionId", ""))}, nil
 	case "VariableReference":
@@ -1303,8 +1317,9 @@ func lintPolicy(cs *Checks, root *etree.Element) {
 	cs.ok(len(ids) == 0, "all functions are supported", strings.Join(ids, ", "), xacmlRef+" Appendix A.3")
 	var sels []*etree.Element
 	findAll(root, "AttributeSelector", &sels)
-	if len(sels) > 0 {
-		cs.add("AttributeSelector", "warn", fmt.Sprintf("%d XPath selector(s): not evaluated by idpdbg (they yield Indeterminate)", len(sels)), xacmlRef+" §5.30")
+	for _, s := range sels {
+		_, err := compileXPath(s.SelectAttrValue("Path", ""), nsResolver(s))
+		cs.ok(err == nil, "AttributeSelector "+s.SelectAttrValue("Path", "")+": path can be evaluated", detailOr(err, "within the XPath subset idpdbg evaluates"), xacmlRef+" §5.30")
 	}
 	var rules []*etree.Element
 	findAll(root, "Rule", &rules)
@@ -1341,17 +1356,31 @@ func lintPolicy(cs *Checks, root *etree.Element) {
 }
 
 func runXACML(c *Ctx) (M, error) {
-	doc := etree.NewDocument()
-	if err := doc.ReadFromString(c.Str("policy")); err != nil || doc.Root() == nil {
-		return nil, fmt.Errorf("policy is not XML: %v", err)
+	var root *etree.Element
+	compiled := ""
+	if src := strings.TrimSpace(c.Str("policy")); src != "" && !strings.HasPrefix(src, "<") {
+		el, err := compileALFA(src, c.Str("alfa_root"))
+		if err != nil {
+			return nil, fmt.Errorf("ALFA: %w", err)
+		}
+		root, compiled = el, prettyXML(el)
+	} else {
+		doc := etree.NewDocument()
+		if err := doc.ReadFromString(c.Str("policy")); err != nil || doc.Root() == nil {
+			return nil, fmt.Errorf("policy is neither XML nor ALFA: %v", err)
+		}
+		root = doc.Root()
 	}
-	root := doc.Root()
 	if root.Tag != "Policy" && root.Tag != "PolicySet" {
 		return nil, fmt.Errorf("the policy document's root is %s, not Policy or PolicySet", root.Tag)
 	}
 	var cs Checks
-	lintPolicy(&cs, root)
 	out := M{}
+	if compiled != "" {
+		out["compiled_policy"] = compiled
+		cs.add("ALFA compiled to XACML 3.0", "pass", root.Tag+" "+root.SelectAttrValue("PolicyId", root.SelectAttrValue("PolicySetId", "")), "ALFA 1.0 (OASIS XACML TC draft)")
+	}
+	lintPolicy(&cs, root)
 	if c.Str("request") == "" {
 		out["checks"] = cs
 		return out, nil
@@ -1401,9 +1430,10 @@ func runXACML(c *Ctx) (M, error) {
 func init() {
 	register(&Op{
 		Name:    "xacml.evaluate",
-		Summary: "Evaluate an XACML 3.0 policy or policy set against a request (XML, or the JSON Profile): targets, conditions, variables, the core function library (equality, comparison, arithmetic, string, regexp, rfc822Name, bag, set, higher-order), every standard combining algorithm with extended Indeterminate, and obligations and advice. Returns the decision, status and missing attributes, a trace of every rule and policy, and what deny- and permit-biased PEPs would enforce. Without a request it only checks the policy.",
+		Summary: "Evaluate an XACML 3.0 policy or policy set against a request (XML, or the JSON Profile): targets, conditions, variables, the core function library (equality, comparison, arithmetic, string, regexp, rfc822Name, bag, set, higher-order), every standard combining algorithm with extended Indeterminate, obligations and advice, and AttributeSelector over request Content (a common XPath subset). Policies may be written in ALFA, which is compiled to XACML 3.0 (returned as compiled_policy). Returns the decision, status and missing attributes, a trace of every rule and policy, and what deny- and permit-biased PEPs would enforce. Without a request it only checks the policy.",
 		Params: []Param{
-			{Name: "policy", Type: "string", Required: true, Path: true, File: true, Desc: "XACML 3.0 Policy or PolicySet (XML)"},
+			{Name: "policy", Type: "string", Required: true, Path: true, File: true, Desc: "XACML 3.0 Policy or PolicySet (XML), or ALFA source, which is compiled to XACML 3.0 first"},
+			{Name: "alfa_root", Type: "string", Desc: "With ALFA: the policy or policyset to evaluate, when the source defines several top-level ones"},
 			{Name: "request", Type: "string", Path: true, File: true, Desc: "XACML request: XML <Request>, or JSON Profile {\"Request\": {...}}"}},
 		Run: runXACML,
 	})

@@ -15,6 +15,19 @@ as the release notes, and refuses a tag without one.
 ## [Unreleased]
 
 ### Added
+- `xacml evaluate` evaluates AttributeSelector (XACML 3.0 §5.30) over the
+  request's Content, in XML requests and the JSON Profile: an XPath subset
+  of child and descendant steps, namespace prefixes declared in the policy,
+  @attributes, text(), and position, attribute and text predicates.
+  MustBePresent makes an empty selection Indeterminate; paths outside the
+  subset are reported by the policy checks instead of guessed at.
+- `xacml evaluate` takes policies in ALFA and compiles them to XACML 3.0
+  (returned as `compiled_policy`): namespaces, attribute, obligation and
+  advice declarations, policy sets with inline or referenced policies,
+  rules, targets (clause, and, or), conditions (comparisons over bags,
+  and, or, not, XACML functions by their ALFA names, function[...]
+  arguments), and obligations and advice with attribute assignments.
+  `alfa_root` picks the policy when the source defines several.
 - `saml login11`: SAML 1.1 browser SSO, for Shibboleth 1.x and AD FS 1.x
   style IdPs. idpdbg sends the browser with a Shibboleth AuthnRequest
   (providerId, shire, target, time) and listens on a local assertion

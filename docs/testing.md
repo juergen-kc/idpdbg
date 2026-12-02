@@ -194,7 +194,12 @@ Compared with the upstream debugger, this version leaves out:
   preparing one is tested against the real server, since activating would
   re-sign its SVID under a CA the test bundle lacks), and upstream
   authorities. Both are tested against an emulated server.
-- XACML AttributeSelector (XPath) and ALFA.
+- XACML AttributeSelector beyond the XPath subset idpdbg evaluates
+  (location paths with child and descendant steps, @attributes, text() and
+  simple predicates; anything else is refused, not guessed), and ALFA
+  beyond its common core (no custom functions, infix operators or
+  categories). ALFA is tested by compiling policies and checking the
+  decisions, not against another ALFA compiler.
 - Composite (hybrid) and SLH-DSA certificates.
 - Indirect CRLs against a real CA (none of the test servers issues them):
   they are tested against CRLs idpdbg's tests build, on which OpenSSL's
