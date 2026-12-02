@@ -739,7 +739,7 @@ func runSPIREMint(c *Ctx) (M, error) {
 				return sc.err("MintJWTSVID", err)
 			}
 			if c.Rec != nil {
-				c.Rec.secrets = append(c.Rec.secrets, r.Svid.Token)
+				c.Rec.addSecret(r.Svid.Token)
 			}
 			out["token"], out["expires_at"] = r.Svid.Token, unixTime(r.Svid.ExpiresAt)
 			out["jwt"] = checkJWTSVID(cs, r.Svid.Token, sb, aud[0], id.String())
@@ -773,7 +773,7 @@ func runSPIREMint(c *Ctx) (M, error) {
 		}
 		out["chain"], out["chain_pem"], out["key_pem"] = details, chainPEM.String(), keyPEM(key)
 		if c.Rec != nil {
-			c.Rec.secrets = append(c.Rec.secrets, keyPEM(key))
+			c.Rec.addSecret(keyPEM(key))
 		}
 		for k, v := range checkX509SVID(cs, chain, sb, id.String()) {
 			out[k] = v
@@ -880,7 +880,7 @@ func runSPIREJoinToken(c *Ctx) (M, error) {
 			return sc.err("CreateJoinToken", err)
 		}
 		if c.Rec != nil {
-			c.Rec.secrets = append(c.Rec.secrets, t.Value)
+			c.Rec.addSecret(t.Value)
 		}
 		out["token"], out["expires_at"] = t.Value, unixTime(t.ExpiresAt)
 		if sc.td.Name() == "" {

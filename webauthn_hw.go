@@ -81,7 +81,7 @@ func withholdSigned(c *Ctx, out, cred M, withhold bool) {
 	resp, _ := cred["response"].(M)
 	for _, k := range []string{"signature", "attestationObject", "authenticatorData"} {
 		if v, ok := resp[k].(string); ok && withhold {
-			c.Rec.secrets = append(c.Rec.secrets, v)
+			c.Rec.addSecret(v)
 		}
 	}
 	if withhold {

@@ -607,6 +607,10 @@ func resolvePaths(op *Op, args M, stored map[string]string, cli bool) error {
 		b, err := os.ReadFile(strings.TrimPrefix(s, "@"))
 		if err != nil {
 			if looksLikePath(s) {
+				if !cli {
+					// Over MCP, do not show where the profile's files live.
+					return fmt.Errorf("parameter %q: the file the profile names cannot be read", p.Name)
+				}
 				return fmt.Errorf("parameter %q: %w", p.Name, err)
 			}
 			continue // not a file: inline content such as base64
@@ -704,7 +708,7 @@ func runOp(ctx context.Context, op *Op, raw M, cli bool, log func(string, ...any
 	c.Rec.serverNamed = serverNamedPolicy(c)
 	for _, p := range op.allParams() {
 		if s, ok := args[p.Name].(string); ok && (p.Secret || p.Explicit) {
-			c.Rec.secrets = append(c.Rec.secrets, s)
+			c.Rec.addSecret(s)
 		}
 	}
 	if err := applyMTLS(c); err != nil {
@@ -713,6 +717,12 @@ func runOp(ctx context.Context, op *Op, raw M, cli bool, log func(string, ...any
 	res, err := safeRun(op, c)
 	if res == nil && err == nil {
 		res = M{}
+	}
+	// An error can carry a request URL or a server's words; never a secret.
+	if err != nil {
+		if s := c.Rec.scrub(err.Error()); s != err.Error() {
+			err = errors.New(s)
+		}
 	}
 	if res != nil && c.Bool("fapi") {
 		fapiSummary(res)
@@ -733,7 +743,7 @@ func runOp(ctx context.Context, op *Op, raw M, cli bool, log func(string, ...any
 		var minted []string
 		collectMinted(res, &minted)
 		if withheld = len(minted); withheld > 0 {
-			c.Rec.secrets = append(c.Rec.secrets, minted...)
+			c.Rec.addSecret(minted...)
 			res = scrubValues(res, c.Rec.scrub).(M)
 			if cs, ok := res["checks"].(Checks); ok {
 				cs.add("tokens", "info", "not returned: over MCP, tokens minted with a stored credential are withheld (pass the credential in the call to see them)", "")

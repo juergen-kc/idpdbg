@@ -469,7 +469,7 @@ func secretFor(c *Ctx, param, prompt string) (string, error) {
 	}
 	v := strings.TrimRight(string(b), "\r\n")
 	if c.Rec != nil {
-		c.Rec.secrets = append(c.Rec.secrets, v)
+		c.Rec.addSecret(v)
 	}
 	return v, nil
 }

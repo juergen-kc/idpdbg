@@ -642,7 +642,7 @@ func runOpenPGPDecrypt(c *Ctx) (M, error) {
 		return out, nil
 	}
 	if c.Rec != nil {
-		c.Rec.secrets = append(c.Rec.secrets, hex.EncodeToString(res))
+		c.Rec.addSecret(hex.EncodeToString(res))
 	}
 	if want != nil {
 		out["mode"] = "round trip: idpdbg encrypted a random value to the slot's public key"

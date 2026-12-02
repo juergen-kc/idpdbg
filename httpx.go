@@ -59,12 +59,30 @@ type Recorder struct {
 
 var xmlPassword = regexp.MustCompile(`(<(?:[A-Za-z0-9_]+:)?Password\b[^>]*>)[^<]*(</)`)
 
-// scrub removes every known secret value, and XML passwords, from s.
+// addSecret records values never to appear in a recorded exchange; safe
+// to call while requests are in flight.
+func (r *Recorder) addSecret(vs ...string) {
+	r.mu.Lock()
+	r.secrets = append(r.secrets, vs...)
+	r.mu.Unlock()
+}
+
+// scrub removes every known secret value, as sent raw, URL-encoded or
+// JSON-escaped, and XML passwords, from s.
 func (r *Recorder) scrub(s string) string {
-	for _, v := range r.secrets {
-		if len(v) >= 3 {
-			s = strings.ReplaceAll(s, v, "<redacted>")
-			if e := url.QueryEscape(v); e != v {
+	r.mu.Lock()
+	secrets := append([]string{}, r.secrets...)
+	r.mu.Unlock()
+	for _, v := range secrets {
+		if len(v) < 3 {
+			continue
+		}
+		s = strings.ReplaceAll(s, v, "<redacted>")
+		if e := url.QueryEscape(v); e != v {
+			s = strings.ReplaceAll(s, e, "<redacted>")
+		}
+		if j, err := json.Marshal(v); err == nil {
+			if e := string(j[1 : len(j)-1]); e != v {
 				s = strings.ReplaceAll(s, e, "<redacted>")
 			}
 		}
@@ -238,7 +256,7 @@ var secretFields = map[string]bool{"client_secret": true, "password": true, "cli
 
 func secretHeader(name string) bool {
 	n := strings.ToLower(name)
-	for _, part := range []string{"auth", "cookie", "token", "secret", "key", "password", "credential"} {
+	for _, part := range []string{"auth", "cookie", "token", "secret", "key", "password", "credential", "dpop"} {
 		if strings.Contains(n, part) {
 			return true
 		}
@@ -331,7 +349,11 @@ func (r *Recorder) RoundTrip(req *http.Request) (*http.Response, error) {
 		resp.Body = io.NopCloser(bytes.NewReader(b))
 		ex.Status = resp.StatusCode
 		ex.ResponseHeaders = flatHeaders(resp.Header, false)
-		ex.ResponseBody = string(b)
+		for k, v := range ex.ResponseHeaders {
+			ex.ResponseHeaders[k] = r.scrub(v)
+		}
+		// Scrub before cutting, so no secret straddles the cut.
+		ex.ResponseBody = r.scrub(string(b))
 		if r.withholdResponses {
 			// Only the shape: any header value (Location, cookies, custom
 			// token headers) or the body may hold a session.
@@ -350,7 +372,7 @@ func (r *Recorder) RoundTrip(req *http.Request) (*http.Response, error) {
 			ex.ResponseBody = ex.ResponseBody[:64<<10] + "…[truncated]"
 		}
 	}
-	ex.URL, ex.RequestBody, ex.ResponseBody = r.scrub(ex.URL), r.scrub(ex.RequestBody), r.scrub(ex.ResponseBody)
+	ex.URL, ex.RequestBody, ex.ResponseBody, ex.Error = r.scrub(ex.URL), r.scrub(ex.RequestBody), r.scrub(ex.ResponseBody), r.scrub(ex.Error)
 	for k, v := range ex.RequestHeaders {
 		ex.RequestHeaders[k] = r.scrub(v)
 	}

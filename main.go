@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"unicode"
 )
 
 func usage() {
@@ -227,7 +228,9 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	res, err := runOp(ctx, op, raw, true, func(format string, a ...any) {
-		fmt.Fprintf(os.Stderr, format+"\n", a...)
+		// Log lines carry text from servers (a device code's verification
+		// URI, a peer's error): no terminal escape sequences reach the TTY.
+		fmt.Fprintln(os.Stderr, terminalText(fmt.Sprintf(format, a...)))
 	})
 	if res != nil {
 		enc := json.NewEncoder(os.Stdout)
@@ -253,7 +256,21 @@ func main() {
 		}
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
+		fmt.Fprintln(os.Stderr, "error:", terminalText(err.Error()))
 	}
 	os.Exit(exit)
+}
+
+// terminalText drops control characters other than newline and tab, so
+// text from a server cannot drive the terminal.
+func terminalText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' {
+			return r
+		}
+		if unicode.IsControl(r) || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			return -1
+		}
+		return r
+	}, s)
 }

@@ -755,7 +755,7 @@ func runWebAuthnRegister(c *Ctx) (M, error) {
 	if tamper == "" && stored != nil {
 		blob := stored.encode()
 		out["credential"] = blob
-		c.Rec.secrets = append(c.Rec.secrets, blob)
+		c.Rec.addSecret(blob)
 		if p := c.Str("out"); p != "" {
 			if !c.CLI {
 				return nil, errors.New("out is only available from the CLI; over MCP the credential is returned in the result")
@@ -942,7 +942,7 @@ func runWebAuthnLogin(c *Ctx) (M, error) {
 		sc.SignCount = count
 		blob := sc.encode()
 		out["credential"] = blob // with the new signature counter: use it next time
-		c.Rec.secrets = append(c.Rec.secrets, blob)
+		c.Rec.addSecret(blob)
 	}
 	out["checks"] = cs
 	return out, nil

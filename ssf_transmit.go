@@ -704,7 +704,7 @@ func runSSFTransmit(c *Ctx) (M, error) {
 		token = randToken(24)
 	}
 	if c.Rec != nil {
-		c.Rec.secrets = append(c.Rec.secrets, token)
+		c.Rec.addSecret(token)
 	}
 	subject := M{"format": "iss_sub", "iss": issuer, "sub": c.Str("subject")}
 	if strings.Contains(c.Str("subject"), "@") {

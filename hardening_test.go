@@ -3,10 +3,14 @@ package main
 import (
 	"bytes"
 	"compress/flate"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -145,5 +149,52 @@ func TestRealDeviceAttestation(t *testing.T) {
 				"apple": "certificate nonce is the hash of authenticatorData and clientDataHash"}[v.Format]
 			wantStatus(t, d, want, "pass")
 		})
+	}
+}
+
+// Secrets are scrubbed from traces in every form, everywhere.
+func TestRecorderScrubsEverywhere(t *testing.T) {
+	const secret = "s3cr<e>t&value"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Echo", secret)
+		// The secret straddles the 64 KiB cut of the recorded body.
+		pad := strings.Repeat("x", 64<<10-5)
+		b, _ := json.Marshal(M{"pad": pad, "echo": secret})
+		w.Write(b)
+	}))
+	defer srv.Close()
+	rec := newRecorder(&tls.Config{})
+	rec.addSecret(secret)
+	res, err := (&http.Client{Transport: rec}).Get(srv.URL + "/?q=" + url.QueryEscape(secret))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	b, _ := json.Marshal(rec.Items)
+	for _, form := range []string{secret, url.QueryEscape(secret), `s3cr<e>t&value`, "s3cr<e"} {
+		if strings.Contains(string(b), form) {
+			t.Errorf("trace contains %q", form)
+		}
+	}
+	if !secretHeader("DPoP") {
+		t.Error("DPoP proofs are not treated as secret headers")
+	}
+	if got := terminalText("ok\x1b]0;pwned\x07\n\tnext\u009b2J"); got != "ok]0;pwned\n\tnext2J" {
+		t.Errorf("terminalText: %q", got)
+	}
+}
+
+// Over MCP a profile's missing file is not named.
+func TestProfilePathNotEchoedOverMCP(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("IDPDBG_CONFIG", dir+"/config.json")
+	missing := filepath.ToSlash(filepath.Join(dir, "secret-place", "key.pem"))
+	os.WriteFile(configPath(), []byte(`{"profiles":{"p":{"issuer":"https://op.example","client_id":"c","client_auth":"private_key_jwt","client_key":"`+missing+`"}}}`), 0o600)
+	_, _, _, err := prepareGuarded(findOp("oidc.client_credentials"), M{"profile": "p"}, false)
+	if err == nil || strings.Contains(err.Error(), "secret-place") {
+		t.Errorf("MCP error: %v", err)
+	}
+	if _, _, _, err := prepareGuarded(findOp("oidc.client_credentials"), M{"profile": "p"}, true); err == nil || !strings.Contains(err.Error(), "secret-place") {
+		t.Errorf("CLI error should name the file: %v", err)
 	}
 }

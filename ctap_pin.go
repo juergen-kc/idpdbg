@@ -261,7 +261,7 @@ func pinFor(c *Ctx, d *ctapDevice, why string) (string, error) {
 	}
 	pin := strings.TrimRight(string(b), "\r\n")
 	if c.Rec != nil {
-		c.Rec.secrets = append(c.Rec.secrets, pin)
+		c.Rec.addSecret(pin)
 	}
 	return pin, nil
 }
