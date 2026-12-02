@@ -171,9 +171,48 @@ func (r *Recorder) scrubPrefix(b []byte, limit int) string {
 	return out.String()
 }
 
+// pinLookup resolves names for the caller-named transport (a test hook).
+var pinLookup = net.DefaultResolver.LookupIPAddr
+
 func newRecorder(base *tls.Config) *Recorder {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.TLSClientConfig = base.Clone()
+	// A name resolves once per operation: a host the caller named cannot
+	// answer the first request from one address and the next from another
+	// (DNS rebinding toward the local network mid-operation).
+	var pinMu sync.Mutex
+	pins := map[string][]net.IPAddr{}
+	baseDialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+	t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil || net.ParseIP(host) != nil {
+			return baseDialer.DialContext(ctx, network, addr)
+		}
+		key := strings.ToLower(host)
+		pinMu.Lock()
+		ips, ok := pins[key]
+		pinMu.Unlock()
+		if !ok {
+			if ips, err = pinLookup(ctx, host); err != nil {
+				return nil, err
+			}
+			pinMu.Lock()
+			if prev, seen := pins[key]; seen {
+				ips = prev
+			} else {
+				pins[key] = ips
+			}
+			pinMu.Unlock()
+		}
+		var conn net.Conn
+		err = fmt.Errorf("%s resolves to no address", host)
+		for _, ip := range ips {
+			if conn, err = baseDialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port)); err == nil {
+				return conn, nil
+			}
+		}
+		return nil, err
+	}
 
 	// URLs that a certificate or server supplies get their own transport. A
 	// proxy would resolve the name again (DNS could then point it anywhere)
@@ -521,18 +560,27 @@ func serverNamedPolicy(c *Ctx) func(*url.URL) bool {
 			}
 		}
 	}
+	// A non-public host the caller named lifts the rule for that host only
+	// (any port or scheme: an IdP's jwks on another port), and a loopback
+	// one for loopback; never for the rest of the private network.
 	var once sync.Once
-	callerPrivate := false
+	private := map[string]bool{}
+	loopback := false
 	return func(u *url.URL) bool {
 		if caller[targetOrigin(u.String())] {
 			return false
 		}
 		once.Do(func() {
 			for _, h := range hosts {
-				callerPrivate = callerPrivate || callerNamedPrivate(c, h)
+				if callerNamedPrivate(c, h) {
+					h = strings.ToLower(strings.TrimSuffix(h, "."))
+					private[h] = true
+					loopback = loopback || loopbackHost(h)
+				}
 			}
 		})
-		return !callerPrivate
+		h := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+		return !private[h] && !(loopback && loopbackHost(h))
 	}
 }
 

@@ -87,11 +87,15 @@ explicitly is always used as given.
   credential offer, a presentation request, inline metadata) when the
   caller names no server itself. When the URL the caller passed points at
   a loopback, private or link-local address (an internal IdP, a test server
-  on localhost), server-supplied URLs may too; over MCP only an address
-  literal or a `localhost` name counts, since a name's DNS is its owner's
-  to answer. `allow_private_urls` lifts the rule entirely, and is the only
-  way for certificate URLs. These requests never go through an HTTP proxy,
-  which would resolve the name again out of reach of the check.
+  on localhost), server-supplied URLs may reach that same host (on any
+  port), and loopback when it was a loopback address, but not the rest of
+  the private network; over MCP only an address literal or a `localhost`
+  name counts, since a name's DNS is its owner's to answer.
+  `allow_private_urls` lifts the rule entirely, and is the only way for
+  certificate URLs. These requests never go through an HTTP proxy, which
+  would resolve the name again out of reach of the check. A host the
+  caller names is resolved once per operation, so it cannot rebind to
+  another address between requests.
 - Over MCP, a private key that signs or decrypts what the caller supplies
   (`sp_key`, `rp_key`, JWT and JWE keys, a CA's or a holder's key) must be
   passed inline in the call; it is never taken from a profile or the

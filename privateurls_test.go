@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -39,9 +40,26 @@ func TestServerNamedURLPolicy(t *testing.T) {
 			t.Errorf("server-named(%s) = %v, want %v", s, got, want)
 		}
 	}
-	// An issuer on a private address: its metadata may name private URLs.
-	if p := policy("oidc.discover", M{"issuer": "http://127.0.0.1:8080/realms/x"}); p == nil || p(u("http://10.0.0.5/jwks")) {
-		t.Error("a private issuer's metadata was held to public addresses")
+	// An issuer on a private address lifts the rule for that host (any port)
+	// and, being loopback, for loopback, but not for the rest of the network.
+	lp := policy("oidc.discover", M{"issuer": "http://127.0.0.1:8080/realms/x"})
+	ip := policy("oidc.discover", M{"issuer": "http://10.0.0.5/realms/x"})
+	for _, tc := range []struct {
+		p    func(*url.URL) bool
+		url  string
+		want bool
+	}{
+		{lp, "http://127.0.0.1:8443/jwks", false},
+		{lp, "http://localhost:9000/jwks", false},
+		{lp, "http://10.0.0.5/jwks", true},
+		{lp, "http://169.254.169.254/latest/meta-data/", true},
+		{ip, "https://10.0.0.5:8443/jwks", false},
+		{ip, "http://10.0.0.6/jwks", true},
+		{ip, "http://127.0.0.1/jwks", true},
+	} {
+		if tc.p == nil || tc.p(u(tc.url)) != tc.want {
+			t.Errorf("server-named %s: public-only should be %v", tc.url, tc.want)
+		}
 	}
 	// allow_private_urls lifts it; with no URL from the caller there is none.
 	if policy("oidc.discover", M{"issuer": "https://1.1.1.1", "allow_private_urls": true}) != nil {
@@ -81,5 +99,34 @@ func TestRecorderHoldsServerNamedURLsPublic(t *testing.T) {
 	_, err = c.do("GET", srv.URL+"/from-metadata", nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "non-public") {
 		t.Errorf("a server-named loopback URL was fetched: %v", err)
+	}
+}
+
+// A name resolves once per operation, so it cannot rebind mid-operation.
+func TestRecorderPinsDNS(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("{}")) }))
+	defer srv.Close()
+	_, port, _ := net.SplitHostPort(strings.TrimPrefix(srv.URL, "http://"))
+	lookups := 0
+	saved := pinLookup
+	t.Cleanup(func() { pinLookup = saved })
+	pinLookup = func(_ context.Context, host string) ([]net.IPAddr, error) {
+		lookups++
+		if lookups > 1 {
+			return []net.IPAddr{{IP: net.ParseIP("10.255.255.1")}}, nil // rebound
+		}
+		return []net.IPAddr{{IP: net.ParseIP("127.0.0.1")}}, nil
+	}
+	t.Setenv("NO_PROXY", "*")
+	tc, _ := baseTLSConfig(false, "")
+	c := &Ctx{Context: context.Background(), Args: M{"timeout": 5}, Rec: newRecorder(tc)}
+	c.Rec.base.(*http.Transport).DisableKeepAlives = true
+	for i := 0; i < 2; i++ {
+		if _, err := c.do("GET", "http://pin.test:"+port+"/x", nil, nil); err != nil {
+			t.Fatalf("request %d: %v", i, err)
+		}
+	}
+	if lookups != 1 {
+		t.Errorf("%d lookups for one name in one operation", lookups)
 	}
 }
