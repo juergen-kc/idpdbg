@@ -307,8 +307,11 @@ func checkSignatureID(cs *Checks, what string, el *etree.Element, trusted []*x50
 		return false, false
 	}
 	name := what + ": signature"
+	// The certificate goxmldsig verifies with: the first dsig-namespaced
+	// KeyInfo/X509Data/X509Certificate, not a look-alike in another
+	// namespace, so the signer reported is the one that signed.
 	var embedded *x509.Certificate
-	if ce := kid(sig, "KeyInfo", "X509Data", "X509Certificate"); ce != nil {
+	if ce := dsigKid(sig, "KeyInfo", "X509Data", "X509Certificate"); ce != nil {
 		embedded, _ = parseCertB64(text(ce))
 	}
 	roots, trustKnown := trusted, len(trusted) > 0
@@ -366,16 +369,20 @@ func checkSignatureID(cs *Checks, what string, el *etree.Element, trusted []*x50
 	if sm := kid(sig, "SignedInfo", "SignatureMethod"); sm != nil {
 		method = sm.SelectAttrValue("Algorithm", "")
 	}
-	if trustKnown {
+	now := time.Now()
+	current := now.After(signer.NotBefore) && now.Before(signer.NotAfter)
+	switch {
+	case trustKnown && current:
 		cs.add(name, "pass", "valid, signed by the trusted IdP certificate "+signer.Subject.String()+" using "+method, ref)
-	} else {
+	case trustKnown:
+		cs.add(name, "warn", "cryptographically valid with the trusted IdP certificate "+signer.Subject.String()+", but that certificate is outside its validity period (see below)", ref)
+	default:
 		cs.add(name, "warn", "cryptographically valid against the certificate embedded in the message, but trust is not established: pass idp_metadata or idp_cert", ref)
 	}
 	if strings.HasSuffix(method, "rsa-sha1") || strings.HasSuffix(method, "dsa-sha1") {
 		cs.add(what+": signature algorithm", "warn", "SHA-1 based signature ("+method+")", "SAML Security Considerations")
 	}
-	now := time.Now()
-	cs.warn(now.After(signer.NotBefore) && now.Before(signer.NotAfter), what+": signing certificate within its validity period",
+	cs.warn(current, what+": signing certificate within its validity period",
 		"not after "+signer.NotAfter.UTC().Format(time.RFC3339)+" ("+relTime(signer.NotAfter)+")", "")
 	return true, trustKnown
 }
@@ -1314,4 +1321,22 @@ func samlRootAttr(b []byte, name string) string {
 		}
 	}
 	return ""
+}
+
+// dsigKid is kid restricted to elements in the XML-DSig namespace.
+func dsigKid(e *etree.Element, path ...string) *etree.Element {
+	for _, name := range path {
+		var next *etree.Element
+		for _, c := range e.ChildElements() {
+			if c.Tag == name && c.NamespaceURI() == nsDS {
+				next = c
+				break
+			}
+		}
+		if next == nil {
+			return nil
+		}
+		e = next
+	}
+	return e
 }

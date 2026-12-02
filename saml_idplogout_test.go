@@ -3,12 +3,15 @@ package main
 import (
 	"bytes"
 	"compress/flate"
+	"crypto/rand"
 	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -241,4 +244,63 @@ func TestSAMLIdPInitiatedLogout(t *testing.T) {
 			t.Errorf("SOAP reply: %s", reply)
 		}
 	})
+}
+
+func TestSAMLSignatureSignerAndValidity(t *testing.T) {
+	mk := func(cn string, notAfter time.Time) (*rsa.PrivateKey, *x509.Certificate) {
+		key, _ := rsa.GenerateKey(rand.Reader, 2048)
+		tmpl := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: cn}, NotBefore: notAfter.Add(-48 * time.Hour), NotAfter: notAfter}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, _ := x509.ParseCertificate(der)
+		return key, c
+	}
+	msg := `<samlp:LogoutRequest xmlns:samlp="` + nsSAMLP + `" ID="_x1" Version="2.0"/>`
+	parse := func(s string) *etree.Element {
+		d := etree.NewDocument()
+		if err := d.ReadFromString(s); err != nil {
+			t.Fatal(err)
+		}
+		return d.Root()
+	}
+	status := func(cs Checks, name string) (string, string) {
+		for _, c := range cs {
+			if c.Name == name {
+				return c.Status, c.Detail
+			}
+		}
+		return "", ""
+	}
+
+	// Expired trusted certificate: valid signature, but not a pass.
+	key, old := mk("expired idp", time.Now().Add(-time.Hour))
+	var cs Checks
+	checkSignature(&cs, "msg", parse(signEnvelopedXML(t, key, old, msg)), []*x509.Certificate{old})
+	if st, _ := status(cs, "msg: signature"); st != "warn" {
+		t.Errorf("expired signer: signature %s", st)
+	}
+
+	// A decoy KeyInfo in another namespace does not change the signer reported.
+	key, cur := mk("real idp", time.Now().Add(24*time.Hour))
+	_, decoy := mk("decoy", time.Now().Add(24*time.Hour))
+	el := parse(signEnvelopedXML(t, key, cur, msg))
+	cs = nil
+	checkSignature(&cs, "msg", el.Copy(), []*x509.Certificate{cur})
+	if st, d := status(cs, "msg: signature"); st != "pass" {
+		t.Fatalf("without decoy: %s %s", st, d)
+	}
+	// A look-alike X509Data in another namespace inside the KeyInfo.
+	ki := dsigKid(kid(el, "Signature"), "KeyInfo")
+	fake := etree.NewElement("x:X509Data")
+	fake.CreateAttr("xmlns:x", "urn:decoy")
+	fake.CreateElement("x:X509Certificate").SetText(base64.StdEncoding.EncodeToString(decoy.Raw))
+	ki.InsertChildAt(0, fake)
+	cs = nil
+	checkSignature(&cs, "msg", el, []*x509.Certificate{cur})
+	// goxmldsig refuses it outright; idpdbg never reports the decoy.
+	if st, d := status(cs, "msg: signature"); st != "fail" || strings.Contains(d, "CN=decoy") {
+		t.Errorf("decoy X509Data: %s %s", st, d)
+	}
 }
