@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"regexp"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -85,24 +86,89 @@ func (r *Recorder) addSecret(vs ...string) {
 // scrub removes every known secret value, as sent raw, URL-encoded or
 // JSON-escaped, and XML passwords, from s.
 func (r *Recorder) scrub(s string) string {
+	for _, v := range r.secretForms() {
+		s = strings.ReplaceAll(s, v, "<redacted>")
+	}
+	return xmlPassword.ReplaceAllString(s, "${1}<redacted>${2}")
+}
+
+// secretForms lists every known secret as sent raw, URL-encoded and
+// JSON-escaped.
+func (r *Recorder) secretForms() []string {
 	r.mu.Lock()
 	secrets := append([]string{}, r.secrets...)
 	r.mu.Unlock()
+	var forms []string
 	for _, v := range secrets {
 		if len(v) < 3 {
 			continue
 		}
-		s = strings.ReplaceAll(s, v, "<redacted>")
+		forms = append(forms, v)
 		if e := url.QueryEscape(v); e != v {
-			s = strings.ReplaceAll(s, e, "<redacted>")
+			forms = append(forms, e)
 		}
 		if j, err := json.Marshal(v); err == nil {
 			if e := string(j[1 : len(j)-1]); e != v {
-				s = strings.ReplaceAll(s, e, "<redacted>")
+				forms = append(forms, e)
 			}
 		}
 	}
-	return xmlPassword.ReplaceAllString(s, "${1}<redacted>${2}")
+	return forms
+}
+
+// xmlPasswordValue finds a Password element's value, closed or not.
+var xmlPasswordValue = regexp.MustCompile(`<(?:[A-Za-z0-9_]+:)?Password\b[^>]*>([^<]*)`)
+
+// scrubPrefix returns the first limit bytes of b with secrets redacted,
+// working on offsets in b: every secret or XML password that starts before
+// the cut is redacted whole (one that crosses the cut ends the output), so
+// no redaction can pull unscrubbed bytes from past the cut into it. Only
+// limit plus the longest encoded secret is searched, never all of b.
+func (r *Recorder) scrubPrefix(b []byte, limit int) string {
+	if len(b) <= limit {
+		return r.scrub(string(b))
+	}
+	window := string(b[:min(len(b), limit+r.secretMargin())])
+	type span struct{ a, z int }
+	var spans []span
+	for _, v := range r.secretForms() {
+		for i := 0; i < limit; {
+			j := strings.Index(window[i:], v)
+			if j < 0 || i+j >= limit {
+				break
+			}
+			spans = append(spans, span{i + j, i + j + len(v)})
+			i += j + len(v)
+		}
+	}
+	for _, m := range xmlPasswordValue.FindAllStringSubmatchIndex(window, -1) {
+		if m[2] >= limit {
+			break
+		}
+		z := m[3]
+		if z == len(window) {
+			z = len(b) // unclosed within the window: redact to the end
+		}
+		spans = append(spans, span{m[2], z})
+	}
+	sort.Slice(spans, func(i, j int) bool { return spans[i].a < spans[j].a })
+	var out strings.Builder
+	at := 0
+	for _, s := range spans {
+		if s.z <= at {
+			continue
+		}
+		if s.a > at {
+			out.WriteString(window[at:s.a])
+		}
+		out.WriteString("<redacted>")
+		at = s.z
+		if at >= limit {
+			return out.String()
+		}
+	}
+	out.WriteString(window[at:limit])
+	return out.String()
 }
 
 func newRecorder(base *tls.Config) *Recorder {
@@ -367,14 +433,9 @@ func (r *Recorder) RoundTrip(req *http.Request) (*http.Response, error) {
 		for k, v := range ex.ResponseHeaders {
 			ex.ResponseHeaders[k] = r.scrub(v)
 		}
-		// The trace keeps the first 64 KiB. Scrub only that, plus a margin
-		// as long as the longest encoded secret so none straddles the cut,
-		// never the whole (up to 256 MiB) body.
-		window := b
-		if lim := traceBodyLimit + r.secretMargin(); len(window) > lim {
-			window = window[:lim]
-		}
-		ex.ResponseBody = r.scrub(string(window))
+		// The trace keeps the first 64 KiB, scrubbed by offset, never
+		// the whole (up to 256 MiB) body.
+		ex.ResponseBody = r.scrubPrefix(b, traceBodyLimit)
 		if r.withholdResponses {
 			// Only the shape: any header value (Location, cookies, custom
 			// token headers) or the body may hold a session.
@@ -389,10 +450,7 @@ func (r *Recorder) RoundTrip(req *http.Request) (*http.Response, error) {
 				ex.ResponseBody = "[withheld over MCP: answer to a real security key's response]"
 			}
 		}
-		if len(b) > traceBodyLimit || len(ex.ResponseBody) > traceBodyLimit {
-			if len(ex.ResponseBody) > traceBodyLimit {
-				ex.ResponseBody = ex.ResponseBody[:traceBodyLimit]
-			}
+		if len(b) > traceBodyLimit {
 			ex.ResponseBody += "…[truncated]"
 		}
 	}

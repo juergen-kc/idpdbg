@@ -219,3 +219,26 @@ func TestRecorderLargeBody(t *testing.T) {
 		t.Errorf("trace body: %d bytes", len(tr))
 	}
 }
+
+// Redactions before the cut must not pull unscrubbed bytes from past it
+// into the trace, and a password element left open at the cut is redacted.
+func TestScrubPrefixBoundary(t *testing.T) {
+	rec := newRecorder(&tls.Config{})
+	long := strings.Repeat("L", 2000)
+	rec.addSecret(long, "tail-secret-value")
+	// Many long secrets shrink the text; a short one straddles the cut.
+	body := strings.Repeat(long, 30)
+	body += strings.Repeat("x", traceBodyLimit-len(body)-5) + "tail-secret-value" + strings.Repeat("z", 1000)
+	got := rec.scrubPrefix([]byte(body), traceBodyLimit)
+	if strings.Contains(got, "tail") || strings.Contains(got, "LLL") || strings.Contains(got, "z") {
+		t.Errorf("leaked across the cut: ...%q", got[max(0, len(got)-40):])
+	}
+	open := strings.Repeat("a", traceBodyLimit-20) + "<wsse:Password>hunter2hunter2" + strings.Repeat("p", 200<<10)
+	if got := rec.scrubPrefix([]byte(open), traceBodyLimit); strings.Contains(got, "hunter") || !strings.HasSuffix(got, "<redacted>") {
+		t.Errorf("open Password element: ...%q", got[max(0, len(got)-40):])
+	}
+	short := "id=1&pw=tail-secret-value"
+	if got := rec.scrubPrefix([]byte(short), traceBodyLimit); got != "id=1&pw=<redacted>" {
+		t.Errorf("short body: %q", got)
+	}
+}
