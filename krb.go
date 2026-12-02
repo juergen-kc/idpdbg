@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
@@ -235,6 +236,9 @@ type krbSetup struct {
 	kdcs  []string
 	kt    *keytab.Keytab
 	found M // how the KDCs were discovered, when not given
+
+	ctx     context.Context // the operation's, for the KDC relays' lifetime
+	timeout time.Duration
 }
 
 func loadKeytab(s string) (*keytab.Keytab, error) {
@@ -254,7 +258,7 @@ func loadKeytab(s string) (*keytab.Keytab, error) {
 }
 
 func krbPrepare(c *Ctx) (*krbSetup, error) {
-	s := &krbSetup{}
+	s := &krbSetup{ctx: c.Context, timeout: time.Duration(c.Int("timeout")) * time.Second}
 	princ := c.Str("principal")
 	if u, r, ok := strings.Cut(princ, "@"); ok {
 		s.user, s.realm = u, r
@@ -368,13 +372,17 @@ func (s *krbSetup) client(c *Ctx) (*client.Client, error) {
 	if s.user == "" {
 		return nil, errors.New("pass principal")
 	}
-	if s.kt != nil {
-		return client.NewWithKeytab(s.user, s.realm, s.kt, s.cfg, client.DisablePAFXFAST(true)), nil
-	}
-	if c.Str("password") == "" {
+	if s.kt == nil && c.Str("password") == "" {
 		return nil, errors.New("pass password (or IDPDBG_PASSWORD) or keytab")
 	}
-	return client.NewWithPassword(s.user, s.realm, c.Str("password"), s.cfg, client.DisablePAFXFAST(true)), nil
+	cfg, err := cappedKDCConfig(s.ctx, s.cfg, s.timeout)
+	if err != nil {
+		return nil, err
+	}
+	if s.kt != nil {
+		return client.NewWithKeytab(s.user, s.realm, s.kt, cfg, client.DisablePAFXFAST(true)), nil
+	}
+	return client.NewWithPassword(s.user, s.realm, c.Str("password"), cfg, client.DisablePAFXFAST(true)), nil
 }
 
 // krbSend exchanges one message with a KDC over TCP (RFC 4120 §7.2.2).
@@ -394,7 +402,7 @@ func krbSend(c *Ctx, kdc string, msg []byte) ([]byte, error) {
 		return nil, err
 	}
 	n := binary.BigEndian.Uint32(hdr)
-	if n > 1<<20 {
+	if n > krbReplyLimit {
 		return nil, errors.New("KDC reply larger than 1 MiB")
 	}
 	b := make([]byte, n)
@@ -813,10 +821,34 @@ func oidName(oid string) string {
 	return n + " (" + oid + ")"
 }
 
+// pacBoundsOK checks a PACTYPE's header against its length before gokrb5
+// parses it: gokrb5 allocates cBuffers*16 bytes and each buffer's size
+// from the input before any bounds check (MS-PAC §2.3, §2.4).
+func pacBoundsOK(b []byte) error {
+	if len(b) < 8 {
+		return errors.New("PAC shorter than its header")
+	}
+	n := binary.LittleEndian.Uint32(b)
+	if uint64(n) > uint64(len(b)-8)/16 {
+		return fmt.Errorf("PAC claims %d buffers but is %d bytes", n, len(b))
+	}
+	for i := uint32(0); i < n; i++ {
+		e := b[8+16*i:]
+		size, off := uint64(binary.LittleEndian.Uint32(e[4:])), binary.LittleEndian.Uint64(e[8:])
+		if off > uint64(len(b)) || size > uint64(len(b))-off {
+			return fmt.Errorf("PAC buffer %d (offset %d, %d bytes) lies outside the %d-byte PAC", i, off, size, len(b))
+		}
+	}
+	return nil
+}
+
 func runPACDecode(c *Ctx) (M, error) {
 	b, err := krbBytes(c.Str("pac"))
 	if err != nil {
 		return nil, errors.New("pac is not hex or base64")
+	}
+	if err := pacBoundsOK(b); err != nil {
+		return nil, fmt.Errorf("not a PAC: %w", err)
 	}
 	var p pac.PACType
 	if err := p.Unmarshal(b); err != nil {

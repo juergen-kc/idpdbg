@@ -367,10 +367,12 @@ func fastError(f *fastTunnel, ke messages.KRBError, nonce int, cs *Checks, step 
 	info["fast_pa_data"] = describePAData(fr.PAData)
 	if pa, ok := findPA(fr.PAData, paFXError); ok {
 		var inner messages.KRBError
-		if inner.Unmarshal(pa.PADataValue) == nil {
+		if err := inner.Unmarshal(pa.PADataValue); err == nil {
 			info["authenticated_error"] = describeKRBError(inner)
 			cs.ok(inner.ErrorCode == ke.ErrorCode, step+": PA-FX-ERROR matches the outer error", errorcode.Lookup(inner.ErrorCode), "RFC 6113 §5.4.4")
 			cs.ok(len(inner.EData) == 0, step+": PA-FX-ERROR has no e-data", "", "RFC 6113 §5.4.4")
+		} else {
+			cs.add(step+": PA-FX-ERROR is a KRB-ERROR", "fail", err.Error(), "RFC 6113 §5.4.4")
 		}
 	} else {
 		cs.add(step+": PA-FX-ERROR present", "fail", "the armored response has no PA-FX-ERROR", "RFC 6113 §5.4.4")
@@ -408,10 +410,21 @@ func armorTicket(c *Ctx, s *krbSetup, cs *Checks, out M) (*fastTunnel, error) {
 			return nil, nil
 		}
 		cs.add("armor TGT issued", "pass", "anonymous PKINIT: "+principalString(t.rep.CName, t.rep.CRealm), "RFC 6113 §5.4.1.1")
+		// Anonymous armor only protects the password exchange if the KDC
+		// was authenticated: its chain, its name and its signed nonce.
+		var why []string
 		for _, ck := range *cs {
-			if strings.HasPrefix(ck.Name, "anonymous PKINIT: KDC certificate chain verifies") && ck.Status == "fail" {
-				cs.add("armor authenticates the KDC", "warn", "the KDC's certificate did not verify, so this armor does not keep an attacker posing as the KDC from attacking the password exchange (pass the KDC's CA as ca_cert)", "RFC 8062 §4.1")
+			switch {
+			case strings.HasPrefix(ck.Name, "anonymous PKINIT: KDC certificate chain verifies") && ck.Status == "fail":
+				why = append(why, "its certificate did not verify (pass the KDC's CA as ca_cert)")
+			case strings.HasPrefix(ck.Name, "anonymous PKINIT: KDC certificate names the realm's KDC") && ck.Status != "pass":
+				why = append(why, "its certificate does not name the realm's KDC")
+			case strings.HasPrefix(ck.Name, "anonymous PKINIT: KDCDHKeyInfo nonce") && ck.Status == "fail":
+				why = append(why, "its signed DH reply does not bind this request")
 			}
+		}
+		if len(why) > 0 {
+			cs.add("armor authenticates the KDC", "warn", "not established: "+strings.Join(why, "; ")+". This armor does not keep an attacker posing as the KDC from attacking the password exchange", "RFC 8062 §4.1")
 		}
 		return armorFromTGT(t.rep.CName, t.rep.CRealm, t.rep.Ticket, t.rep.DecryptedEncPart.Key, out, "WELLKNOWN/ANONYMOUS (anonymous PKINIT)")
 	}
@@ -423,7 +436,7 @@ func armorTicket(c *Ctx, s *krbSetup, cs *Checks, out M) (*fastTunnel, error) {
 		if realm != s.realm {
 			return crossRealmArmor(c, s, name, realm, cs, out)
 		}
-		as := &krbSetup{cfg: s.cfg, realm: s.realm, user: name, kdcs: s.kdcs}
+		as := &krbSetup{cfg: s.cfg, realm: s.realm, user: name, kdcs: s.kdcs, ctx: s.ctx, timeout: s.timeout}
 		if k := c.Str("armor_keytab"); k != "" {
 			if as.kt, err = loadKeytab(k); err != nil {
 				return nil, fmt.Errorf("armor_keytab: %w", err)
@@ -485,7 +498,7 @@ func crossRealmArmor(c *Ctx, s *krbSetup, name, realm string, cs *Checks, out M)
 	}
 	cfg := *s.cfg
 	cfg.Realms = append([]config.Realm{{Realm: realm, KDC: kdcs}}, s.cfg.Realms...)
-	as := &krbSetup{cfg: &cfg, realm: realm, user: name, kdcs: kdcs, cname: types.NewPrincipalName(nametype.KRB_NT_PRINCIPAL, name)}
+	as := &krbSetup{cfg: &cfg, realm: realm, user: name, kdcs: kdcs, cname: types.NewPrincipalName(nametype.KRB_NT_PRINCIPAL, name), ctx: s.ctx, timeout: s.timeout}
 	if k := c.Str("armor_keytab"); k != "" {
 		var err error
 		if as.kt, err = loadKeytab(k); err != nil {

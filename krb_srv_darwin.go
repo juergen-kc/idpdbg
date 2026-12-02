@@ -6,7 +6,7 @@ package main
 #include <dns_sd.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/select.h>
+#include <poll.h>
 #include <sys/time.h>
 
 #define SRV_MAX 32
@@ -52,10 +52,10 @@ static int srv_query(const char *name, int timeout_ms, srv_result *r) {
 		gettimeofday(&now, NULL);
 		timersub(&end, &now, &wait);
 		if (wait.tv_sec < 0) { r->err = kDNSServiceErr_Timeout; break; }
-		fd_set fds;
-		FD_ZERO(&fds);
-		FD_SET(fd, &fds);
-		int n = select(fd + 1, &fds, NULL, NULL, &wait);
+		// poll, not select: in a long-lived process fd may exceed FD_SETSIZE.
+		struct pollfd pfd = { .fd = fd, .events = POLLIN };
+		int ms = (int)(wait.tv_sec * 1000 + wait.tv_usec / 1000);
+		int n = poll(&pfd, 1, ms);
 		if (n == 0) { r->err = kDNSServiceErr_Timeout; break; }
 		if (n < 0) continue;
 		e = DNSServiceProcessResult(ref);

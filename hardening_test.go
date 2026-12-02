@@ -11,9 +11,12 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -369,4 +372,54 @@ func TestJOSERemoteKeySources(t *testing.T) {
 	defer op.Close()
 	res := run(t, "jwt.verify", M{"token": signRS256(t, key, "k1", M{"iss": op.URL, "exp": time.Now().Add(time.Hour).Unix()}), "allow_private_urls": true}, nil)
 	wantStatus(t, res, "key source", "fail")
+}
+
+// gokrb5's exchanges go through a relay that refuses a KDC reply above
+// 1 MiB instead of allocating whatever length the KDC announces.
+func TestKDCRelayCapsReply(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			readKRBFrame(c)
+			c.Write([]byte{0xff, 0xff, 0xff, 0xf0, 1, 2, 3}) // announces ~4 GiB
+			time.Sleep(100 * time.Millisecond)
+			c.Close()
+		}
+	}()
+	addr, err := kdcRelay(t.Context(), l.Addr().String(), 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.Write([]byte{0, 0, 0, 2, 0x6a, 0x00})
+	c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if b, _ := io.ReadAll(c); len(b) != 0 {
+		t.Errorf("relayed an oversized reply: %d bytes", len(b))
+	}
+}
+
+func TestPACBounds(t *testing.T) {
+	huge := []byte{0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0} // 4 G buffers in 8 bytes
+	if _, err := tryOp(t, "krb.pac", M{"pac": hex.EncodeToString(huge)}); err == nil || !strings.Contains(err.Error(), "buffers") {
+		t.Errorf("cBuffers bomb: %v", err)
+	}
+	out := make([]byte, 24)
+	out[0] = 1
+	binary.LittleEndian.PutUint32(out[12:], 1<<30) // one buffer of 1 GiB
+	binary.LittleEndian.PutUint64(out[16:], 24)
+	if err := pacBoundsOK(out); err == nil {
+		t.Error("a buffer outside the PAC passed")
+	}
 }

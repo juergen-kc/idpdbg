@@ -487,6 +487,9 @@ func ticketPAC(e messages.EncTicketPart, key types.EncryptionKey) (*pac.PACType,
 			if a.ADType != adtype.ADWin2KPAC {
 				continue
 			}
+			if err := pacBoundsOK(a.ADData); err != nil {
+				return nil, true, err
+			}
 			var p pac.PACType
 			if err := p.Unmarshal(a.ADData); err != nil {
 				return nil, true, err
