@@ -130,7 +130,7 @@ What each group covers:
 | [`jwe`](docs/reference/jwe.md) | Decrypt and encrypt: RSA-OAEP, RSA1_5, ECDH-ES, AES and AES-GCM key wrap, PBES2, dir |
 | [`sdjwt`](docs/reference/sdjwt.md) | SD-JWT and SD-JWT VC: disclosures, reconstructed claims, issuer signature, key binding |
 | [`mdoc`](docs/reference/mdoc.md) | mdoc (ISO/IEC 18013-5, mDL and EUDI PID): issuer signature, document signer chain, MSO validity and element digests; device authentication (signature or MAC) against the session transcript |
-| [`saml`](docs/reference/saml.md) | IdP and SP metadata, AuthnRequests, login with a local ACS (POST or Artifact), response decoding with signature checks and decryption, Single Logout (SP- and IdP-initiated) |
+| [`saml`](docs/reference/saml.md) | IdP and SP metadata, AuthnRequests, login with a local ACS (POST or Artifact; SAML 1.1 Browser/POST and Browser/Artifact for Shibboleth 1.x), response decoding with signature checks and decryption, Single Logout (SP- and IdP-initiated) |
 | [`wsfed`](docs/reference/wsfed.md), [`wstrust`](docs/reference/wstrust.md) | WS-Federation passive sign-in and wresult decoding; WS-Trust issue (AD FS usernamemixed; bearer or holder-of-key with a symmetric or asymmetric proof key), validate, renew and cancel; encrypted tokens decrypted with the relying party's key |
 | [`scim`](docs/reference/scim.md) | Discovery, single requests, user and group lifecycle scenarios, bulk |
 | [`ldap`](docs/reference/ldap.md) | Root DSE, bind, paged search with Active Directory attributes decoded, writes, compare, password change and reset (RFC 3062, or `unicodePwd` on AD) |

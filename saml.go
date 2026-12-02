@@ -140,6 +140,7 @@ type idpMeta struct {
 	SLO         map[string]string
 	SLOResponse map[string]string // binding -> ResponseLocation, where it differs
 	ARS         map[int]string    // ArtifactResolutionService index -> location
+	ARS11       map[int]string    // the same for SAML 1.1 (SOAP binding of SAML 1.0)
 	NameIDs     []string
 	Certs       []*x509.Certificate
 	WantsSigned bool
@@ -178,7 +179,7 @@ func loadIDPMetadata(c *Ctx, src string) (*idpMeta, error) {
 		if idp == nil {
 			continue
 		}
-		m := &idpMeta{EntityID: ed.SelectAttrValue("entityID", ""), SSO: map[string]string{}, SLO: map[string]string{}, SLOResponse: map[string]string{}, ARS: map[int]string{}, Root: ed,
+		m := &idpMeta{EntityID: ed.SelectAttrValue("entityID", ""), SSO: map[string]string{}, SLO: map[string]string{}, SLOResponse: map[string]string{}, ARS: map[int]string{}, ARS11: map[int]string{}, Root: ed,
 			WantsSigned: idp.SelectAttrValue("WantAuthnRequestsSigned", "false") == "true"}
 		for _, s := range kids(idp, "SingleSignOnService") {
 			m.SSO[s.SelectAttrValue("Binding", "")] = s.SelectAttrValue("Location", "")
@@ -192,6 +193,8 @@ func loadIDPMetadata(c *Ctx, src string) (*idpMeta, error) {
 		for _, s := range kids(idp, "ArtifactResolutionService") {
 			if i, err := strconv.Atoi(s.SelectAttrValue("index", "")); err == nil && s.SelectAttrValue("Binding", "") == bindSOAP {
 				m.ARS[i] = s.SelectAttrValue("Location", "")
+			} else if err == nil && s.SelectAttrValue("Binding", "") == bindSAML11SOAP {
+				m.ARS11[i] = s.SelectAttrValue("Location", "")
 			}
 		}
 		for _, n := range kids(idp, "NameIDFormat") {
@@ -659,6 +662,14 @@ func analyzeSAML(xmlBytes []byte, ex *samlExpect) (M, error) {
 	}
 	defer func() { out["checks"] = cs }()
 
+	switch {
+	case root.Tag == "Response" && root.NamespaceURI() == nsSAMLP11:
+		analyzeSAML11Response(&cs, root, ex, out, nil)
+		return out, nil
+	case root.Tag == "Assertion" && root.NamespaceURI() == nsSAML11:
+		out["assertions"] = []M{describeSAML11(&cs, root, ex)}
+		return out, nil
+	}
 	switch root.Tag {
 	case "Response":
 		code := kid(root, "Status", "StatusCode")

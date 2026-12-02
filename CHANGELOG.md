@@ -14,6 +14,20 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Added
+- `saml login11`: SAML 1.1 browser SSO, for Shibboleth 1.x and AD FS 1.x
+  style IdPs. idpdbg sends the browser with a Shibboleth AuthnRequest
+  (providerId, shire, target, time) and listens on a local assertion
+  consumer, which only accepts this run's TARGET. Browser/POST: the signed
+  Response's status, Recipient and signature, and bearer assertions.
+  Browser/Artifact: the artifacts (type 0x0001, SourceID) are resolved
+  with a SAML 1.1 Request over SOAP and the Response checked (InResponseTo,
+  artifact confirmation). IdP metadata may list a SAML 1.1
+  ArtifactResolutionService.
+- `saml decode` reads SAML 1.1 Responses and assertions: status, Recipient,
+  the Response and assertion signatures (an assertion covered by a signed
+  Response needs none), conditions, audience and attributes.
+
 ## [0.44.0] - 2026-12-01
 
 ### Added

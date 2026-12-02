@@ -164,7 +164,8 @@ planned.
 
 Compared with the upstream debugger, this version leaves out:
 
-- SAML 1.1 browser profiles.
+- SAML 1.1 browser profiles against a real IdP: Browser/POST and
+  Browser/Artifact are tested against a mock Shibboleth-style IdP.
 - WS-Trust proof-of-possession keys, renew and cancel against a real STS:
   they are tested against a mock STS (symmetric keys computed with PSHA1
   and confirmed in the token, asymmetric keys, renewal, cancellation).

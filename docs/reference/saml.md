@@ -110,6 +110,27 @@ MCP tool: `saml_sp_metadata`.
 
 Plus the [common parameters](README.md#common-parameters).
 
+## saml login11
+
+Run SAML 1.1 browser SSO (Shibboleth 1.x, AD FS 1.x style): send the browser to the IdP with a Shibboleth AuthnRequest (providerId, shire, target, time), listen on a local assertion consumer, and check what comes back: a signed Response by Browser/POST (Recipient, status, bearer assertions), or artifacts by Browser/Artifact, resolved over SOAP with a SAML 1.1 Request (SourceID, InResponseTo, artifact confirmation). Blocks until the person finishes signing in.
+
+MCP tool: `saml_login11`. Opens a browser and waits for a person.
+
+| Parameter | Type | Description |
+|---|---|---|
+| `--idp-metadata` | string | IdP metadata: a URL, a file path or inline XML. May be a file path (CLI or profile only). |
+| `--idp-cert` | string | IdP signing certificate (PEM inline or a path), instead of or in addition to metadata. May be a file path (CLI or profile only). |
+| `--sso-url` | string | IdP SSO URL (Shibboleth AuthnRequest), overriding metadata. |
+| `--ars-url` | string | SAML 1.1 artifact resolution service URL, overriding metadata. |
+| `--sp-entity-id` | string | providerId this tool presents as the service provider. Default `idpdbg`. |
+| `--acs-port` | int | Loopback port for the local assertion consumer. Default `8766`. |
+| `--acs-path` | string | Path of the local assertion consumer. Default `/saml/acs11`. |
+| `--leeway` | int | Clock skew allowance in seconds. Default `120`. |
+| `--open-browser` | bool | Open the system browser automatically. Default `true`. |
+| `--wait` | int | Seconds to wait for the person to finish in the browser. Default `180`. |
+
+Plus the [common parameters](README.md#common-parameters).
+
 ## saml logout
 
 Run SP-initiated SAML Single Logout: send a LogoutRequest through the browser (Redirect or POST binding), capture the LogoutResponse on a local SingleLogoutService and check its status, InResponseTo, issuer and signature (enveloped or Redirect-binding). Use the NameID and SessionIndex from a saml login.
