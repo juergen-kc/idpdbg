@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"compress/flate"
 	"crypto"
@@ -421,5 +422,40 @@ func TestPACBounds(t *testing.T) {
 	binary.LittleEndian.PutUint64(out[16:], 24)
 	if err := pacBoundsOK(out); err == nil {
 		t.Error("a buffer outside the PAC passed")
+	}
+}
+
+func TestTLVDepthCapped(t *testing.T) {
+	b := []byte{0x01, 0x00} // innermost primitive
+	for i := 0; i < 5000; i++ {
+		b = append([]byte{0x30, 0x82, byte(len(b) >> 8), byte(len(b))}, b...)
+		if len(b) > 0xfff0 {
+			break
+		}
+	}
+	ts, err := parseTLV(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	depth := 0
+	for k := ts; len(k) > 0; k = k[0].Kids {
+		depth++
+	}
+	if depth > tlvMaxDepth+1 {
+		t.Errorf("parsed %d levels", depth)
+	}
+	if findTLV(ts, 0x01) != nil {
+		t.Error("found a tag below the depth cap")
+	}
+}
+
+func TestMCPLineCap(t *testing.T) {
+	in := strings.Repeat("x", 300) + "\n" + `{"ok":1}` + "\n"
+	rd := bufio.NewReaderSize(strings.NewReader(in), 16)
+	if _, tooLong, err := readLineCapped(rd, 100); !tooLong || err != nil {
+		t.Errorf("long line: tooLong=%v err=%v", tooLong, err)
+	}
+	if line, tooLong, err := readLineCapped(rd, 100); tooLong || err != nil || string(line) != `{"ok":1}`+"\n" {
+		t.Errorf("next line: %q %v %v", line, tooLong, err)
 	}
 }

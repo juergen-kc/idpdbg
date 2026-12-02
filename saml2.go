@@ -557,13 +557,13 @@ func runSAMLLogout(c *Ctx) (M, error) {
 
 	resultCh := make(chan url.Values, 1)
 	var got capture
-	go func() {
+	goSafe(func() {
 		select {
 		case got = <-ch:
 			resultCh <- got.vals
 		case <-c.Done():
 		}
-	}()
+	})
 	if _, err := awaitBrowser(c, start, resultCh); err != nil {
 		return M{"request": r.describe()}, err
 	}

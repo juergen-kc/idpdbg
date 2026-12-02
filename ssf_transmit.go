@@ -562,7 +562,13 @@ func (t *ssfTransmitter) pushLoop(ctx context.Context) {
 		}
 		t.mu.Unlock()
 		for _, jb := range jobs {
-			req, _ := http.NewRequestWithContext(ctx, "POST", jb.endpoint, strings.NewReader(jb.set.Token))
+			req, err := http.NewRequestWithContext(ctx, "POST", jb.endpoint, strings.NewReader(jb.set.Token))
+			if err != nil {
+				t.mu.Lock()
+				jb.set.Verdict, jb.set.Detail = "undelivered", err.Error()
+				t.mu.Unlock()
+				continue
+			}
 			req.Header.Set("Content-Type", "application/secevent+jwt")
 			req.Header.Set("Accept", "application/json")
 			if jb.auth != "" {
@@ -775,7 +781,7 @@ func runSSFTransmit(c *Ctx) (M, error) {
 
 	ctx, cancel := context.WithCancel(c)
 	defer cancel()
-	go t.pushLoop(ctx)
+	goSafe(func() { t.pushLoop(ctx) })
 	deadline := time.Now().Add(time.Duration(c.Int("wait")) * time.Second)
 	var since time.Time
 	for time.Now().Before(deadline) && ctx.Err() == nil {

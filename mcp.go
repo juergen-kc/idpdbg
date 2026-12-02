@@ -92,8 +92,10 @@ func serveMCP(in io.Reader, out io.Writer) error {
 
 	rd := bufio.NewReaderSize(in, 1<<20)
 	for {
-		line, err := rd.ReadBytes('\n')
-		if len(strings.TrimSpace(string(line))) > 0 {
+		line, tooLong, err := readLineCapped(rd, mcpLineLimit)
+		if tooLong {
+			fail(nil, -32700, "parse error: message larger than 64 MiB")
+		} else if len(strings.TrimSpace(string(line))) > 0 {
 			var msg rpcMsg
 			if jerr := json.Unmarshal(line, &msg); jerr != nil {
 				fail(nil, -32700, "parse error")
@@ -189,6 +191,27 @@ func serveMCP(in io.Reader, out io.Writer) error {
 				return nil
 			}
 			return err
+		}
+	}
+}
+
+// mcpLineLimit caps one JSON-RPC message.
+const mcpLineLimit = 64 << 20
+
+// readLineCapped reads up to and including '\n'. A longer line than max
+// is read to its end and dropped, and reported as tooLong.
+func readLineCapped(rd *bufio.Reader, max int) (line []byte, tooLong bool, err error) {
+	for {
+		frag, ferr := rd.ReadSlice('\n')
+		if !tooLong {
+			if len(line)+len(frag) > max {
+				tooLong, line = true, nil
+			} else {
+				line = append(line, frag...)
+			}
+		}
+		if ferr != bufio.ErrBufferFull {
+			return line, tooLong, ferr
 		}
 	}
 }

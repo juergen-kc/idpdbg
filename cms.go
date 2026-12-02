@@ -223,7 +223,12 @@ func cmsHash(o asn1.ObjectIdentifier) (crypto.Hash, hash.Hash, error) {
 
 // octetContent returns the bytes of an OCTET STRING, joining the pieces of a
 // BER constructed one.
-func octetContent(r asn1.RawValue) ([]byte, error) {
+func octetContent(r asn1.RawValue) ([]byte, error) { return octetContentDepth(r, 0) }
+
+func octetContentDepth(r asn1.RawValue, depth int) ([]byte, error) {
+	if depth > tlvMaxDepth {
+		return nil, errors.New("constructed OCTET STRING nested too deeply")
+	}
 	if !r.IsCompound {
 		return r.Bytes, nil
 	}
@@ -235,7 +240,7 @@ func octetContent(r asn1.RawValue) ([]byte, error) {
 		if rest, err = asn1.Unmarshal(rest, &part); err != nil {
 			return nil, err
 		}
-		b, err := octetContent(part)
+		b, err := octetContentDepth(part, depth+1)
 		if err != nil {
 			return nil, err
 		}

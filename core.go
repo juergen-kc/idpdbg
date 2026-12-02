@@ -924,6 +924,19 @@ func safeRun(op *Op, c *Ctx) (res M, err error) {
 	return op.Run(c)
 }
 
+// goSafe runs f on its own goroutine, where safeRun's recover does not
+// reach: a panic there would otherwise end the whole MCP server.
+func goSafe(f func()) {
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				fmt.Fprintf(os.Stderr, "idpdbg: internal error in a background task: %v (please report this)\n", r)
+			}
+		}()
+		f()
+	}()
+}
+
 // ---- small helpers ----
 
 // joinParams concatenates parameter lists into a new slice.

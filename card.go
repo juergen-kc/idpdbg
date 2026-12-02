@@ -24,7 +24,14 @@ type tlv struct {
 }
 
 // parseTLV reads BER-TLV; constructed values are parsed into Kids.
-func parseTLV(b []byte) ([]tlv, error) {
+// tlvMaxDepth bounds nesting: deeper constructed values stay unparsed,
+// so a crafted object cannot drive the recursion (and findTLV's and
+// describeTLVIn's walks over the tree) arbitrarily deep.
+const tlvMaxDepth = 32
+
+func parseTLV(b []byte) ([]tlv, error) { return parseTLVDepth(b, 0) }
+
+func parseTLVDepth(b []byte, depth int) ([]tlv, error) {
 	var out []tlv
 	for len(b) > 0 {
 		if b[0] == 0x00 || b[0] == 0xff { // padding between objects
@@ -66,10 +73,12 @@ func parseTLV(b []byte) ([]tlv, error) {
 			return out, fmt.Errorf("tag %X: length %d runs past the data", tag, l)
 		}
 		t := tlv{Tag: tag, Value: b[i : i+l]}
-		if first&0x20 != 0 {
-			t.Kids, _ = parseTLV(t.Value)
-		} else if tag == 0x53 { // PIV wraps every object in 53 although it is a primitive tag
-			if kids, err := parseTLV(t.Value); err == nil {
+		switch {
+		case depth >= tlvMaxDepth:
+		case first&0x20 != 0:
+			t.Kids, _ = parseTLVDepth(t.Value, depth+1)
+		case tag == 0x53: // PIV wraps every object in 53 although it is a primitive tag
+			if kids, err := parseTLVDepth(t.Value, depth+1); err == nil {
 				t.Kids = kids
 			}
 		}
