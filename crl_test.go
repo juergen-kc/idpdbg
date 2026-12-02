@@ -117,6 +117,8 @@ func (p *crlPKI) crl(mode, url string) ([]byte, error) {
 			return nil, err
 		}
 		issuer = other
+	case "unknown-critical":
+		tpl.ExtraExtensions = []pkix.Extension{{Id: asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 99999, 1}, Critical: true, Value: []byte{0x05, 0x00}}}
 	case "delta":
 		tpl.ExtraExtensions = []pkix.Extension{{Id: oidDeltaCRLIndicator, Critical: true, Value: []byte{0x02, 0x01, 0x0B}}}
 	case "idp-ok":
@@ -151,6 +153,7 @@ func TestCRL(t *testing.T) {
 		"stranger":         {"CRL signature", "fail"},
 		"other-name":       {"CRL issuer is the certificate's issuer", "fail"},
 		"delta":            {"complete CRL", "fail"},
+		"unknown-critical": {"CRL extensions understood", "fail"},
 		"idp-ok":           {"certificate status", "pass"},
 		"idp-mismatch":     {"CRL distribution point matches", "fail"},
 		"idp-ca-only":      {"CRL scope covers this certificate", "fail"},
@@ -170,7 +173,7 @@ func TestCRL(t *testing.T) {
 			if !strings.Contains(checkOf(r, "certificate status").Detail, "on hold") {
 				t.Errorf("hold: %v", checkOf(r, "certificate status"))
 			}
-		case "idp-mismatch", "idp-ca-only", "delta", "stale":
+		case "idp-mismatch", "idp-ca-only", "delta", "stale", "other-name", "unknown-critical":
 			if r["cert_status"] != "undetermined" {
 				t.Errorf("%s: a CRL that cannot vouch said %v", mode, r["cert_status"])
 			}

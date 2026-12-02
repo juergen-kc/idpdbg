@@ -218,6 +218,7 @@ func checkCRL(cs *Checks, prefix string, l *x509.RevocationList, cert, issuer *x
 		cs.add(prefix+"CRL issuer is the certificate's issuer", "pass", l.Issuer.String(), "RFC 5280 §6.3.3(b)(1)")
 	} else if !indirect {
 		cs.add(prefix+"CRL issuer is the certificate's issuer", "fail", l.Issuer.String()+" (and the CRL is not indirect)", "RFC 5280 §6.3.3(b)(1)")
+		authoritative = false
 	} else {
 		out["indirect_crl_issuer"] = l.Issuer.String()
 		names, uris := crlIssuersOf(cert)
@@ -311,6 +312,16 @@ func checkCRL(cs *Checks, prefix string, l *x509.RevocationList, cert, issuer *x
 				cs.add(prefix+"CRL distribution point matches", "fail", fmt.Sprintf("fetched from %s, but the CRL says it is %s", fetchedFrom, strings.Join(idp.URIs, ", ")), "RFC 5280 §6.3.3(b)(2)(i)")
 				scopeOK = false
 			}
+		}
+	}
+
+	// RFC 5280 §5.2: a CRL with a critical extension the verifier cannot
+	// process must not decide any certificate's status.
+	for _, e := range l.Extensions {
+		if e.Critical && !crlExtensionKnown(e.Id) {
+			cs.add(prefix+"CRL extensions understood", "fail", "unrecognized critical extension "+e.Id.String()+": the CRL cannot be used", "RFC 5280 §5.2")
+			out["cert_status"] = "undetermined"
+			return out, signer
 		}
 	}
 
@@ -460,4 +471,16 @@ func init() {
 		},
 		Run: runCRL,
 	})
+}
+
+// crlExtensionKnown lists the CRL extensions checkCRL processes or that
+// carry no status semantics it could get wrong.
+func crlExtensionKnown(id asn1.ObjectIdentifier) bool {
+	for _, k := range []asn1.ObjectIdentifier{oidIssuingDistributionPoint, oidDeltaCRLIndicator, oidFreshestCRL,
+		{2, 5, 29, 35}, {2, 5, 29, 20}, {1, 3, 6, 1, 5, 5, 7, 1, 1}} { // AKI, CRL number, AIA
+		if id.Equal(k) {
+			return true
+		}
+	}
+	return false
 }

@@ -46,6 +46,7 @@ type testMDS struct {
 	srv              *httptest.Server
 	blob             []byte
 	downloads        atomic.Int32
+	no               int // the BLOB number sign uses (default 7)
 }
 
 func newTestCert(t *testing.T, cn string, dns []string, ca bool, parent *x509.Certificate, parentKey *ecdsa.PrivateKey) (*x509.Certificate, *ecdsa.PrivateKey) {
@@ -88,7 +89,11 @@ func newTestMDS(t *testing.T, entries []mdsEntry, nextUpdate string) *testMDS {
 }
 
 func (m *testMDS) sign(t *testing.T, entries []mdsEntry, nextUpdate string) {
-	b, _ := json.Marshal(mdsBlob{LegalHeader: "test", No: 7, NextUpdate: nextUpdate, Entries: entries})
+	no := m.no
+	if no == 0 {
+		no = 7
+	}
+	b, _ := json.Marshal(mdsBlob{LegalHeader: "test", No: no, NextUpdate: nextUpdate, Entries: entries})
 	var claims M
 	json.Unmarshal(b, &claims)
 	x5c := []any{base64.StdEncoding.EncodeToString(m.leaf.Raw)}
@@ -175,6 +180,15 @@ func TestFIDOMetadataRejectsBadBlobs(t *testing.T) {
 		t.Errorf("stale cache not refreshed: %v", res["blob"])
 	}
 	wantStatus(t, res, "metadata BLOB current", "pass")
+
+	// A downloaded BLOB older than the cached one is a rollback.
+	m.no = 9
+	m.sign(t, mdsTestEntries(k), "2020-01-01")
+	os.WriteFile(path, m.blob, 0o600)
+	m.no = 8
+	m.sign(t, mdsTestEntries(k), future)
+	res = run(t, "fido.metadata", M{}, nil)
+	wantStatus(t, res, "metadata BLOB not rolled back", "fail")
 }
 
 func TestWebAuthnRegisterWithMetadata(t *testing.T) {

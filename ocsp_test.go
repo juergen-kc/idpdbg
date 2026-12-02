@@ -100,7 +100,15 @@ func (p *ocspPKI) responseE(mode string) ([]byte, error) {
 	now := time.Now().Truncate(time.Second)
 	tpl := ocsp.Response{Status: ocsp.Good, SerialNumber: p.leaf.SerialNumber, ThisUpdate: now.Add(-time.Minute), NextUpdate: now.Add(24 * time.Hour)}
 	signerCert, signerKey := p.ca, crypto.Signer(p.caKey)
+	idIssuer := p.ca
 	switch mode {
+	case "other-issuer": // signed by the CA, but the CertID names another CA
+		other, err := mkCertE(&x509.Certificate{SerialNumber: big.NewInt(9), Subject: pkix.Name{CommonName: "Other CA"}, NotBefore: now.Add(-time.Hour),
+			NotAfter: now.Add(24 * time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}, nil, &p.otherKey.PublicKey, p.otherKey)
+		if err != nil {
+			return nil, err
+		}
+		idIssuer = other
 	case "revoked":
 		tpl.Status, tpl.RevokedAt, tpl.RevocationReason = ocsp.Revoked, now.Add(-2*time.Hour), ocsp.KeyCompromise
 	case "unknown":
@@ -127,7 +135,7 @@ func (p *ocspPKI) responseE(mode string) ([]byte, error) {
 		tpl.Certificate = rc
 		signerCert, signerKey = rc, p.otherKey
 	}
-	return ocsp.CreateResponse(p.ca, signerCert, tpl, signerKey)
+	return ocsp.CreateResponse(idIssuer, signerCert, tpl, signerKey)
 }
 
 func (p *ocspPKI) serve(w http.ResponseWriter, r *http.Request) {
@@ -186,6 +194,7 @@ func TestOCSP(t *testing.T) {
 		"no-next":          {"OCSP nextUpdate", "warn"},
 		"long":             {"OCSP validity interval", "warn"},
 		"stranger":         {"OCSP response valid", "fail"},
+		"other-issuer":     {"OCSP answer is for this certificate's issuer (CertID)", "fail"},
 		"trylater":         {"OCSP response status", "fail"},
 		"http500":          {"OCSP responder answers", "fail"},
 		"delegated":        {"delegated responder authorized (id-kp-OCSPSigning)", "pass"},
@@ -194,7 +203,7 @@ func TestOCSP(t *testing.T) {
 		p.setMode(mode)
 		r := run(t, "pki.ocsp", M{"allow_private_urls": true, "cert": chain}, nil)
 		wantStatus(t, r, want[0], want[1])
-		if mode == "stale" && r["cert_status"] != "undetermined" {
+		if (mode == "stale" || mode == "other-issuer") && r["cert_status"] != "undetermined" {
 			t.Errorf("stale: a response past nextUpdate said %v", r["cert_status"])
 		}
 		if mode == "revoked" && (r["revocation_reason"] != "keyCompromise" || r["revoked_at"] == nil) {

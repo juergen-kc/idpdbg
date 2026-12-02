@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha1"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
@@ -391,6 +392,15 @@ func TestCMSSignVerifyAndDecrypt(t *testing.T) {
 		if _, err := cmsVerify(bad); err == nil {
 			t.Error("tampered content accepted")
 		}
+	}
+	// A second messageDigest (for other content) is refused, not resolved
+	// by picking one (RFC 5652 §11).
+	evil := sha256.Sum256([]byte("evil"))
+	dup := mustDER(cmsAttribute{oidAttrMsgDigest, asn1.RawValue{Class: asn1.ClassUniversal, Tag: asn1.TagSet, IsCompound: true, Bytes: mustDER(evil[:])}})
+	if sd3, err := cmsSignWith(oidPKINITAuthData, []byte("auth pack"), []*x509.Certificate{pki.clientCert}, pki.clientKey, [][]byte{dup}); err != nil {
+		t.Fatal(err)
+	} else if _, err := cmsVerify(sd3); err == nil || !strings.Contains(err.Error(), "more than once") {
+		t.Errorf("duplicate messageDigest: %v", err)
 	}
 	// ECDSA signers too.
 	if sd2, err := cmsSign(oidPKINITDHKeyData, []byte("dh"), []*x509.Certificate{pki.kdcCert}, pki.kdcKey); err != nil {

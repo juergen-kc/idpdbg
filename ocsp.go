@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"crypto"
 	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 	"time"
 
@@ -75,6 +78,13 @@ func checkOCSPResponse(cs *Checks, prefix string, raw []byte, cert, issuer *x509
 	}
 	out["response_status"] = "successful"
 	cs.add(prefix+"OCSP response signature", "pass", "verified with "+responderName(resp, issuer), "RFC 6960 §3.2")
+	// x/crypto/ocsp matches the answer by serial only: the CertID must also
+	// name this issuer, or it is about another CA's certificate.
+	if err := ocspCertIDMatches(raw, cert, issuer, resp.IssuerHash); err != nil {
+		cs.add(prefix+"OCSP answer is for this certificate's issuer (CertID)", "fail", err.Error(), "RFC 6960 §4.1.1, §3.2(1)")
+		out["cert_status"] = "undetermined"
+		return out
+	}
 
 	// A delegated responder must be issued by the CA for OCSP signing
 	// (x/crypto/ocsp checks the issuer's signature, not the purpose).
@@ -266,4 +276,76 @@ func init() {
 		},
 		Run: runOCSP,
 	})
+}
+
+// ocspCertIDMatches finds the SingleResponse for cert's serial and checks
+// that its CertID's issuerNameHash and issuerKeyHash are issuer's.
+func ocspCertIDMatches(raw []byte, cert, issuer *x509.Certificate, h crypto.Hash) error {
+	var resp struct {
+		Status asn1.Enumerated
+		Bytes  struct {
+			Type     asn1.ObjectIdentifier
+			Response []byte
+		} `asn1:"explicit,tag:0"`
+	}
+	if _, err := asn1.Unmarshal(raw, &resp); err != nil {
+		return err
+	}
+	var basic struct {
+		TBS  asn1.RawValue
+		Rest asn1.RawContent `asn1:"optional"`
+	}
+	if _, err := asn1.Unmarshal(resp.Bytes.Response, &basic); err != nil {
+		return err
+	}
+	// ResponseData: [0] version?, responderID, producedAt, responses, ...
+	rest := basic.TBS.Bytes
+	var responses asn1.RawValue
+	for len(rest) > 0 {
+		var v asn1.RawValue
+		var err error
+		if rest, err = asn1.Unmarshal(rest, &v); err != nil {
+			return err
+		}
+		if v.Class == asn1.ClassUniversal && v.Tag == asn1.TagSequence {
+			responses = v
+			break
+		}
+	}
+	if !h.Available() {
+		return fmt.Errorf("unsupported CertID hash %v", h)
+	}
+	var spki struct {
+		Alg pkix.AlgorithmIdentifier
+		PK  asn1.BitString
+	}
+	if _, err := asn1.Unmarshal(issuer.RawSubjectPublicKeyInfo, &spki); err != nil {
+		return err
+	}
+	sum := func(b []byte) []byte { x := h.New(); x.Write(b); return x.Sum(nil) }
+	wantName, wantKey := sum(issuer.RawSubject), sum(spki.PK.Bytes)
+	rest = responses.Bytes
+	for len(rest) > 0 {
+		var single struct {
+			CertID struct {
+				Alg      pkix.AlgorithmIdentifier
+				NameHash []byte
+				KeyHash  []byte
+				Serial   *big.Int
+			}
+			Rest asn1.RawContent `asn1:"optional"`
+		}
+		var err error
+		if rest, err = asn1.Unmarshal(rest, &single); err != nil {
+			return err
+		}
+		if single.CertID.Serial == nil || single.CertID.Serial.Cmp(cert.SerialNumber) != 0 {
+			continue
+		}
+		if !bytes.Equal(single.CertID.NameHash, wantName) || !bytes.Equal(single.CertID.KeyHash, wantKey) {
+			return fmt.Errorf("the answer for serial %X names another issuer (issuerNameHash/issuerKeyHash differ from %s)", cert.SerialNumber, issuer.Subject)
+		}
+		return nil
+	}
+	return fmt.Errorf("no answer for serial %X", cert.SerialNumber)
 }

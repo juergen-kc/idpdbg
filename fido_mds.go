@@ -183,11 +183,15 @@ func loadMDS(c *Ctx, cs *Checks, refresh bool) (*mdsBlob, M, error) {
 	now := time.Now()
 	path, _ := mdsCachePath()
 	var blob *mdsBlob
-	if !refresh && path != "" {
+	cachedNo := -1 // the newest verified BLOB number seen, against rollback
+	if path != "" {
 		if raw, err := os.ReadFile(path); err == nil {
-			if b, err := verifyMDSBlob(raw, now); err == nil && !b.stale(now) {
-				blob = b
-				info["source"] = "cache: " + path
+			if b, err := verifyMDSBlob(raw, now); err == nil {
+				cachedNo = b.No
+				if !refresh && !b.stale(now) {
+					blob = b
+					info["source"] = "cache: " + path
+				}
 			}
 		}
 	}
@@ -202,11 +206,23 @@ func loadMDS(c *Ctx, cs *Checks, refresh bool) (*mdsBlob, M, error) {
 			cs.add("metadata BLOB signature and chain", "fail", err.Error(), "FIDO MDS3 §3.2")
 			return nil, info, err
 		}
+		// MDS3 §3.1.8: a BLOB older than one already processed is a rollback.
+		if b.No < cachedNo {
+			err := fmt.Errorf("the downloaded BLOB is no. %d, older than the cached no. %d: a rollback to stale metadata", b.No, cachedNo)
+			cs.add("metadata BLOB not rolled back", "fail", err.Error(), "FIDO MDS3 §3.1.8")
+			return nil, info, err
+		}
+		for i := 0; i+1 < len(b.chain); i++ {
+			for _, r := range fetchCRLs(c, cs, "metadata signer "+b.chain[i].Subject.CommonName+": ", b.chain[i], b.chain[i+1], false, nil) {
+				if r["cert_status"] == "revoked" {
+					err := fmt.Errorf("the BLOB's signing certificate %s is revoked", b.chain[i].Subject)
+					cs.add("metadata BLOB signer not revoked", "fail", err.Error(), "FIDO MDS3 §3.2")
+					return nil, info, err
+				}
+			}
+		}
 		blob = b
 		info["source"] = fmt.Sprintf("downloaded from %s (%d bytes)", from, len(raw))
-		for i := 0; i+1 < len(b.chain); i++ {
-			fetchCRLs(c, cs, "metadata signer "+b.chain[i].Subject.CommonName+": ", b.chain[i], b.chain[i+1], false, nil)
-		}
 		if path != "" {
 			if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
 				tmp := path + ".tmp"

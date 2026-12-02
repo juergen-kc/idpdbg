@@ -121,6 +121,12 @@ func mustDER(v any) []byte {
 // cmsSign wraps content of type eContentType in a SignedData signed by key,
 // carrying the certificate chain, as a ContentInfo.
 func cmsSign(eContentType asn1.ObjectIdentifier, content []byte, chain []*x509.Certificate, key crypto.Signer) ([]byte, error) {
+	return cmsSignWith(eContentType, content, chain, key, nil)
+}
+
+// cmsSignWith signs with extra signed attributes (DER Attribute values),
+// which tests use to build malformed SignerInfos.
+func cmsSignWith(eContentType asn1.ObjectIdentifier, content []byte, chain []*x509.Certificate, key crypto.Signer, extra [][]byte) ([]byte, error) {
 	if len(chain) == 0 {
 		return nil, errors.New("no signing certificate")
 	}
@@ -128,7 +134,7 @@ func cmsSign(eContentType asn1.ObjectIdentifier, content []byte, chain []*x509.C
 	attr := func(t asn1.ObjectIdentifier, value []byte) []byte {
 		return mustDER(cmsAttribute{t, asn1.RawValue{Class: asn1.ClassUniversal, Tag: asn1.TagSet, IsCompound: true, Bytes: value}})
 	}
-	attrs := [][]byte{attr(oidAttrContentType, mustDER(eContentType)), attr(oidAttrMsgDigest, mustDER(digest[:]))}
+	attrs := append([][]byte{attr(oidAttrContentType, mustDER(eContentType)), attr(oidAttrMsgDigest, mustDER(digest[:]))}, extra...)
 	sort.Slice(attrs, func(i, j int) bool { return bytes.Compare(attrs[i], attrs[j]) < 0 }) // DER SET OF order
 	setBody := bytes.Join(attrs, nil)
 	// The signature covers the attributes as a DER SET OF.
@@ -312,16 +318,29 @@ func cmsVerify(der []byte) (*cmsVerified, error) {
 		var gotType asn1.ObjectIdentifier
 		var gotDigest []byte
 		rest := si.SignedAttrs.Bytes
+		seen := map[string]bool{}
 		for len(rest) > 0 {
 			var a cmsAttribute
 			if rest, err = asn1.Unmarshal(rest, &a); err != nil {
 				return nil, fmt.Errorf("signed attributes: %w", err)
 			}
+			// RFC 5652 §11.1, §11.2: one instance, with one value; a
+			// verifier must not pick one of several.
+			var extra []byte
 			switch {
-			case a.Type.Equal(oidAttrContentType):
-				_, err = asn1.Unmarshal(a.Values.Bytes, &gotType)
-			case a.Type.Equal(oidAttrMsgDigest):
-				_, err = asn1.Unmarshal(a.Values.Bytes, &gotDigest)
+			case a.Type.Equal(oidAttrContentType), a.Type.Equal(oidAttrMsgDigest):
+				if seen[a.Type.String()] {
+					return nil, fmt.Errorf("signed attribute %s appears more than once (RFC 5652 §11)", a.Type)
+				}
+				seen[a.Type.String()] = true
+				if a.Type.Equal(oidAttrContentType) {
+					extra, err = asn1.Unmarshal(a.Values.Bytes, &gotType)
+				} else {
+					extra, err = asn1.Unmarshal(a.Values.Bytes, &gotDigest)
+				}
+				if err == nil && len(extra) > 0 {
+					err = errors.New("more than one value (RFC 5652 §11)")
+				}
 			}
 			if err != nil {
 				return nil, fmt.Errorf("signed attribute %s: %w", a.Type, err)
