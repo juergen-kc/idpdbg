@@ -5,3 +5,4 @@ testdata/samba/run/
 testdata/mitkdc/run/
 testdata/spire/run/
 testdata/ssf/run/
+.DS_Store

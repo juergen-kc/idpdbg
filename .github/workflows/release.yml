@@ -11,7 +11,27 @@ permissions:
   contents: read
 
 jobs:
+  # Checks run without write access: a tag is only released when its
+  # commit vets, tests and has no known vulnerabilities.
+  check:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # Fail early when CHANGELOG.md has no notes for this tag.
+      - name: Release notes from CHANGELOG.md
+        run: scripts/release-notes.sh "$GITHUB_REF_NAME" > /dev/null
+      - run: go vet ./...
+      - run: go test -count=1 ./...
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+
   release:
+    needs: check
     runs-on: macos-latest
     permissions:
       contents: write     # create the release
@@ -19,14 +39,14 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-      # Fail before building when CHANGELOG.md has no notes for this tag.
+          cache: false
       - name: Release notes from CHANGELOG.md
         run: scripts/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
-      - run: go vet ./...
-      - run: go test -count=1 ./...
       - run: scripts/build-release.sh "$GITHUB_REF_NAME"
       # GitHub only stores attestations for public repositories (or private
       # ones owned by an organization on a paid plan).

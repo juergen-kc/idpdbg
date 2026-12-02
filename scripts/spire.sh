@@ -13,6 +13,9 @@
 set -eu
 
 VERSION="1.16.0"
+# Pinned by digest (the images of $VERSION), like the other interop images.
+SERVER_IMAGE="ghcr.io/spiffe/spire-server@sha256:ff546f4c62dafc479a0cd79eae9a7b6df2975754d75efd31706098e0d7548837"
+AGENT_IMAGE="ghcr.io/spiffe/spire-agent@sha256:ab3a8ce70435374cc5d84c81eabf0278dc046ddbc0a736d59694ba9e5975b1b6"
 SERVER="idpdbg-spire-server"
 AGENT="idpdbg-spire-agent"
 NET="idpdbg-spire"
@@ -35,7 +38,7 @@ docker run -d --name "$SERVER" --network "$NET" --user "$(id -u):$(id -g)" \
   -v "$PWD/testdata/spire/server.conf:/etc/spire/server.conf:ro" \
   $admin \
   --tmpfs "/run/spire/data:uid=$(id -u),gid=$(id -g)" \
-  "ghcr.io/spiffe/spire-server:$VERSION" -config /etc/spire/server.conf >/dev/null
+  "$SERVER_IMAGE" -config /etc/spire/server.conf >/dev/null
 
 server() { docker exec "$SERVER" /opt/spire/bin/spire-server "$@" -socketPath "$SOCK"; }
 
@@ -65,7 +68,7 @@ server bundle show -format pem >"$RUN/bundle.pem"
 token=$(server token generate -spiffeID spiffe://spire.test/agent/ci -ttl 600 | sed -n 's/^Token: //p')
 docker run -d --name "$AGENT" --network "$NET" \
   -v "$PWD/testdata/spire/agent.conf:/etc/spire/agent.conf:ro" \
-  "ghcr.io/spiffe/spire-agent:$VERSION" -config /etc/spire/agent.conf -joinToken "$token" >/dev/null
+  "$AGENT_IMAGE" -config /etc/spire/agent.conf -joinToken "$token" >/dev/null
 i=0
 until server agent list 2>/dev/null | grep -q 'spiffe://spire.test/spire/agent/join_token/'; do
   i=$((i + 1))
