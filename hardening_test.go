@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -196,5 +197,25 @@ func TestProfilePathNotEchoedOverMCP(t *testing.T) {
 	}
 	if _, _, _, err := prepareGuarded(findOp("oidc.client_credentials"), M{"profile": "p"}, true); err == nil || !strings.Contains(err.Error(), "secret-place") {
 		t.Errorf("CLI error should name the file: %v", err)
+	}
+}
+
+// A large body is returned whole, and only its traced start is scrubbed.
+func TestRecorderLargeBody(t *testing.T) {
+	big := strings.Repeat("y", 8<<20) + "s3cret-tail"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(big)) }))
+	defer srv.Close()
+	rec := newRecorder(&tls.Config{})
+	rec.addSecret("s3cret-tail")
+	res, err := (&http.Client{Transport: rec}).Get(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(res.Body)
+	if len(b) != len(big) {
+		t.Fatalf("the caller got %d of %d bytes", len(b), len(big))
+	}
+	if tr := rec.Items[0].ResponseBody; !strings.HasSuffix(tr, "…[truncated]") || len(tr) > traceBodyLimit+20 {
+		t.Errorf("trace body: %d bytes", len(tr))
 	}
 }

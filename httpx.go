@@ -59,6 +59,21 @@ type Recorder struct {
 
 var xmlPassword = regexp.MustCompile(`(<(?:[A-Za-z0-9_]+:)?Password\b[^>]*>)[^<]*(</)`)
 
+// traceBodyLimit is how much of a response body a trace keeps.
+const traceBodyLimit = 64 << 10
+
+// secretMargin is the longest any secret can be once encoded (JSON escapes
+// a byte as up to six characters).
+func (r *Recorder) secretMargin() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := 0
+	for _, s := range r.secrets {
+		n = max(n, 6*len(s))
+	}
+	return n
+}
+
 // addSecret records values never to appear in a recorded exchange; safe
 // to call while requests are in flight.
 func (r *Recorder) addSecret(vs ...string) {
@@ -352,8 +367,14 @@ func (r *Recorder) RoundTrip(req *http.Request) (*http.Response, error) {
 		for k, v := range ex.ResponseHeaders {
 			ex.ResponseHeaders[k] = r.scrub(v)
 		}
-		// Scrub before cutting, so no secret straddles the cut.
-		ex.ResponseBody = r.scrub(string(b))
+		// The trace keeps the first 64 KiB. Scrub only that, plus a margin
+		// as long as the longest encoded secret so none straddles the cut,
+		// never the whole (up to 256 MiB) body.
+		window := b
+		if lim := traceBodyLimit + r.secretMargin(); len(window) > lim {
+			window = window[:lim]
+		}
+		ex.ResponseBody = r.scrub(string(window))
 		if r.withholdResponses {
 			// Only the shape: any header value (Location, cookies, custom
 			// token headers) or the body may hold a session.
@@ -368,8 +389,11 @@ func (r *Recorder) RoundTrip(req *http.Request) (*http.Response, error) {
 				ex.ResponseBody = "[withheld over MCP: answer to a real security key's response]"
 			}
 		}
-		if len(ex.ResponseBody) > 64<<10 {
-			ex.ResponseBody = ex.ResponseBody[:64<<10] + "…[truncated]"
+		if len(b) > traceBodyLimit || len(ex.ResponseBody) > traceBodyLimit {
+			if len(ex.ResponseBody) > traceBodyLimit {
+				ex.ResponseBody = ex.ResponseBody[:traceBodyLimit]
+			}
+			ex.ResponseBody += "…[truncated]"
 		}
 	}
 	ex.URL, ex.RequestBody, ex.ResponseBody, ex.Error = r.scrub(ex.URL), r.scrub(ex.RequestBody), r.scrub(ex.ResponseBody), r.scrub(ex.Error)
