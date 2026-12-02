@@ -14,6 +14,51 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Security
+- Hardening from a security review (no critical or high findings):
+  - Traces scrub secrets by offset at the 64 KiB cut, in response headers
+    and errors too, and in JSON-escaped form; DPoP proofs are redacted.
+    Terminal output drops control characters.
+  - Over MCP, more inputs come only from the call: decrypting keytabs, the
+    PIN for `fido.credentials`, a non-default SPIRE admin socket (else a
+    profile), and a TCP Workload API address (else `unix://`). List-valued
+    parameters are checked element by element against stored-secret
+    destinations, and `tls_key` counts as a credential.
+  - Logout, token refresh and exchange, `gnap.grant`, `ssf.transmit` and
+    artifact resolution are annotated as not read-only.
+  - Loopback listeners answer only localhost Host headers (DNS rebinding).
+  - A non-public host the caller names lets server-supplied URLs reach that
+    host (and loopback), no longer the whole private network; caller-named
+    hosts resolve once per operation.
+  - gokrb5's KDC exchanges are capped at 1 MiB per reply through a local
+    relay, and PACs are bounds-checked before parsing. MCP messages are
+    capped at 64 MiB, TLV and CMS nesting at 32 levels, and background
+    goroutines recover from panics.
+  - The release workflow tests and runs govulncheck in an unprivileged job
+    before releasing; SPIRE interop images are pinned by digest.
+
+### Changed
+- JOSE: ES algorithms require their curve; a JWK's `use`, `key_ops` and
+  `alg` are honoured; a `crit` header is rejected; a fetched JWKS's `oct`
+  keys are never used; metadata that names another issuer supplies no keys
+  or endpoints; keys looked up from a token's own `iss` are a fail, not a
+  warn; a JWT-SVID with a disallowed alg is not verified further.
+- PKI: a CRL with an unrecognized critical extension, or a direct CRL from
+  another issuer name, decides nothing; an OCSP answer's CertID must name
+  the issuer; an MDS BLOB older than the cached one, or with a revoked
+  signer, is refused; duplicate CMS `contentType`/`messageDigest`
+  attributes are rejected.
+- SAML: a signature from a trusted certificate outside its validity period
+  is a warn, not a pass. IdP-initiated logout refuses replayed request IDs,
+  notes a missing NotOnOrAfter, and never signs an answer to a request
+  whose signature did not verify.
+- Kerberos FAST: an unreadable PA-FX-ERROR is a fail, and anonymous-PKINIT
+  armor warns when the KDC's certificate does not name the realm's KDC or
+  its DH reply does not bind the request.
+- `card.piv_generate` refuses a slot holding a key without a certificate
+  (where the card supports GET METADATA) unless `overwrite` is set.
+- Origins are compared in serialized form (case, default port).
+
 ## [0.45.0] - 2026-12-02
 
 ### Added

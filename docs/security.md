@@ -146,3 +146,22 @@ explicitly is always used as given.
   token request still contains the issued tokens, except over MCP while a
   stored credential is in use: then response bodies and credential-bearing
   response headers are withheld (see below).
+
+## Accepted by design
+
+Notes from the security review that were weighed and left as they are:
+
+- Over MCP, an SSF receiver that holds the bearer token may name any
+  loopback address and port as its push endpoint. That is what a local
+  receiver under test needs, and it never leaves the machine. A
+  `*.localhost` name is not accepted, because the resolver need not answer
+  it with a loopback address.
+- A stored `mtls_key` is offered as a TLS client certificate to every host
+  idpdbg connects to in that run. Only the certificate is presented; the
+  key never leaves the process.
+- CBC-encrypted SAML assertions are decrypted without authentication. They
+  are flagged with a warning, and the signature-coverage rule already
+  requires the response or the decrypted assertion to be signed.
+- MCP results are not scrubbed of every secret the run used, as traces
+  are: some operations return key material on purpose (`spire.mint`'s
+  `key_pem`, for example), and blanket scrubbing would remove it.
