@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-02
+
 ### Added
 - `xacml evaluate` evaluates AttributeSelector (XACML 3.0 §5.30) over the
   request's Content, in XML requests and the JSON Profile: an XPath subset
@@ -1045,7 +1047,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.44.0...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.45.0...HEAD
+[0.45.0]: https://github.com/juergen-kc/idpdbg/compare/v0.44.0...v0.45.0
 [0.44.0]: https://github.com/juergen-kc/idpdbg/compare/v0.43.0...v0.44.0
 [0.43.0]: https://github.com/juergen-kc/idpdbg/compare/v0.42.0...v0.43.0
 [0.42.0]: https://github.com/juergen-kc/idpdbg/compare/v0.41.0...v0.42.0
