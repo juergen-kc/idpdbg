@@ -162,7 +162,13 @@ func TestSPIFFE(t *testing.T) {
 		workload.RegisterSpiffeWorkloadAPIServer(gs, &fakeWorkloadAPI{f: f, id: wl, t: t})
 		go gs.Serve(l)
 		defer gs.Stop()
-		res := run(t, "spiffe.fetch", M{"socket": socket, "audience": "payments", "timeout": 5}, nil)
+		args := M{"socket": socket, "audience": "payments", "timeout": 5}
+		if !strings.HasPrefix(socket, "unix://") {
+			// Over MCP a TCP Workload API address comes only from a profile.
+			delete(args, "socket")
+			args = merge(args, socketProfile(t, socket))
+		}
+		res := run(t, "spiffe.fetch", args, nil)
 		noFailures(t, res)
 		for _, n := range []string{"X.509 context fetched", "SVID 1: chain verifies against the trust bundle", "JWT-SVID fetched", "signature"} {
 			wantStatus(t, res, n, "pass")

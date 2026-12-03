@@ -131,7 +131,8 @@ func TestSPIREInterop(t *testing.T) {
 		if _, err := os.Stat(sock); err != nil {
 			t.Skip("no admin socket here (Docker Desktop cannot share it)")
 		}
-		res := kcRun(t, "spire.info", M{"socket": sock}, nil)
+		// Over MCP an admin socket other than the default comes from a profile.
+		res := kcRun(t, "spire.info", socketProfile(t, sock), nil)
 		kcClean(t, res)
 		kcWant(t, res, "server SVID is spiffe://spire.test/spire/server", "pass")
 		kcWant(t, res, "server is serving", "pass")
