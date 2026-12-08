@@ -141,7 +141,15 @@ func TestSAMLIdPInitiatedLogout(t *testing.T) {
 		"other-session":     {"LogoutRequest names the expected session", "fail"},
 	} {
 		t.Run(m, func(t *testing.T) {
-			res := run(t, "saml.idp_logout", args(setup(m), nil), followURL(t, nil))
+			// Wait for the browser to finish, so its answer neither lands
+			// after the next subtest resets got nor is missed here.
+			landed := make(chan string, 1)
+			res := run(t, "saml.idp_logout", args(setup(m), nil), followURL(t, func(body string) { landed <- body }))
+			select {
+			case <-landed:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the browser never finished")
+			}
 			wantStatus(t, res, want[0], want[1])
 			if m == "unsigned" {
 				// No SP signature on an answer to an unauthenticated request.
