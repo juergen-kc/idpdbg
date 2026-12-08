@@ -280,6 +280,22 @@ func TestKeycloakInterop(t *testing.T) {
 		kcClean(t, kcRun(t, "jwks.fetch", M{"issuer": kcIssuer()}, nil))
 	})
 
+	t.Run("pqc assess: OIDC and SAML", func(t *testing.T) {
+		res := kcRun(t, "pqc.assess", M{"issuer": kcIssuer(), "metadata": kcIssuer() + "/protocol/saml/descriptor", "cbom": true}, nil)
+		// The CI Keycloak serves plain http, and its default keys are
+		// classical: RSA and EC signing keys, an RSA-OAEP encryption key.
+		kcWant(t, res, "TLS "+strings.TrimPrefix(strings.TrimPrefix(kcBase(), "http://"), "https://")+": transport", "fail")
+		kcWant(t, res, "id_token_signing_alg_values_supported", "info")
+		kcWant(t, res, "id_token_encryption_alg_values_supported", "warn")
+		kcWant(t, res, "JWKS signing keys", "info")
+		kcWant(t, res, "JWKS encryption keys", "warn")
+		kcWant(t, res, "metadata signing keys", "info")
+		kcWant(t, res, "PQC readiness", "warn")
+		if n := len(res["cbom"].(M)["components"].([]M)); n < 5 {
+			t.Errorf("CBOM has %d components", n)
+		}
+	})
+
 	var idToken string
 	t.Run("oidc login: code + PKCE, client secret", func(t *testing.T) {
 		res := kcRun(t, "oidc.login", web(browserArgs, M{"scope": "openid profile email"}), newKCBrowser(t))

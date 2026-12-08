@@ -1,0 +1,236 @@
+package main
+
+import (
+	"crypto/mldsa"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/tls"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// pqcIdP is an OpenID provider over TLS whose discovery document and JWKS
+// say what the test wants, served with the given key exchange groups and
+// certificate (nil: httptest's RSA one).
+func pqcIdP(t *testing.T, groups []tls.CurveID, cert *tls.Certificate, meta M, keys []M) *httptest.Server {
+	t.Helper()
+	var srv *httptest.Server
+	srv = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			m := M{"issuer": srv.URL, "authorization_endpoint": srv.URL + "/authorize", "token_endpoint": srv.URL + "/token", "jwks_uri": srv.URL + "/jwks"}
+			for k, v := range meta {
+				m[k] = v
+			}
+			json.NewEncoder(w).Encode(m)
+		case "/jwks":
+			json.NewEncoder(w).Encode(M{"keys": keys})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	srv.TLS = &tls.Config{CurvePreferences: groups}
+	if cert != nil {
+		srv.TLS.Certificates = []tls.Certificate{*cert}
+	}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func pqcRSAJWK(t *testing.T, use string) M {
+	k, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, _ := publicJWK(&k.PublicKey)
+	j["kid"], j["use"] = "rsa-"+use, use
+	return j
+}
+
+func TestPQCAssess(t *testing.T) {
+	mk, _ := mldsa.GenerateKey(mldsa.MLDSA65())
+	pqJWK, _ := publicJWK(mk.Public())
+	pqJWK["kid"], pqJWK["use"] = "pq-1", "sig"
+
+	t.Run("hybrid key exchange, ML-DSA offered next to RS256", func(t *testing.T) {
+		srv := pqcIdP(t, nil, nil, M{"id_token_signing_alg_values_supported": []string{"RS256", "ML-DSA-65"}},
+			[]M{pqcRSAJWK(t, "sig"), pqJWK})
+		res := run(t, "pqc.assess", M{"issuer": srv.URL, "insecure": true, "cbom": true}, nil)
+		noFailures(t, res)
+		wantStatus(t, res, "TLS "+strings.TrimPrefix(srv.URL, "https://")+": key exchange", "pass")
+		wantStatus(t, res, "id_token_signing_alg_values_supported", "pass")
+		wantStatus(t, res, "JWKS signing keys", "pass")
+		wantStatus(t, res, "TLS certificates", "info") // httptest's RSA certificate
+		wantStatus(t, res, "PQC readiness", "info")
+		if v := str(res["summary"].(M)["verdict"]); !strings.HasPrefix(v, "partly ready") {
+			t.Errorf("verdict: %s", v)
+		}
+		// Every endpoint is on the one origin: one handshake set.
+		if n := len(res["tls"].([]M)); n != 1 {
+			t.Errorf("%d TLS entries, want 1: %v", n, res["tls"])
+		}
+
+		bom := res["cbom"].(M)
+		if bom["bomFormat"] != "CycloneDX" || bom["specVersion"] != "1.7" || !strings.HasPrefix(str(bom["serialNumber"]), "urn:uuid:") {
+			t.Fatalf("CBOM header: %v", bom)
+		}
+		var mlDSA, rs256, tlsProto M
+		for _, comp := range bom["components"].([]M) {
+			if comp["type"] != "cryptographic-asset" {
+				t.Errorf("component type %v", comp["type"])
+			}
+			cp := comp["cryptoProperties"].(M)
+			switch {
+			case comp["name"] == "ML-DSA-65" && cp["assetType"] == "algorithm":
+				mlDSA = cp["algorithmProperties"].(M)
+			case comp["name"] == "RS256":
+				rs256 = cp["algorithmProperties"].(M)
+			case cp["assetType"] == "protocol":
+				tlsProto = cp["protocolProperties"].(M)
+			}
+		}
+		if mlDSA == nil || mlDSA["primitive"] != "signature" || mlDSA["nistQuantumSecurityLevel"] != 3 || mlDSA["parameterSetIdentifier"] != "65" {
+			t.Errorf("ML-DSA-65 asset: %v", mlDSA)
+		}
+		if rs256 == nil || rs256["nistQuantumSecurityLevel"] != 0 {
+			t.Errorf("RS256 asset: %v", rs256)
+		}
+		if tlsProto == nil || tlsProto["type"] != "tls" || tlsProto["version"] != "1.3" {
+			t.Errorf("TLS asset: %v", tlsProto)
+		}
+		// The CBOM is valid JSON as a whole.
+		if _, err := json.Marshal(bom); err != nil {
+			t.Error(err)
+		}
+	})
+
+	t.Run("classical only, with RSA encryption: exposed now", func(t *testing.T) {
+		srv := pqcIdP(t, []tls.CurveID{tls.X25519}, nil, M{"id_token_signing_alg_values_supported": []string{"RS256", "ES256"},
+			"id_token_encryption_alg_values_supported": []string{"RSA-OAEP-256", "ECDH-ES+A256KW"}}, []M{pqcRSAJWK(t, "sig"), pqcRSAJWK(t, "enc")})
+		res := run(t, "pqc.assess", M{"issuer": srv.URL, "insecure": true}, nil)
+		host := strings.TrimPrefix(srv.URL, "https://")
+		wantStatus(t, res, "TLS "+host+": key exchange", "warn")
+		if c := checkOf(res, "TLS "+host+": key exchange"); !strings.Contains(c.Detail, "no ML-KEM group") {
+			t.Errorf("key exchange: %s", c.Detail)
+		}
+		wantStatus(t, res, "id_token_signing_alg_values_supported", "info")
+		wantStatus(t, res, "id_token_encryption_alg_values_supported", "warn")
+		wantStatus(t, res, "JWKS encryption keys", "warn")
+		wantStatus(t, res, "PQC readiness", "warn")
+		if res["tls"].([]M)[0]["post_quantum_key_exchange_supported"] != false {
+			t.Errorf("tls: %v", res["tls"])
+		}
+	})
+
+	t.Run("supports ML-KEM but prefers a classical group", func(t *testing.T) {
+		// A server that picks X25519 whenever the client offers it.
+		srv := pqcIdP(t, nil, nil, nil, []M{pqcRSAJWK(t, "sig")})
+		base := srv.TLS.Clone()
+		srv.TLS.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+			cfg := base.Clone()
+			if slices.Contains(hello.SupportedCurves, tls.X25519) {
+				cfg.CurvePreferences = []tls.CurveID{tls.X25519}
+			}
+			return cfg, nil
+		}
+		res := run(t, "pqc.assess", M{"issuer": srv.URL, "insecure": true}, nil)
+		c := checkOf(res, ": key exchange")
+		if c == nil || c.Status != "warn" || !strings.Contains(c.Detail, "though it supports X25519MLKEM768") {
+			t.Errorf("key exchange: %+v", c)
+		}
+	})
+
+	t.Run("ML-DSA certificate chain", func(t *testing.T) {
+		ca := run(t, "pki.ca", M{"levels": 2, "ca_key_type": "ml-dsa-87", "key_type": "ml-dsa-65", "dns_names": "localhost", "ip_addresses": "127.0.0.1"}, nil)
+		leaf := ca["leaf"].(M)
+		pair, err := tls.X509KeyPair([]byte(str(leaf["chain_pem"])), []byte(str(leaf["key_pem"])))
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := pqcIdP(t, nil, &pair, M{"id_token_signing_alg_values_supported": []string{"ML-DSA-65"}}, []M{pqJWK})
+		res := run(t, "pqc.assess", M{"issuer": srv.URL, "insecure": true}, nil)
+		noFailures(t, res)
+		wantStatus(t, res, "TLS certificates", "pass")
+		wantStatus(t, res, "id_token_signing_alg_values_supported", "pass")
+		wantStatus(t, res, "PQC readiness", "pass")
+	})
+
+	t.Run("SAML metadata", func(t *testing.T) {
+		_, cert, _, _ := selfSigned(t)
+		b64 := base64.StdEncoding.EncodeToString(cert.Raw)
+		srv := pqcIdP(t, nil, nil, nil, nil)
+		meta := `<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:alg="urn:oasis:names:tc:SAML:metadata:algsupport" entityID="https://idp.example">` +
+			`<md:Extensions><alg:SigningMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/></md:Extensions>` +
+			`<md:IDPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">` +
+			`<md:KeyDescriptor use="signing"><ds:KeyInfo><ds:X509Data><ds:X509Certificate>` + b64 + `</ds:X509Certificate></ds:X509Data></ds:KeyInfo></md:KeyDescriptor>` +
+			`<md:KeyDescriptor use="encryption"><ds:KeyInfo><ds:X509Data><ds:X509Certificate>` + b64 + `</ds:X509Certificate></ds:X509Data></ds:KeyInfo>` +
+			`<md:EncryptionMethod Algorithm="http://www.w3.org/2009/xmlenc11#rsa-oaep"/></md:KeyDescriptor>` +
+			`<md:SingleSignOnService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="http://idp.example/sso"/>` +
+			`<md:SingleLogoutService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="` + srv.URL + `/slo"/>` +
+			`</md:IDPSSODescriptor></md:EntityDescriptor>`
+		res := run(t, "pqc.assess", M{"metadata": meta, "cbom": true}, nil)
+		wantStatus(t, res, "metadata signing keys", "info")
+		wantStatus(t, res, "metadata encryption keys", "warn")
+		wantStatus(t, res, "TLS idp.example: transport", "fail") // plain http
+		// An endpoint from a document the caller passed inline may only
+		// reach public addresses.
+		host := strings.TrimPrefix(srv.URL, "https://")
+		if c := checkOf(res, "TLS "+host+": handshake"); c == nil || !strings.Contains(c.Detail, "non-public address") {
+			t.Errorf("loopback endpoint from inline metadata: %+v", c)
+		}
+		md := res["metadata"].(M)
+		if md["entity_id"] != "https://idp.example" || len(md["signing_keys"].([]M)) != 1 || len(md["encryption_keys"].([]M)) != 1 {
+			t.Errorf("metadata: %v", md)
+		}
+		found := map[string]bool{}
+		for _, comp := range res["cbom"].(M)["components"].([]M) {
+			found[str(comp["name"])] = true
+		}
+		for _, n := range []string{"http://www.w3.org/2001/04/xmldsig-more#rsa-sha256", "http://www.w3.org/2009/xmlenc11#rsa-oaep"} {
+			if !found[n] {
+				t.Errorf("CBOM lacks %s: %v", n, found)
+			}
+		}
+	})
+
+	t.Run("hosts", func(t *testing.T) {
+		srv := pqcIdP(t, nil, nil, nil, nil)
+		res := run(t, "pqc.assess", M{"hosts": []string{strings.TrimPrefix(srv.URL, "https://")}}, nil)
+		noFailures(t, res)
+		wantStatus(t, res, ": key exchange", "pass")
+	})
+
+	t.Run("nothing to assess", func(t *testing.T) {
+		if _, err := tryOp(t, "pqc.assess", M{}); err == nil {
+			t.Error("ran without a target")
+		}
+	})
+}
+
+func TestPQCClassify(t *testing.T) {
+	for alg, want := range map[string]string{"RS256": qsClassical, "PS384": qsClassical, "ES256": qsClassical, "EdDSA": qsClassical, "Ed25519": qsClassical,
+		"HS256": qsSymmetric, "ML-DSA-44": qsPQ, "ML-DSA-87": qsPQ, "none": qsUnknown} {
+		if got := joseSigAlg(alg); got != want {
+			t.Errorf("JWS %s: %s, want %s", alg, got, want)
+		}
+	}
+	for alg, want := range map[string]string{"RSA-OAEP-256": qsClassical, "RSA1_5": qsClassical, "ECDH-ES": qsClassical, "ECDH-ES+A128KW": qsClassical,
+		"A256KW": qsSymmetric, "A128GCMKW": qsSymmetric, "dir": qsSymmetric, "PBES2-HS256+A128KW": qsSymmetric} {
+		if got := joseKeyMgmt(alg); got != want {
+			t.Errorf("JWE %s: %s, want %s", alg, got, want)
+		}
+	}
+	for uri, want := range map[string]string{"http://www.w3.org/2001/04/xmldsig-more#rsa-sha256": qsClassical, "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256": qsClassical,
+		"http://www.w3.org/2009/xmlenc11#rsa-oaep": qsClassical, "http://www.w3.org/2001/04/xmlenc#aes256-cbc": qsSymmetric, "http://www.w3.org/2001/04/xmlenc#sha256": qsSymmetric} {
+		if got := xmlAlgQuantum(uri); got != want {
+			t.Errorf("XML %s: %s, want %s", uri, got, want)
+		}
+	}
+}

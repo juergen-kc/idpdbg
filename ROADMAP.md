@@ -28,7 +28,19 @@ management, the SPIRE Server API, OpenPGP card signing and decryption, and
 FIDO security keys on NFC readers. The [CHANGELOG](CHANGELOG.md) has the
 details.
 
-There is no phase 3 yet: what comes next depends on what people need.
+## Phase 3: post-quantum readiness
+
+Post-quantum cryptography across the identity stack, as the standards
+settle. Done: `pqc assess` (TLS, OAuth and OIDC metadata, JWKS, SAML and
+WS-Federation metadata, CycloneDX CBOM). Next, in this order:
+
+- JWE with ML-KEM: the HPKE suites of draft-ietf-jose-hpke-pq-pqt in
+  `jwe encrypt` and `jwe decrypt` (Go's standard library has the KEMs)
+- ML-DSA token signing against a real IdP, once Keycloak ships it
+  (planned for Keycloak 27)
+- XML Signature with ML-DSA for SAML, once the URIs are registered
+- PKINIT with ML-KEM (draft-bokovoy-kitten-pkinit-pqc), once a KDC
+  implements it
 
 ## On request
 

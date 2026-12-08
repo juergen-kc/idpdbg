@@ -14,6 +14,20 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Added
+- `pqc assess`: how ready an identity system is for post-quantum
+  cryptography, from what it publishes. TLS key exchange and certificates
+  on every endpoint its discovery document or SAML / WS-Federation metadata
+  names (a second handshake tells "no ML-KEM" from "prefers classical"),
+  the signing and encryption algorithms it advertises, its JWKS keys, and
+  metadata certificates and algorithms. Findings are sorted by urgency:
+  what can be recorded now and decrypted later is a warning, classical
+  signatures are listed against the NIST IR 8547 deadlines. Recognises
+  ML-DSA in JOSE (RFC 9964), composite ML-DSA, SLH-DSA, the HPKE ML-KEM
+  suites for JWE and the proposed XML Signature URIs. `cbom` adds a
+  CycloneDX 1.7 cryptographic bill of materials. New guide:
+  [Assess post-quantum readiness](docs/howto/pqc-readiness.md).
+
 ## [0.46.0] - 2026-12-08
 
 ### Security

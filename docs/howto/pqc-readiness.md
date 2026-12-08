@@ -1,0 +1,100 @@
+# Assess an identity system's post-quantum readiness
+
+A large enough quantum computer breaks RSA and elliptic-curve cryptography,
+which nearly every identity system relies on today. NIST IR 8547 (final,
+October 2026) deprecates those algorithms after 2030 and disallows them
+after 2035, for signatures and key establishment alike. `pqc assess` shows
+how far an identity provider is from that, using only what it publishes:
+no credentials, no sign-in.
+
+```bash
+idpdbg pqc assess --issuer https://idp.example.com
+idpdbg pqc assess --metadata https://idp.example.com/saml/metadata
+idpdbg pqc assess --issuer https://idp.example.com --hosts ldaps://dc1.example.com,https://scim.example.com --cbom
+```
+
+## What is urgent and what can wait
+
+Not every classical algorithm is equally urgent. The findings are sorted by
+what an attacker can do **today**:
+
+| Status | What | Why |
+|---|---|---|
+| `warn` | TLS without an ML-KEM key exchange; tokens or assertions encrypted with RSA or ECDH | Traffic and ciphertext recorded now can be decrypted once the computer exists ("harvest now, decrypt later"). |
+| `info` | Classical certificates and token or assertion signatures | Forging a signature needs the computer at the time of the forgery. These must move before the deadlines, not today. |
+| `pass` | ML-KEM key exchange (hybrid or pure), ML-DSA certificates and signing keys, ML-KEM token encryption | Already post-quantum. |
+| `fail` | An endpoint on plain http | Readable today, quantum computer or not. |
+
+A final `PQC readiness` check sums it up: *not ready* (something is exposed
+now), *partly ready* (confidentiality is post-quantum, authentication is
+not yet) or *ready*.
+
+Example, against Google's OpenID provider:
+
+```text
+info  id_token_signing_alg_values_supported   classical only (RS256): no ML-DSA yet; signatures need to move before the deadlines
+info  JWKS signing keys                       2 classical key(s), no ML-DSA key: tokens are signed classically
+pass  TLS accounts.google.com: key exchange   X25519MLKEM768: traffic recorded today stays confidential
+pass  TLS oauth2.googleapis.com: key exchange X25519MLKEM768: traffic recorded today stays confidential
+info  TLS certificates                        authentication is classical (accounts.google.com: ECDSA P-256 key, ECDSA-SHA256 signature; …)
+info  PQC readiness                           partly ready: confidentiality is post-quantum; authentication (certificates, token and assertion signatures) is still classical
+```
+
+## What it looks at
+
+- **TLS on every endpoint** the discovery document or metadata names
+  (authorization, token, UserInfo, JWKS, introspection, logout, SAML single
+  sign-on and logout, WS-Federation), one handshake per origin, plus any
+  `--hosts` you add (LDAPS, LDAP with StartTLS, SCIM, an admin console).
+  idpdbg offers the hybrid groups first, as browsers do (X25519MLKEM768,
+  SecP256r1MLKEM768, SecP384r1MLKEM1024; RFC 10024). When the server picks
+  a classical group anyway, a second handshake offering only ML-KEM groups
+  tells *doesn't support it* from *supports it but prefers classical*.
+- **OAuth and OpenID Connect metadata**: every `*_signing_alg_values_supported`
+  list (ML-DSA-44/65/87 from RFC 9964, the composite ML-DSA algorithms of
+  draft-ietf-jose-pq-composite-sigs, SLH-DSA) and every
+  `*_encryption_alg_values_supported` list (RSA and ECDH-ES are exposed; the
+  HPKE suites with ML-KEM, HPKE-8 to HPKE-13 of draft-ietf-jose-hpke-pq-pqt,
+  and direct ML-KEM are not).
+- **The JWKS**: each key's type and size, signing and encryption keys
+  separately. When the set has ML-DSA (`kty` `AKP`) keys, it notes that
+  relying parties whose JWT library rejects a whole set with an unknown key
+  type break on it.
+- **SAML and WS-Federation metadata**: signing and encryption certificates,
+  `EncryptionMethod` and the algorithm-support extension's `SigningMethod`.
+  XML Signature has no registered post-quantum algorithm yet;
+  draft-eastlake-rfc9231bis-xmlsec-uris proposes them, and idpdbg recognises
+  its names.
+
+The handshakes are only inspected; nothing is sent over them, and whether a
+chain verifies is `tls probe`'s job. Endpoints taken from a server's
+document are held to public addresses like every other server-supplied URL
+([security model](../security.md)).
+
+## A cryptographic bill of materials
+
+`--cbom` adds a CycloneDX 1.7 CBOM: every algorithm, certificate, published
+key and TLS connection found, as `cryptographic-asset` components with
+their NIST quantum security level (0 for what Shor's algorithm breaks).
+Compliance and inventory tools read that format directly:
+
+```bash
+idpdbg pqc assess --issuer https://idp.example.com --cbom | jq .cbom > idp.cbom.json
+```
+
+## Deadlines it measures against
+
+| Source | What | When |
+|---|---|---|
+| NIST IR 8547 | Quantum-vulnerable signatures and key establishment | Deprecated after 2030, disallowed after 2035 |
+| CNSA 2.0 (NSA) | Web browsers, servers and cloud services in US national security systems | Support and prefer by 2025, exclusively by 2033 |
+| EU coordinated roadmap | Start; high-risk use cases; as many systems as feasible | End of 2026; end of 2030; 2035 |
+
+## Not covered
+
+- **Kerberos**: AES-256 tickets are fine against a quantum computer, but
+  PKINIT's Diffie-Hellman exchange is not. ML-KEM for PKINIT is still a
+  draft (draft-bokovoy-kitten-pkinit-pqc); `krb pkinit` shows which key
+  exchange a KDC uses today.
+- Anything that needs a sign-in: which algorithm an actual ID token or
+  assertion was signed with is shown by `oidc login` and `saml login`.

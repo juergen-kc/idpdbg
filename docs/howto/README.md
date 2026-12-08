@@ -11,6 +11,7 @@ Task-based walkthroughs. For every parameter of every operation, see the
 | [Test a SCIM server](scim-provisioning.md) | You build or integrate a SCIM 2.0 endpoint and want to know it behaves |
 | [Kerberos against Active Directory](kerberos-active-directory.md) | TGTs, service tickets and PACs, constrained and resource-based delegation, FAST, PKINIT with a certificate or a YubiKey |
 | [LDAP and passwords on Active Directory](ldap-active-directory.md) | LDAPS and StartTLS, reading AD attributes, changing and resetting passwords |
+| [Assess post-quantum readiness](pqc-readiness.md) | You need to know what in an identity system a quantum computer would break, what is exposed today, and an inventory (CBOM) of its cryptography |
 | [Use idpdbg from Claude and other MCP clients](mcp-clients.md) | Let an assistant run the same checks, with secrets kept out of the conversation |
 
 ## Reading the results

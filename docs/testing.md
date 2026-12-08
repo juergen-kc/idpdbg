@@ -37,7 +37,9 @@ is in [development.md](development.md#interop-tests).
   - dynamic registration with read and delete, and RP-initiated logout;
   - the RFC 9700 probes and strict mode;
   - a FAPI 2.0 client (Keycloak's FAPI 2.0 DPoP client policy) with `--fapi`
-    and its probes.
+    and its probes;
+  - `pqc assess` of its discovery document, JWKS and SAML metadata, with
+    a CBOM.
 
   The SAML side covers metadata, SP-initiated login and Single Logout,
   both plain and with signed requests and encrypted assertions, and

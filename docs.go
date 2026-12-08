@@ -30,6 +30,7 @@ var groups = []struct {
 	{"spnego", "SPNEGO (HTTP Negotiate)", nil},
 	{"pki", "X.509 certificates, OCSP and CRLs", []string{"decode", "verify", "ca", "issue", "ocsp", "crl"}},
 	{"tls", "TLS servers", nil},
+	{"pqc", "Post-quantum readiness", nil},
 	{"webauthn", "WebAuthn and passkeys", nil},
 	{"fido", "FIDO security keys", nil},
 	{"card", "Smart cards, PIV and OpenPGP tokens", []string{"read", "apdu", "piv", "openpgp"}},

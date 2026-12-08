@@ -21,6 +21,7 @@ Every operation runs as `idpdbg <group> <operation> [--param value ...]` and as 
 | [spnego](spnego.md) — SPNEGO (HTTP Negotiate) | [`http`](spnego.md#spnego-http) |
 | [pki](pki.md) — X.509 certificates, OCSP and CRLs | [`decode`](pki.md#pki-decode), [`verify`](pki.md#pki-verify), [`ca`](pki.md#pki-ca), [`issue`](pki.md#pki-issue), [`ocsp`](pki.md#pki-ocsp), [`crl`](pki.md#pki-crl) |
 | [tls](tls.md) — TLS servers | [`probe`](tls.md#tls-probe) |
+| [pqc](pqc.md) — Post-quantum readiness | [`assess`](pqc.md#pqc-assess) |
 | [webauthn](webauthn.md) — WebAuthn and passkeys | [`decode`](webauthn.md#webauthn-decode), [`register`](webauthn.md#webauthn-register), [`login`](webauthn.md#webauthn-login) |
 | [fido](fido.md) — FIDO security keys | [`credentials`](fido.md#fido-credentials), [`credential_delete`](fido.md#fido-credential_delete), [`devices`](fido.md#fido-devices), [`info`](fido.md#fido-info), [`metadata`](fido.md#fido-metadata) |
 | [card](card.md) — Smart cards, PIV and OpenPGP tokens | [`read`](card.md#card-read), [`apdu`](card.md#card-apdu), [`piv`](card.md#card-piv), [`openpgp`](card.md#card-openpgp), [`openpgp_sign`](card.md#card-openpgp_sign), [`openpgp_decrypt`](card.md#card-openpgp_decrypt), [`piv_generate`](card.md#card-piv_generate), [`piv_import`](card.md#card-piv_import) |
