@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.50.0] - 2026-12-08
+
 ### Added
 - Post-quantum passkeys: the software authenticator of `webauthn register`
   makes ML-DSA-44, ML-DSA-65 and ML-DSA-87 keys (`--alg -48`, `-49`, `-50`;
@@ -1168,7 +1170,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.49.0...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.50.0...HEAD
+[0.50.0]: https://github.com/juergen-kc/idpdbg/compare/v0.49.0...v0.50.0
 [0.49.0]: https://github.com/juergen-kc/idpdbg/compare/v0.48.0...v0.49.0
 [0.48.0]: https://github.com/juergen-kc/idpdbg/compare/v0.47.0...v0.48.0
 [0.47.0]: https://github.com/juergen-kc/idpdbg/compare/v0.46.0...v0.47.0
