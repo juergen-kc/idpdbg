@@ -82,6 +82,26 @@ Compliance and inventory tools read that format directly:
 idpdbg pqc assess --issuer https://idp.example.com --cbom | jq .cbom > idp.cbom.json
 ```
 
+## Try post-quantum token signatures
+
+To see whether a relying party or JWT library takes post-quantum
+signatures, sign test tokens with ML-DSA (RFC 9964) or with a composite of
+ML-DSA and ECDSA or Ed25519 (draft-ietf-jose-pq-composite-sigs, both
+signatures must verify, so the token stays safe while either algorithm
+holds):
+
+```bash
+idpdbg jwt keygen --alg ML-DSA-65-ES256 > kp.json
+jq .public_jwk kp.json > pub.json; jq .private_jwk kp.json > priv.json
+idpdbg jwt sign --key @priv.json --claims '{"sub":"alice"}' | jq -r .token > token.jwt
+idpdbg jwt verify --token @token.jwt --jwks @pub.json
+```
+
+The composite algorithms are `ML-DSA-44-ES256`, `ML-DSA-65-ES256`,
+`ML-DSA-65-ES384`, `ML-DSA-87-ES384` and `ML-DSA-44-Ed25519`; their keys are
+`AKP` JWKs like ML-DSA's, with both public keys in `pub`. No hash is defined
+for `at_hash` with them yet, so idpdbg doesn't check it there.
+
 ## Try post-quantum token encryption
 
 To see whether a relying party or library handles JWEs encrypted with

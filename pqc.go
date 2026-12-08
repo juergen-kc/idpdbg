@@ -57,7 +57,7 @@ func joseSigAlg(alg string) string {
 		return qsUnknown
 	case strings.HasPrefix(alg, "HS"):
 		return qsSymmetric
-	case joseCompositeSig[alg]:
+	case compositeAlgs[alg] != nil:
 		return qsHybrid
 	case strings.HasPrefix(alg, "ML-DSA-"), strings.HasPrefix(alg, "SLH-DSA-"):
 		return qsPQ
@@ -66,13 +66,6 @@ func joseSigAlg(alg string) string {
 		return qsClassical
 	}
 	return qsUnknown
-}
-
-// joseCompositeSig are the composite (ML-DSA plus a classical algorithm)
-// JWS algorithms of draft-ietf-jose-pq-composite-sigs-07, not yet
-// registered.
-var joseCompositeSig = map[string]bool{
-	"ML-DSA-44-ES256": true, "ML-DSA-65-ES256": true, "ML-DSA-65-ES384": true, "ML-DSA-87-ES384": true, "ML-DSA-44-Ed25519": true,
 }
 
 // joseKeyMgmt classifies JWE "alg" (key management) values.

@@ -193,13 +193,16 @@ func jwkPublicKey(k M) (any, error) {
 	case "oct":
 		return b64urlDecode(str(k["k"]))
 	case "AKP":
+		pub, err := b64urlDecode(str(k["pub"]))
+		if err != nil || len(pub) == 0 {
+			return nil, errors.New("AKP member pub missing or not base64url")
+		}
+		if compositeAlgs[str(k["alg"])] != nil {
+			return parseCompositePublic(str(k["alg"]), pub)
+		}
 		params := mldsaAlgs[str(k["alg"])]
 		if params == nil {
-			return nil, fmt.Errorf("unsupported AKP alg %q (ML-DSA-44, ML-DSA-65 or ML-DSA-87)", str(k["alg"]))
-		}
-		pub, err := b64urlDecode(str(k["pub"]))
-		if err != nil {
-			return nil, errors.New("AKP member pub missing or not base64url")
+			return nil, fmt.Errorf("unsupported AKP alg %q (ML-DSA-44, ML-DSA-65, ML-DSA-87, or a composite such as ML-DSA-65-ES256)", str(k["alg"]))
 		}
 		return mldsa.NewPublicKey(params(), pub)
 	}
@@ -291,6 +294,12 @@ func verifySig(alg string, key any, signingInput string, sig []byte) error {
 			return errors.New("ECDSA signature does not verify")
 		}
 		return nil
+	case compositeAlgs[alg] != nil:
+		pub, ok := key.(*compositePublicKey)
+		if !ok || pub.alg.name != alg {
+			return fmt.Errorf("%s needs an %s key", alg, alg)
+		}
+		return pub.verify([]byte(signingInput), sig)
 	case mldsaAlgs[alg] != nil:
 		pub, ok := key.(*mldsa.PublicKey)
 		if !ok || pub.Parameters().String() != alg {
@@ -475,6 +484,8 @@ func describeJWK(k M) M {
 		out["bits"] = r.N.BitLen()
 	} else if m, ok := pub.(*mldsa.PublicKey); ok {
 		out["post_quantum"] = m.Parameters().String() + " (FIPS 204; JOSE use per draft-ietf-cose-dilithium)"
+	} else if c, ok := pub.(*compositePublicKey); ok {
+		out["post_quantum"] = c.alg.name + " (composite ML-DSA, RFC 10073; JOSE use per draft-ietf-jose-pq-composite-sigs)"
 	}
 	if x5c, _ := k["x5c"].([]any); len(x5c) > 0 {
 		if der, err := base64.StdEncoding.DecodeString(str(x5c[0])); err == nil {

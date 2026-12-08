@@ -70,6 +70,8 @@ func signerAlg(s crypto.Signer, prefer string) (string, error) {
 		return "EdDSA", nil
 	case *mldsa.PublicKey:
 		return pub.Parameters().String(), nil
+	case *compositePublicKey:
+		return pub.alg.name, nil
 	}
 	return "", errors.New("unsupported key type for JWT signing")
 }
@@ -91,6 +93,8 @@ func publicJWK(pub crypto.PublicKey) (M, error) {
 	case *mldsa.PublicKey:
 		// draft-ietf-cose-dilithium: an Algorithm Key Pair, bound to one alg.
 		return M{"kty": "AKP", "alg": k.Parameters().String(), "pub": b64url(k.Bytes())}, nil
+	case *compositePublicKey:
+		return M{"kty": "AKP", "alg": k.alg.name, "pub": b64url(k.Bytes())}, nil
 	}
 	return nil, errors.New("unsupported public key type")
 }
@@ -120,6 +124,12 @@ func signJWS(s crypto.Signer, alg string, header, claims M) (string, error) {
 	switch {
 	case alg == "EdDSA":
 		sig, err = s.Sign(rand.Reader, []byte(input), crypto.Hash(0))
+	case compositeAlgs[alg] != nil:
+		pub, ok := s.Public().(*compositePublicKey)
+		if !ok || pub.alg.name != alg {
+			return "", fmt.Errorf("%s needs an %s key", alg, alg)
+		}
+		sig, err = s.Sign(rand.Reader, []byte(input), nil)
 	case mldsaAlgs[alg] != nil:
 		pub, ok := s.Public().(*mldsa.PublicKey)
 		if !ok || pub.Parameters().String() != alg {

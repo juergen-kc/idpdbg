@@ -39,7 +39,7 @@ Plus the [common parameters](README.md#common-parameters).
 
 ## jwt sign
 
-Create a signed JWT from JSON claims with a private key (PEM or JWK; RS/PS/ES/EdDSA) or a shared secret (HS256/384/512). Adds iat and, with expires_in, exp. For producing test tokens.
+Create a signed JWT from JSON claims with a private key (PEM or JWK; RS/PS/ES/EdDSA, ML-DSA, or composite ML-DSA such as ML-DSA-65-ES256 from jwt keygen) or a shared secret (HS256/384/512). Adds iat and, with expires_in, exp. For producing test tokens.
 
 MCP tool: `jwt_sign`.
 
@@ -48,11 +48,24 @@ MCP tool: `jwt_sign`.
 | `--claims` | json | JSON claims, e.g. {"iss":"https://issuer","sub":"alice","aud":"api"}. **Required.** |
 | `--key` | string | Signing key: PEM private key or private JWK (an ML-DSA key as PKCS #8 with its seed, or an AKP JWK). May be a file path (CLI or profile only). Over MCP it must be passed in the call, never taken from a profile or the environment. |
 | `--secret` | string | Shared secret for HS256/384/512. Secret: falls back to `IDPDBG_SECRET`, redacted in traces. Over MCP it must be passed in the call, never taken from a profile or the environment. |
-| `--alg` | string | Algorithm; default follows the key (RS256, ES256/384/512, EdDSA, ML-DSA-44/65/87) or HS256; PS256/384/512 for RSA-PSS. |
+| `--alg` | string | Algorithm; default follows the key (RS256, ES256/384/512, EdDSA, ML-DSA-44/65/87, the composite alg of an AKP key) or HS256; PS256/384/512 for RSA-PSS. |
 | `--kid` | string | kid header. |
 | `--header` | json | Extra header members as a JSON object. |
 | `--embed-jwk` | bool | Put the public key in the header as jwk. |
 | `--iat-now` | bool | Add iat when missing. Default `true`. |
 | `--expires-in` | int | Set exp this many seconds from now. |
+
+Plus the [common parameters](README.md#common-parameters).
+
+## jwt keygen
+
+Generate a test signing key pair as JWKs: EC, Ed25519, ML-DSA (AKP, RFC 9964) or composite ML-DSA with ECDSA or Ed25519 (AKP, draft-ietf-jose-pq-composite-sigs). Returns the public JWK (for jwt verify) and the private JWK (for jwt sign). For testing only.
+
+MCP tool: `jwt_keygen`.
+
+| Parameter | Type | Description |
+|---|---|---|
+| `--alg` | string | The JWS algorithm the key is for. Default `ES256`. One of `ES256`, `ES384`, `ES512`, `EdDSA`, `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`, `ML-DSA-44-ES256`, `ML-DSA-65-ES256`, `ML-DSA-65-ES384`, `ML-DSA-87-ES384`, `ML-DSA-44-Ed25519`. |
+| `--kid` | string | kid; default the JWK thumbprint. |
 
 Plus the [common parameters](README.md#common-parameters).

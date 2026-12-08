@@ -7,7 +7,7 @@ Every operation runs as `idpdbg <group> <operation> [--param value ...]` and as 
 | Group | Operations |
 |---|---|
 | [oidc](oidc.md) — OAuth 2.0 and OpenID Connect | [`discover`](oidc.md#oidc-discover), [`login`](oidc.md#oidc-login), [`auth_url`](oidc.md#oidc-auth_url), [`exchange_code`](oidc.md#oidc-exchange_code), [`client_credentials`](oidc.md#oidc-client_credentials), [`password`](oidc.md#oidc-password), [`refresh`](oidc.md#oidc-refresh), [`device`](oidc.md#oidc-device), [`device_poll`](oidc.md#oidc-device_poll), [`token_exchange`](oidc.md#oidc-token_exchange), [`introspect`](oidc.md#oidc-introspect), [`revoke`](oidc.md#oidc-revoke), [`userinfo`](oidc.md#oidc-userinfo), [`register`](oidc.md#oidc-register), [`register_manage`](oidc.md#oidc-register_manage), [`logout`](oidc.md#oidc-logout), [`bcp_probe`](oidc.md#oidc-bcp_probe) |
-| [jwt](jwt.md) — JSON Web Tokens | [`decode`](jwt.md#jwt-decode), [`verify`](jwt.md#jwt-verify), [`sign`](jwt.md#jwt-sign) |
+| [jwt](jwt.md) — JSON Web Tokens | [`decode`](jwt.md#jwt-decode), [`verify`](jwt.md#jwt-verify), [`sign`](jwt.md#jwt-sign), [`keygen`](jwt.md#jwt-keygen) |
 | [jwks](jwks.md) — JSON Web Key Sets | [`fetch`](jwks.md#jwks-fetch) |
 | [jwe](jwe.md) — JSON Web Encryption | [`decrypt`](jwe.md#jwe-decrypt), [`encrypt`](jwe.md#jwe-encrypt), [`keygen`](jwe.md#jwe-keygen) |
 | [sdjwt](sdjwt.md) — Selective Disclosure JWTs | [`decode`](sdjwt.md#sdjwt-decode) |

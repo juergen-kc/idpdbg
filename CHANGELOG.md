@@ -14,6 +14,21 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Added
+- Composite ML-DSA JWTs (RFC 10073 in JOSE, draft-ietf-jose-pq-composite-sigs-07):
+  `jwt sign` and `jwt verify` take `ML-DSA-44-ES256`, `ML-DSA-65-ES256`,
+  `ML-DSA-65-ES384`, `ML-DSA-87-ES384` and `ML-DSA-44-Ed25519`, an ML-DSA
+  and a classical signature that must both verify, with `AKP` keys. Tested
+  against the draft's published examples.
+- `jwt keygen`: test signing key pairs as JWKs for ES256/384/512, EdDSA,
+  ML-DSA-44/65/87 and the composite algorithms.
+
+### Changed
+- `at_hash` and `c_hash` in an ID token signed with a composite algorithm
+  are reported as not checkable (info): the OpenID Connect Token Hash
+  Algorithm Implementer's Guide assigns those algorithms no hash yet.
+  Before, idpdbg used ML-DSA's SHAKE256 for them.
+
 ## [0.50.0] - 2026-12-08
 
 ### Added

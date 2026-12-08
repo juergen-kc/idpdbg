@@ -35,7 +35,9 @@ settle. Done: `pqc assess` (TLS, OAuth and OIDC metadata, JWKS, SAML and
 WS-Federation metadata, CycloneDX CBOM); JWE with HPKE and ML-KEM
 (draft-ietf-jose-hpke-encrypt, draft-ietf-jose-hpke-pq-pqt) in `jwe encrypt`,
 `jwe decrypt` and `jwe keygen`; ML-DSA passkeys for the software
-authenticator, registered at Keycloak. Next, in this order:
+authenticator, registered at Keycloak; composite ML-DSA JWTs
+(draft-ietf-jose-pq-composite-sigs) in `jwt sign`, `jwt verify` and
+`jwt keygen`. Next, in this order:
 
 - ML-DSA token signing against a real IdP in CI, once Keycloak merges it
   (keycloak/keycloak#50358): until then CI tests ML-DSA keys from a

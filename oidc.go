@@ -147,6 +147,9 @@ func clientAuth(c *Ctx, meta M, ep string, form url.Values, hdr map[string]strin
 func tokenHash(alg, value string) (h string, ok bool) {
 	var sum []byte
 	switch {
+	case compositeAlgs[alg] != nil:
+		// The guide assigns none to the composite algorithms yet.
+		return "", false
 	case strings.HasPrefix(alg, "ML-DSA-"), strings.HasPrefix(alg, "SLH-DSA-SHAKE-"):
 		sum = sha3.SumSHAKE256([]byte(value), 64)
 	case alg == "Ed448":

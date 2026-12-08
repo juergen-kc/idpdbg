@@ -3,6 +3,7 @@ package main
 import (
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/mldsa"
 	"crypto/rand"
@@ -78,6 +79,12 @@ func privateJWK(k crypto.Signer) M {
 	}
 	if m, ok := k.(*mldsa.PrivateKey); ok {
 		jwk["priv"] = b64url(m.Bytes()) // the seed
+	}
+	if c, ok := k.(*compositePrivateKey); ok {
+		jwk["priv"] = b64url(c.Bytes())
+	}
+	if ed, ok := k.(ed25519.PrivateKey); ok {
+		jwk["d"] = b64url(ed.Seed())
 	}
 	return jwk
 }
