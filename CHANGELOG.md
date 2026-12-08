@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.48.0] - 2026-12-08
+
 ### Added
 - JWE with HPKE (draft-ietf-jose-hpke-encrypt), including the
   post-quantum ML-KEM suites of draft-ietf-jose-hpke-pq-pqt: `jwe encrypt`
@@ -1125,7 +1127,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.47.0...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.48.0...HEAD
+[0.48.0]: https://github.com/juergen-kc/idpdbg/compare/v0.47.0...v0.48.0
 [0.47.0]: https://github.com/juergen-kc/idpdbg/compare/v0.46.0...v0.47.0
 [0.46.0]: https://github.com/juergen-kc/idpdbg/compare/v0.45.0...v0.46.0
 [0.45.0]: https://github.com/juergen-kc/idpdbg/compare/v0.44.0...v0.45.0
