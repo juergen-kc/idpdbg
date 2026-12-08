@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.49.0] - 2026-12-08
+
 ### Fixed
 - `at_hash` and `c_hash` in ID tokens signed with ML-DSA, SLH-DSA, `Ed25519`
   or `Ed448` were checked with SHA-256, so valid tokens failed. They now
@@ -1147,7 +1149,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.48.0...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.49.0...HEAD
+[0.49.0]: https://github.com/juergen-kc/idpdbg/compare/v0.48.0...v0.49.0
 [0.48.0]: https://github.com/juergen-kc/idpdbg/compare/v0.47.0...v0.48.0
 [0.47.0]: https://github.com/juergen-kc/idpdbg/compare/v0.46.0...v0.47.0
 [0.46.0]: https://github.com/juergen-kc/idpdbg/compare/v0.45.0...v0.46.0
