@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
@@ -376,6 +377,44 @@ func pqcAlgList(cs *Checks, key string, algs []string, classify func(string) str
 	return out
 }
 
+// pqcAlgLists grades the metadata's algorithm lists. Fields that list the
+// same algorithms (a provider usually offers one set everywhere) share one
+// check, named after the first and counting the rest.
+func pqcAlgLists(cs *Checks, meta M, keys []string, classify func(string) string, encryption bool, out M, assets *[]pqcAsset) {
+	use := map[bool]string{false: "signature", true: "key-encapsulation"}[encryption]
+	var order []string
+	same := map[string][]string{}
+	algsOf := map[string][]string{}
+	for _, k := range keys {
+		algs := strList(meta[k])
+		if len(algs) == 0 {
+			continue
+		}
+		sorted := append([]string{}, algs...)
+		sort.Strings(sorted)
+		id := strings.Join(sorted, ",")
+		if _, ok := same[id]; !ok {
+			order = append(order, id)
+			algsOf[id] = algs
+		}
+		same[id] = append(same[id], k)
+		for _, a := range algs {
+			*assets = append(*assets, pqcAlgAsset(a, use, classify(a), "JOSE "+k))
+		}
+	}
+	for _, id := range order {
+		fields := same[id]
+		name := fields[0]
+		if len(fields) > 1 {
+			name = fmt.Sprintf("%s (and %d more: %s)", fields[0], len(fields)-1, strings.Join(fields[1:], ", "))
+		}
+		graded := pqcAlgList(cs, name, algsOf[id], classify, encryption)
+		for _, f := range fields {
+			out[f] = graded
+		}
+	}
+}
+
 func pqcOIDC(c *Ctx, cs *Checks, issuer string, eps *[]pqcEndpoint) (M, []pqcAsset) {
 	out := M{"issuer": issuer}
 	var assets []pqcAsset
@@ -391,25 +430,10 @@ func pqcOIDC(c *Ctx, cs *Checks, issuer string, eps *[]pqcEndpoint) (M, []pqcAss
 			*eps = append(*eps, pqcEndpoint{URL: s, Source: k})
 		}
 	}
-	sig := M{}
-	for _, k := range pqcSigMetaKeys {
-		if algs := strList(meta[k]); len(algs) > 0 {
-			sig[k] = pqcAlgList(cs, k, algs, joseSigAlg, false)
-			for _, a := range algs {
-				assets = append(assets, pqcAlgAsset(a, "signature", joseSigAlg(a), "JOSE "+k))
-			}
-		}
-	}
+	sig, enc := M{}, M{}
+	pqcAlgLists(cs, meta, pqcSigMetaKeys, joseSigAlg, false, sig, &assets)
+	pqcAlgLists(cs, meta, pqcEncMetaKeys, joseKeyMgmt, true, enc, &assets)
 	out["signing"] = sig
-	enc := M{}
-	for _, k := range pqcEncMetaKeys {
-		if algs := strList(meta[k]); len(algs) > 0 {
-			enc[k] = pqcAlgList(cs, k, algs, joseKeyMgmt, true)
-			for _, a := range algs {
-				assets = append(assets, pqcAlgAsset(a, "key-encapsulation", joseKeyMgmt(a), "JOSE "+k))
-			}
-		}
-	}
 	if len(enc) > 0 {
 		out["encryption"] = enc
 	}

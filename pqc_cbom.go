@@ -31,7 +31,8 @@ func pqcAlgProps(name, use, q string) (M, string) {
 	level := func(set string, lv int) { p["parameterSetIdentifier"], p["nistQuantumSecurityLevel"] = set, lv }
 	switch {
 	case q == qsHybrid && use == "signature":
-		p["primitive"], p["algorithmFamily"] = "signature", "Composite-ML-DSA"
+		// CycloneDX 1.7 has no family for composites.
+		p["primitive"] = "signature"
 		p["nistQuantumSecurityLevel"] = map[bool]int{true: 2, false: 3}[strings.Contains(l, "44")]
 	case strings.Contains(l, "ml-dsa"), strings.Contains(l, "mldsa"):
 		p["primitive"], p["algorithmFamily"] = "signature", "ML-DSA"
@@ -55,9 +56,11 @@ func pqcAlgProps(name, use, q string) (M, string) {
 			}
 		}
 	case strings.HasPrefix(l, "hpke-"):
-		p["primitive"], p["algorithmFamily"] = "kem", "HPKE"
+		// CycloneDX 1.7 has no HPKE family: name the KEM's.
+		p["primitive"] = "kem"
 		n := strings.TrimSuffix(strings.TrimPrefix(l, "hpke-"), "-ke")
 		p["nistQuantumSecurityLevel"] = map[string]int{"8": 3, "9": 3, "10": 5, "12": 3, "13": 5}[n]
+		p["algorithmFamily"] = map[bool]string{true: "ML-KEM", false: "ECDH"}[q == qsPQ || q == qsHybrid]
 	case strings.Contains(l, "ml-kem"), strings.Contains(l, "mlkem"), strings.Contains(l, "x-wing"):
 		p["primitive"], p["algorithmFamily"] = "kem", "ML-KEM"
 		switch {
@@ -70,6 +73,7 @@ func pqcAlgProps(name, use, q string) (M, string) {
 		}
 	case use == "signature" && q == qsSymmetric:
 		p["primitive"] = "mac"
+		p["algorithmFamily"] = "HMAC"
 		p["nistQuantumSecurityLevel"] = 1
 	case use == "signature":
 		p["primitive"] = "signature"
@@ -86,6 +90,7 @@ func pqcAlgProps(name, use, q string) (M, string) {
 	case strings.HasPrefix(l, "rsa"), strings.Contains(l, "rsa-oaep"), strings.Contains(l, "rsa-1_5"):
 		p["primitive"] = "pke"
 		p["padding"] = map[bool]string{true: "pkcs1v15", false: "oaep"}[strings.Contains(l, "1_5")]
+		p["algorithmFamily"] = map[bool]string{true: "RSAES-PKCS1", false: "RSAES-OAEP"}[strings.Contains(l, "1_5")]
 	case strings.Contains(l, "ecdh"), strings.Contains(l, "x25519"):
 		p["primitive"], p["algorithmFamily"] = "key-agree", "ECDH"
 	case q == qsSymmetric && l == "dir":
@@ -93,6 +98,10 @@ func pqcAlgProps(name, use, q string) (M, string) {
 		p["nistQuantumSecurityLevel"] = 1
 	case q == qsSymmetric:
 		p["primitive"] = "key-wrap"
+		p["algorithmFamily"] = "AES"
+		if strings.HasPrefix(l, "pbes2") {
+			p["algorithmFamily"] = "PBES2"
+		}
 		p["nistQuantumSecurityLevel"] = 1
 		if strings.Contains(l, "256") {
 			p["nistQuantumSecurityLevel"] = 5

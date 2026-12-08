@@ -282,13 +282,12 @@ func TestKeycloakInterop(t *testing.T) {
 
 	t.Run("pqc assess: OIDC and SAML", func(t *testing.T) {
 		res := kcRun(t, "pqc.assess", M{"issuer": kcIssuer(), "metadata": kcIssuer() + "/protocol/saml/descriptor", "cbom": true}, nil)
-		// The CI Keycloak serves plain http, and its default keys are
-		// classical: RSA and EC signing keys, an RSA-OAEP encryption key.
+		// The CI Keycloak serves plain http, its realm publishes one RS256
+		// signing key, and it offers RSA-OAEP and ECDH-ES token encryption.
 		kcWant(t, res, "TLS "+strings.TrimPrefix(strings.TrimPrefix(kcBase(), "http://"), "https://")+": transport", "fail")
 		kcWant(t, res, "id_token_signing_alg_values_supported", "info")
 		kcWant(t, res, "id_token_encryption_alg_values_supported", "warn")
 		kcWant(t, res, "JWKS signing keys", "info")
-		kcWant(t, res, "JWKS encryption keys", "warn")
 		kcWant(t, res, "metadata signing keys", "info")
 		kcWant(t, res, "PQC readiness", "warn")
 		if n := len(res["cbom"].(M)["components"].([]M)); n < 5 {
