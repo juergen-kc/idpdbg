@@ -90,6 +90,24 @@ jobs:
         if: failure()
         run: docker logs idpdbg-keycloak 2>&1 | tail -200
 
+  interop-keycloak-pq:
+    name: interop with Keycloak (ML-DSA)
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - name: Start Keycloak with ML-DSA keys
+        run: scripts/keycloak-pq.sh
+      - name: Run idpdbg against it
+        run: IDPDBG_KEYCLOAK_PQ_URL=http://localhost:8180 go test -tags interop -count=1 -run PQKeycloak -v .
+      - name: Keycloak log
+        if: failure()
+        run: docker logs idpdbg-keycloak-pq 2>&1 | tail -200
+
   interop-samba:
     name: interop with Samba AD
     runs-on: ubuntu-latest

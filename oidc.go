@@ -2,6 +2,8 @@ package main
 
 import (
 	"crypto/sha256"
+	"crypto/sha3"
+	"crypto/sha512"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
@@ -138,12 +140,51 @@ func clientAuth(c *Ctx, meta M, ep string, form url.Values, hdr map[string]strin
 	return nil
 }
 
+// tokenHash computes an ID Token hash claim (at_hash, c_hash): the
+// left-most half of the digest the OpenID Connect Token Hash Algorithm
+// Implementer's Guide assigns to the ID Token's alg. ok is false for an
+// alg with no hash defined (none, unknown algorithms).
+func tokenHash(alg, value string) (h string, ok bool) {
+	var sum []byte
+	switch {
+	case strings.HasPrefix(alg, "ML-DSA-"), strings.HasPrefix(alg, "SLH-DSA-SHAKE-"):
+		sum = sha3.SumSHAKE256([]byte(value), 64)
+	case alg == "Ed448":
+		sum = sha3.SumSHAKE256([]byte(value), 114)
+	case alg == "EdDSA", alg == "Ed25519", strings.HasSuffix(alg, "512") && len(alg) == 5:
+		s := sha512.Sum512([]byte(value))
+		sum = s[:]
+	case strings.HasSuffix(alg, "384") && len(alg) == 5:
+		s := sha512.Sum384([]byte(value))
+		sum = s[:]
+	case strings.HasSuffix(alg, "256") && len(alg) == 5, alg == "ES256K", strings.HasPrefix(alg, "SLH-DSA-SHA2-"):
+		s := sha256.Sum256([]byte(value))
+		sum = s[:]
+	default:
+		return "", false
+	}
+	return b64url(sum[:len(sum)/2]), true
+}
+
+// halfHash is tokenHash for algorithms known to have one.
 func halfHash(alg, value string) string {
-	_, newHash := algHash(alg)
-	h := newHash()
-	h.Write([]byte(value))
-	sum := h.Sum(nil)
-	return b64url(sum[:len(sum)/2])
+	h, _ := tokenHash(alg, value)
+	return h
+}
+
+// hashClaimCheck checks an at_hash or c_hash claim against value.
+func hashClaimCheck(cs *Checks, alg, claim, got, what, value, ref string) {
+	want, ok := tokenHash(alg, value)
+	name := "id_token: " + claim + " matches the " + what
+	if !ok {
+		cs.add(name, "info", "no hash is defined for alg "+alg+", so "+claim+" cannot be checked", "OpenID Connect Token Hash Algorithms §2")
+		return
+	}
+	detail := ""
+	if got != want {
+		detail = "expected " + want + ", the hash the OpenID Connect Token Hash Algorithm Implementer's Guide assigns to " + alg
+	}
+	cs.ok(got == want, name, detail, ref)
 }
 
 // validateIDToken applies OIDC Core §3.1.3.7 and returns the decoded token.
@@ -196,10 +237,10 @@ func validateIDToken(c *Ctx, cs *Checks, meta M, idToken, accessToken, code, non
 		cs.ok(str(p.Claims["nonce"]) == nonce, "id_token: nonce matches the request", "nonce="+str(p.Claims["nonce"]), ref)
 	}
 	if ah := str(p.Claims["at_hash"]); ah != "" && accessToken != "" {
-		cs.ok(ah == halfHash(alg, accessToken), "id_token: at_hash matches the access token", "", "OIDC Core §3.1.3.8")
+		hashClaimCheck(cs, alg, "at_hash", ah, "access token", accessToken, "OIDC Core §3.1.3.8")
 	}
 	if ch := str(p.Claims["c_hash"]); ch != "" && code != "" {
-		cs.ok(ch == halfHash(alg, code), "id_token: c_hash matches the code", "", "OIDC Core §3.3.2.11")
+		hashClaimCheck(cs, alg, "c_hash", ch, "code", code, "OIDC Core §3.3.2.11")
 	}
 	return out
 }

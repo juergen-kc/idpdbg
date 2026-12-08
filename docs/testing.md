@@ -55,6 +55,18 @@ is in [development.md](development.md#interop-tests).
   - Introspection reports a token inactive when the asking client isn't in
     its audience.
   - The device grant needs PKCE (`--pkce`) when the client requires it.
+- Keycloak with ML-DSA keys, in CI on every push from a pinned nightly
+  build (`interop_pq_test.go`, `scripts/keycloak-pq.sh`, realm in
+  `testdata/keycloak-pq`): a JWKS with ML-DSA-65 and ML-DSA-87 (`AKP`)
+  keys next to an RSA key, RS256 ID tokens verified among them, and
+  `pqc assess`. Keycloak's main branch publishes ML-DSA keys behind the
+  experimental `oauth-ml-dsa` feature but cannot sign with them yet; the
+  ML-DSA token tests skip there. Against a build of keycloak/keycloak#50358
+  (ML-DSA signing, under review; `KC_PQ_IMAGE` selects the image) they
+  pass: ML-DSA-65 ID and access tokens, an ML-DSA-87 access token, and
+  `at_hash` computed with SHAKE256 as the OpenID Connect Token Hash
+  Algorithm Implementer's Guide specifies. Before that guide, idpdbg used
+  SHA-256 there and reported a mismatch.
 - Samba 4.22 as an AD domain controller (functional level 2016), in CI on
   every push (`interop_samba_test.go`, set up by `testdata/samba`). It covers:
   - kinit, keytabs, service tickets with PAC verification, and RC4 tickets

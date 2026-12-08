@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -438,14 +439,30 @@ func pqcOIDC(c *Ctx, cs *Checks, issuer string, eps *[]pqcEndpoint) (M, []pqcAss
 		out["encryption"] = enc
 	}
 	if ju := str(meta["jwks_uri"]); ju != "" {
-		keys, kassets := pqcJWKS(c, cs, ju)
+		keys, kassets := pqcJWKS(c, cs, ju, pqcIssuedSigAlgs(meta))
 		out["jwks"] = keys
 		assets = append(assets, kassets...)
 	}
 	return out, assets
 }
 
-func pqcJWKS(c *Ctx, cs *Checks, u string) ([]M, []pqcAsset) {
+// pqcIssuedSigAlgs is what the server says it signs its own tokens and
+// responses with (not what it accepts from clients).
+func pqcIssuedSigAlgs(meta M) map[string]bool {
+	algs := map[string]bool{}
+	for _, k := range []string{"id_token_signing_alg_values_supported", "userinfo_signing_alg_values_supported", "introspection_signing_alg_values_supported", "authorization_signing_alg_values_supported"} {
+		for _, a := range strList(meta[k]) {
+			algs[a] = true
+		}
+	}
+	return algs
+}
+
+// pqcJWKS checks the keys at u. issued, when not nil, holds the algorithms
+// the metadata says the server signs with: a post-quantum key whose
+// algorithm is not among them is published but, as far as the server
+// says, not used.
+func pqcJWKS(c *Ctx, cs *Checks, u string, issued map[string]bool) ([]M, []pqcAsset) {
 	res, err := c.do("GET", u, map[string]string{"Accept": "application/json"}, nil)
 	if err != nil || res.Status != 200 {
 		cs.add("JWKS", "warn", detailOr(err, fmt.Sprintf("%s returned HTTP %d", u, res.Status)), "RFC 7517 §5")
@@ -455,9 +472,12 @@ func pqcJWKS(c *Ctx, cs *Checks, u string) ([]M, []pqcAsset) {
 	var assets []pqcAsset
 	sigQ := map[string]int{}
 	encClassical := []string{}
-	akp := 0
+	akp, pqUnused := 0, []string{}
 	for _, k := range jwksKeys(res.JSON) {
 		desc, q := jwkQuantum(k)
+		if use := str(k["use"]); (q == qsPQ || q == qsHybrid) && use != "enc" && issued != nil && !pqcAdvertised(str(k["alg"]), issued) {
+			pqUnused = append(pqUnused, cmp.Or(str(k["alg"]), desc))
+		}
 		if str(k["kty"]) == "AKP" {
 			akp++
 		}
@@ -487,12 +507,28 @@ func pqcJWKS(c *Ctx, cs *Checks, u string) ([]M, []pqcAsset) {
 		cs.add("JWKS AKP keys", "info", "the set has ML-DSA (kty AKP) keys: relying parties whose JWT library rejects a whole JWKS with an unknown kty fail to load the classical keys too; they must skip keys they don't know", "RFC 7517 §5, RFC 9964")
 	}
 	switch {
+	case sigQ[qsPQ]+sigQ[qsHybrid] > 0 && len(pqUnused) == sigQ[qsPQ]+sigQ[qsHybrid]:
+		cs.add("JWKS signing keys", "info", fmt.Sprintf("%d post-quantum key(s) published (%s), but the metadata lists no post-quantum algorithm the server signs with (id_token_signing_alg_values_supported and the like): tokens are still signed classically", len(pqUnused), strings.Join(pqUnused, ", ")), refNIST8547)
 	case sigQ[qsPQ]+sigQ[qsHybrid] > 0:
 		cs.add("JWKS signing keys", "pass", fmt.Sprintf("%d post-quantum key(s) published next to %d classical", sigQ[qsPQ]+sigQ[qsHybrid], sigQ[qsClassical]), "RFC 9964")
 	case sigQ[qsClassical] > 0:
 		cs.add("JWKS signing keys", "info", fmt.Sprintf("%d classical key(s), no ML-DSA key: tokens are signed classically", sigQ[qsClassical]), refNIST8547)
 	}
 	return keys, assets
+}
+
+// pqcAdvertised reports whether a key for alg (empty: any ML-DSA) can sign
+// what the metadata lists.
+func pqcAdvertised(alg string, issued map[string]bool) bool {
+	if alg != "" {
+		return issued[alg]
+	}
+	for a := range issued {
+		if q := joseSigAlg(a); q == qsPQ || q == qsHybrid {
+			return true
+		}
+	}
+	return false
 }
 
 // ---- SAML and WS-Federation metadata ----

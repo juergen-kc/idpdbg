@@ -1,0 +1,104 @@
+{
+  "realm": "idpdbg-pq",
+  "enabled": true,
+  "sslRequired": "none",
+  "components": {
+    "org.keycloak.keys.KeyProvider": [
+      {
+        "name": "mldsa-65",
+        "providerId": "mldsa-generated",
+        "config": {
+          "priority": [
+            "200"
+          ],
+          "algorithm": [
+            "ML-DSA-65"
+          ]
+        }
+      },
+      {
+        "name": "mldsa-87",
+        "providerId": "mldsa-generated",
+        "config": {
+          "priority": [
+            "100"
+          ],
+          "algorithm": [
+            "ML-DSA-87"
+          ]
+        }
+      },
+      {
+        "name": "rsa",
+        "providerId": "rsa-generated",
+        "config": {
+          "priority": [
+            "50"
+          ]
+        }
+      }
+    ]
+  },
+  "users": [
+    {
+      "username": "alice",
+      "enabled": true,
+      "email": "alice@example.com",
+      "emailVerified": true,
+      "firstName": "Alice",
+      "lastName": "Liddell",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "alice-interop-pw"
+        }
+      ]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "idpdbg-pq",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "idpdbg-interop-secret",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": true,
+      "redirectUris": [
+        "http://localhost:8765/callback"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      }
+    },
+    {
+      "clientId": "idpdbg-pq-mldsa",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "idpdbg-interop-secret",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": true,
+      "redirectUris": [
+        "http://localhost:8765/callback"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "id.token.signed.response.alg": "ML-DSA-65",
+        "access.token.signed.response.alg": "ML-DSA-65",
+        "user.info.response.signature.alg": "ML-DSA-65"
+      }
+    },
+    {
+      "clientId": "idpdbg-pq-87",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "idpdbg-interop-secret",
+      "standardFlowEnabled": false,
+      "serviceAccountsEnabled": true,
+      "attributes": {
+        "access.token.signed.response.alg": "ML-DSA-87"
+      }
+    }
+  ]
+}

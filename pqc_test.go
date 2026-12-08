@@ -59,6 +59,21 @@ func TestPQCAssess(t *testing.T) {
 	pqJWK, _ := publicJWK(mk.Public())
 	pqJWK["kid"], pqJWK["use"] = "pq-1", "sig"
 
+	t.Run("ML-DSA keys published but not used", func(t *testing.T) {
+		// As in a Keycloak nightly: ML-DSA keys in the JWKS, while the
+		// metadata lists only classical algorithms for what it signs.
+		srv := pqcIdP(t, nil, nil, M{"id_token_signing_alg_values_supported": []string{"RS256"}, "token_endpoint_auth_signing_alg_values_supported": []string{"RS256", "ML-DSA-65"}},
+			[]M{pqcRSAJWK(t, "sig"), pqJWK})
+		res := run(t, "pqc.assess", M{"issuer": srv.URL, "insecure": true}, nil)
+		wantStatus(t, res, "JWKS signing keys", "info")
+		if c := checkOf(res, "JWKS signing keys"); !strings.Contains(c.Detail, "still signed classically") || !strings.Contains(c.Detail, "ML-DSA-65") {
+			t.Errorf("detail: %s", c.Detail)
+		}
+		if v := str(res["summary"].(M)["verdict"]); !strings.HasPrefix(v, "partly ready") {
+			t.Errorf("verdict: %s", v)
+		}
+	})
+
 	t.Run("hybrid key exchange, ML-DSA offered next to RS256", func(t *testing.T) {
 		srv := pqcIdP(t, nil, nil, M{"id_token_signing_alg_values_supported": []string{"RS256", "ML-DSA-65"}},
 			[]M{pqcRSAJWK(t, "sig"), pqJWK})

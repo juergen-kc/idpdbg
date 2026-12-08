@@ -14,6 +14,26 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Fixed
+- `at_hash` and `c_hash` in ID tokens signed with ML-DSA, SLH-DSA, `Ed25519`
+  or `Ed448` were checked with SHA-256, so valid tokens failed. They now
+  use the hash the OpenID Connect Token Hash Algorithm Implementer's Guide
+  assigns (SHAKE256 with 64 bytes for ML-DSA), checked against its
+  examples; for an algorithm with no hash defined the check is `info`.
+  Found by testing against a Keycloak build that signs with ML-DSA.
+
+### Changed
+- `pqc assess` no longer passes ML-DSA keys in a JWKS when the metadata
+  lists no ML-DSA algorithm the server signs with: tokens are still signed
+  classically, as with Keycloak's current main branch, which publishes the
+  keys but cannot use them yet.
+
+### Added
+- Interop tests against Keycloak with ML-DSA keys (a pinned nightly in CI):
+  JWKS with `AKP` keys, RS256 tokens verified among them, `pqc assess`,
+  and ML-DSA ID and access tokens once the Keycloak under test signs with
+  ML-DSA (`scripts/keycloak-pq.sh`, `KC_PQ_IMAGE`).
+
 ## [0.48.0] - 2026-12-08
 
 ### Added

@@ -36,8 +36,10 @@ WS-Federation metadata, CycloneDX CBOM); JWE with HPKE and ML-KEM
 (draft-ietf-jose-hpke-encrypt, draft-ietf-jose-hpke-pq-pqt) in `jwe encrypt`,
 `jwe decrypt` and `jwe keygen`. Next, in this order:
 
-- ML-DSA token signing against a real IdP, once Keycloak ships it
-  (planned for Keycloak 27)
+- ML-DSA token signing against a real IdP in CI, once Keycloak merges it
+  (keycloak/keycloak#50358): until then CI tests ML-DSA keys from a
+  nightly, and the ML-DSA token tests pass against a local build of that
+  pull request
 - XML Signature with ML-DSA for SAML, once the URIs are registered
 - PKINIT with ML-KEM (draft-bokovoy-kitten-pkinit-pqc), once a KDC
   implements it
