@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-08
+
 ### Added
 - `pqc assess`: how ready an identity system is for post-quantum
   cryptography, from what it publishes. TLS key exchange and certificates
@@ -1108,7 +1110,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.46.0...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.47.0...HEAD
+[0.47.0]: https://github.com/juergen-kc/idpdbg/compare/v0.46.0...v0.47.0
 [0.46.0]: https://github.com/juergen-kc/idpdbg/compare/v0.45.0...v0.46.0
 [0.45.0]: https://github.com/juergen-kc/idpdbg/compare/v0.44.0...v0.45.0
 [0.44.0]: https://github.com/juergen-kc/idpdbg/compare/v0.43.0...v0.44.0
