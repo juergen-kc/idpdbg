@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-08
+
 ### Added
 - Composite ML-DSA certificates (RFC 10073): `pki decode` shows the key
   (both components) and the signature algorithm, checks signatures in a
@@ -1200,7 +1202,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.51.0...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.52.0...HEAD
+[0.52.0]: https://github.com/juergen-kc/idpdbg/compare/v0.51.0...v0.52.0
 [0.51.0]: https://github.com/juergen-kc/idpdbg/compare/v0.50.0...v0.51.0
 [0.50.0]: https://github.com/juergen-kc/idpdbg/compare/v0.49.0...v0.50.0
 [0.49.0]: https://github.com/juergen-kc/idpdbg/compare/v0.48.0...v0.49.0
