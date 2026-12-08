@@ -53,6 +53,23 @@
           "value": "alice-interop-pw"
         }
       ]
+    },
+    {
+      "username": "bob",
+      "enabled": true,
+      "email": "bob@example.com",
+      "emailVerified": true,
+      "firstName": "Bob",
+      "lastName": "Builder",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "bob-interop-pw"
+        }
+      ],
+      "requiredActions": [
+        "webauthn-register"
+      ]
     }
   ],
   "clients": [
@@ -100,5 +117,12 @@
         "access.token.signed.response.alg": "ML-DSA-87"
       }
     }
-  ]
+  ],
+  "webAuthnPolicySignatureAlgorithms": [
+    "ML-DSA-65",
+    "ML-DSA-44",
+    "ML-DSA-87",
+    "ES256"
+  ],
+  "webAuthnPolicyRpEntityName": "idpdbg-pq"
 }

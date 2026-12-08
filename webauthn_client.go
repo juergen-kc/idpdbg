@@ -6,6 +6,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -167,8 +168,22 @@ func newCredentialKey(alg int) (crypto.Signer, map[any]any, error) {
 		}
 		return k, coseOf(k.Public(), alg), nil
 	}
-	return nil, nil, fmt.Errorf("algorithm %d is not supported by the software authenticator (ES256 -7, EdDSA -8, RS256 -257)", alg)
+	if isMLDSAAlg(alg) {
+		k, err := mldsa.GenerateKey(mldsaAlgs[coseAlgs[int64(alg)]]())
+		if err != nil {
+			return nil, nil, err
+		}
+		return k, coseOf(k.Public(), alg), nil
+	}
+	return nil, nil, fmt.Errorf("algorithm %d is not supported by the software authenticator (%s)", alg, softAlgList)
 }
+
+// softAlgs are the COSE algorithms the software authenticator makes keys for.
+var softAlgs = map[int]bool{-7: true, -8: true, -257: true, -48: true, -49: true, -50: true}
+
+const softAlgList = "ES256 -7, EdDSA -8, RS256 -257, ML-DSA-44 -48, ML-DSA-65 -49, ML-DSA-87 -50"
+
+func isMLDSAAlg(alg int) bool { return alg <= -48 && alg >= -50 }
 
 func coseOf(pub crypto.PublicKey, alg int) map[any]any {
 	switch k := pub.(type) {
@@ -179,6 +194,8 @@ func coseOf(pub crypto.PublicKey, alg int) map[any]any {
 	case *rsa.PublicKey:
 		e := big32(k.E)
 		return map[any]any{1: 3, 3: alg, -1: k.N.Bytes(), -2: e}
+	case *mldsa.PublicKey:
+		return map[any]any{1: coseKtyAKP, 3: alg, -1: k.Bytes()}
 	}
 	return nil
 }
@@ -192,8 +209,9 @@ func big32(e int) []byte {
 }
 
 func webauthnSign(k crypto.Signer, alg int, data []byte) ([]byte, error) {
-	switch alg {
-	case -8:
+	switch {
+	case alg == -8, isMLDSAAlg(alg):
+		// EdDSA and ML-DSA sign the data itself (ML-DSA with an empty context).
 		return k.Sign(rand.Reader, data, crypto.Hash(0))
 	default:
 		sum := sha256.Sum256(data)
@@ -337,6 +355,15 @@ func creationOptionChecks(cs *Checks, o M) {
 		cs.add("options: pubKeyCredParams includes RS256", "info", "offered "+strings.Join(algs, ", ")+"; Windows Hello and some security keys use RS256 (-257)", "WebAuthn §5.4")
 	default:
 		cs.add("options: pubKeyCredParams", "pass", strings.Join(algs, ", "), "WebAuthn §5.4")
+	}
+	var pq []string
+	for _, a := range []int{-48, -49, -50} {
+		if has[a] {
+			pq = append(pq, coseAlgs[int64(a)])
+		}
+	}
+	if len(pq) > 0 {
+		cs.add("options: post-quantum algorithms", "info", "the relying party accepts "+strings.Join(pq, ", ")+" (draft-ietf-cose-dilithium); no security key or platform authenticator makes ML-DSA passkeys yet, the software authenticator does", "draft-ietf-cose-dilithium")
 	}
 	enumCheck(cs, "attestation", str(o["attestation"]), "none", "indirect", "direct", "enterprise")
 	if sel, ok := o["authenticatorSelection"].(map[string]any); ok {
@@ -649,19 +676,22 @@ func runWebAuthnRegister(c *Ctx) (M, error) {
 				alg = 0
 				for _, p := range params {
 					m, _ := p.(map[string]any)
-					if a, _ := m["alg"].(float64); a == -7 || a == -8 || a == -257 {
+					if a, _ := m["alg"].(float64); softAlgs[int(a)] {
 						alg = int(a)
 						break
 					}
 				}
 				if alg == 0 {
-					return nil, errors.New("the server offers no algorithm the software authenticator supports (ES256, EdDSA, RS256); a security key (authenticator=usb) may")
+					return nil, errors.New("the server offers no algorithm the software authenticator supports (" + softAlgList + "); a security key (authenticator=usb) may")
 				}
 			}
 		}
 		key, cose, err := newCredentialKey(alg)
 		if err != nil {
 			return nil, err
+		}
+		if f := c.Str("attestation_format"); isMLDSAAlg(alg) && (f == "fido-u2f" || f == "tpm" || f == "android-key" || f == "apple") {
+			return nil, fmt.Errorf("attestation_format %s with ML-DSA: no such authenticator exists (none, packed or packed-x5c work)", f)
 		}
 		credID := make([]byte, 32)
 		rand.Read(credID)
@@ -981,14 +1011,14 @@ func init() {
 		&Op{
 			Name: "webauthn.register",
 			Summary: "Register a passkey with a relying party: fetches (or takes) the creation options and checks them (challenge, user handle, algorithms, RP ID against the origin), makes the credential, submits it and reports whether the server accepts it. " +
-				"The authenticator is a software one (ES256, EdDSA or RS256; none, packed self attestation, packed with an attestation certificate chain, fido-u2f, tpm, android-key or apple) or, with authenticator=usb, a real security key over CTAP2 or U2F, whose attestation is verified locally (the person must touch the key: tell them first). " +
+				"The authenticator is a software one (ES256, EdDSA, RS256, or ML-DSA-44/65/87 (draft-ietf-cose-dilithium); none, packed self attestation, packed with an attestation certificate chain, fido-u2f, tpm, android-key or apple) or, with authenticator=usb, a real security key over CTAP2 or U2F, whose attestation is verified locally (the person must touch the key: tell them first). " +
 				"Returns the credential for webauthn.login. tamper sends a deliberately broken response to test that the server rejects it.",
 			Mutating: true,
 			Params: joinParams(common, []Param{
 				{Name: "authenticator", Type: "string", Enum: []string{"software", "usb"}, Default: "software", Desc: "software, or usb for a connected security key"},
 				{Name: "resident_key", Type: "bool", Desc: "Security key: make a discoverable credential (stored on the key, using one of its slots)"},
 				{Name: "metadata", Type: "bool", Desc: "Security key: check the key's attestation against the FIDO Metadata Service (model, certification, security status, chain to the model's root)"},
-				{Name: "alg", Type: "int", Desc: "Software authenticator: COSE algorithm (-7 ES256, -8 EdDSA, -257 RS256); default the server's first supported"},
+				{Name: "alg", Type: "int", Desc: "Software authenticator: COSE algorithm (-7 ES256, -8 EdDSA, -257 RS256, or post-quantum -48 ML-DSA-44, -49 ML-DSA-65, -50 ML-DSA-87); default the server's first supported"},
 				{Name: "attestation_format", Type: "string", Enum: []string{"none", "packed", "packed-x5c", "fido-u2f", "tpm", "android-key", "apple"}, Default: "none", Desc: "Software authenticator: attestation statement format: none, packed self attestation, packed with an attestation certificate (x5c), fido-u2f (ES256 only), tpm (a software TPM with the FIDO test manufacturer ID; ES256 or RS256), android-key (a software-backed Android Keystore key) or apple (Apple anonymous). Android Key and Apple chain to attestation_ca, not Google's or Apple's roots, so a relying party that pins those must reject them"},
 				{Name: "attestation_ca", Type: "string", Path: true, Explicit: true, Desc: "With packed-x5c, fido-u2f, tpm, android-key or apple: certificate and private key (PEM) of the CA that issues the attestation certificate, one the relying party trusts; default a throwaway CA, whose root the result shows"},
 				{Name: "backup_eligible", Type: "bool", Desc: "Mark the credential as a synced passkey (BE and BS flags)"},

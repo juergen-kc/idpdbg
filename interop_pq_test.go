@@ -10,13 +10,27 @@
 // RS256, and clients whose tokens are ML-DSA-65 or ML-DSA-87. Keycloak's
 // main branch publishes the keys but cannot sign with them yet; the
 // ML-DSA token tests skip until the Keycloak under test can.
+//
+// The realm's WebAuthn policy also takes ML-DSA passkeys (feature
+// webauthn-ml-dsa, verified by WebAuthn4j): the user bob registers one
+// from idpdbg's software authenticator for each ML-DSA parameter set.
 package main
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/url"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestPQKeycloak(t *testing.T) {
@@ -116,4 +130,228 @@ func TestPQKeycloak(t *testing.T) {
 		}
 		kcClean(t, kcRun(t, "jwt.verify", M{"token": access, "jwks_uri": issuer + "/protocol/openid-connect/certs"}, nil))
 	})
+
+	t.Run("ML-DSA passkeys", func(t *testing.T) {
+		for _, tc := range []struct {
+			alg    int
+			tamper string
+		}{{-48, ""}, {-49, ""}, {-50, ""}, {-49, "bad_attestation_signature"}} {
+			name := coseAlgs[int64(tc.alg)]
+			if tc.tamper != "" {
+				name += " " + tc.tamper
+			}
+			t.Run(name, func(t *testing.T) { kcPQPasskey(t, base, tc.alg, tc.tamper) })
+		}
+	})
+}
+
+const (
+	pqPasskeyUser = "bob"
+	pqPasskeyPass = "bob-interop-pw" // test fixture from testdata/keycloak-pq
+	pqCallback    = "http://localhost:8765/callback"
+)
+
+var (
+	jsStringRe = func(k string) *regexp.Regexp { return regexp.MustCompile(k + `\s*:\s*"([^"]*)"`) }
+	jsAlgsRe   = regexp.MustCompile(`signatureAlgorithms\s*:\s*\[([^\]]*)\]`)
+)
+
+// kcPQPasskey signs bob in with his password, answers Keycloak's
+// webauthn-register required action with an ML-DSA passkey of idpdbg's
+// software authenticator (packed self attestation, so WebAuthn4j verifies
+// an ML-DSA signature), and expects the code at the client's callback; or,
+// with tamper, the registration refused.
+func kcPQPasskey(t *testing.T, base string, alg int, tamper string) {
+	realm := base + "/realms/idpdbg-pq"
+	admin := kcPQAdmin(t, base)
+	user := admin.userID(t, pqPasskeyUser)
+	admin.do(t, "PUT", "/users/"+user, M{"requiredActions": []string{"webauthn-register"}}, nil)
+	label := fmt.Sprintf("idpdbg-%d-%d", -alg, time.Now().UnixNano())
+	t.Cleanup(func() { admin.deleteCredentials(t, user, label) })
+
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar, Timeout: 30 * time.Second, CheckRedirect: func(r *http.Request, _ []*http.Request) error {
+		if strings.HasPrefix(r.URL.String(), pqCallback) {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}}
+	page := func(resp *http.Response, err error) (*http.Response, string) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp, string(b)
+	}
+	verifier := rand.Text()
+	sum := sha256.Sum256([]byte(verifier))
+	q := url.Values{"client_id": {"idpdbg-pq"}, "response_type": {"code"}, "scope": {"openid"}, "redirect_uri": {pqCallback},
+		"state": {rand.Text()}, "code_challenge": {b64url(sum[:])}, "code_challenge_method": {"S256"}}
+	resp, body := page(c.Get(realm + "/protocol/openid-connect/auth?" + q.Encode()))
+	action := formAction(t, resp, body, "")
+	resp, body = page(c.PostForm(action, url.Values{"username": {pqPasskeyUser}, "password": {pqPasskeyPass}}))
+
+	m := jsAlgsRe.FindStringSubmatch(body)
+	if m == nil {
+		t.Fatalf("no WebAuthn registration page at %s (HTTP %d): %.300s", resp.Request.URL, resp.StatusCode, body)
+	}
+	var params []M
+	offered := false
+	for _, a := range strings.Split(m[1], ",") {
+		if n, err := strconv.Atoi(strings.TrimSpace(a)); err == nil {
+			params = append(params, M{"type": "public-key", "alg": n})
+			offered = offered || n == alg
+		}
+	}
+	if !offered {
+		t.Skipf("this Keycloak does not offer %s for passkeys (feature webauthn-ml-dsa): %v", coseAlgs[int64(alg)], params)
+	}
+	js := func(k string) string {
+		m := jsStringRe(k).FindStringSubmatch(body)
+		if m == nil {
+			t.Fatalf("no %s on the registration page", k)
+		}
+		return m[1]
+	}
+	opts, _ := json.Marshal(M{
+		"challenge":        js("challenge"),
+		"rp":               M{"id": js("rpId"), "name": js("rpEntityName")},
+		"user":             M{"id": js("userid"), "name": js("username"), "displayName": js("username")},
+		"pubKeyCredParams": params,
+	})
+	args := M{"options": string(opts), "origin": base, "alg": alg, "attestation_format": "packed"}
+	if tamper != "" {
+		args["tamper"] = tamper
+	}
+	reg := kcRun(t, "webauthn.register", args, nil)
+	cred, _ := reg["credential_response"].(M)
+	r, _ := cred["response"].(M)
+	if r == nil {
+		t.Fatalf("no credential response: %v", reg)
+	}
+	if got := r["publicKeyAlgorithm"]; fmt.Sprint(got) != strconv.Itoa(alg) {
+		t.Errorf("publicKeyAlgorithm %v, want %d", got, alg)
+	}
+	resp, body = page(c.PostForm(formAction(t, resp, body, "register"), url.Values{
+		"clientDataJSON":          {str(r["clientDataJSON"])},
+		"attestationObject":       {str(r["attestationObject"])},
+		"publicKeyCredentialId":   {str(cred["rawId"])},
+		"transports":              {"usb"},
+		"authenticatorLabel":      {label},
+		"authenticatorAttachment": {"cross-platform"},
+		"error":                   {""},
+	}))
+	loc := resp.Header.Get("Location")
+	accepted := resp.StatusCode == http.StatusFound && strings.HasPrefix(loc, pqCallback) && strings.Contains(loc, "code=")
+	stored := admin.credential(t, user, label)
+	if tamper != "" {
+		if accepted || stored != nil {
+			t.Errorf("Keycloak accepted a passkey with %s (HTTP %d, %s)", tamper, resp.StatusCode, loc)
+		}
+		return
+	}
+	if !accepted {
+		t.Fatalf("registration not accepted: HTTP %d %s: %.300s", resp.StatusCode, loc, body)
+	}
+	if stored == nil {
+		t.Fatal("Keycloak stored no passkey")
+	}
+	var data M
+	json.Unmarshal([]byte(str(stored["credentialData"])), &data)
+	if data["attestationStatementFormat"] != "packed" {
+		t.Errorf("stored attestation format %v", data["attestationStatementFormat"])
+	}
+}
+
+// formAction is the absolute action of the page's form (the one with the
+// id, or the first).
+func formAction(t *testing.T, resp *http.Response, body, id string) string {
+	t.Helper()
+	for _, m := range formRe.FindAllStringSubmatch(body, -1) {
+		a := attrs(m[1])
+		if id != "" && a["id"] != id {
+			continue
+		}
+		u, err := resp.Request.URL.Parse(a["action"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u.String()
+	}
+	t.Fatalf("no form %q at %s (HTTP %d): %.300s", id, resp.Request.URL, resp.StatusCode, body)
+	return ""
+}
+
+type kcPQAdminAPI struct{ base, token string }
+
+func kcPQAdmin(t *testing.T, base string) kcPQAdminAPI {
+	t.Helper()
+	resp, err := http.PostForm(base+"/realms/master/protocol/openid-connect/token", url.Values{
+		"grant_type": {"password"}, "client_id": {"admin-cli"}, "username": {"admin"}, "password": {"admin"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var tok struct {
+		AccessToken string `json:"access_token"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&tok); err != nil || tok.AccessToken == "" {
+		t.Fatalf("admin token: %v (HTTP %d)", err, resp.StatusCode)
+	}
+	return kcPQAdminAPI{base + "/admin/realms/idpdbg-pq", tok.AccessToken}
+}
+
+func (a kcPQAdminAPI) do(t *testing.T, method, path string, in, out any) {
+	t.Helper()
+	var body io.Reader
+	if in != nil {
+		b, _ := json.Marshal(in)
+		body = strings.NewReader(string(b))
+	}
+	req, _ := http.NewRequest(method, a.base+path, body)
+	req.Header.Set("Authorization", "Bearer "+a.token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("admin %s %s: HTTP %d %.300s", method, path, resp.StatusCode, b)
+	}
+	if out != nil {
+		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+			t.Fatalf("admin %s: %v", path, err)
+		}
+	}
+}
+
+func (a kcPQAdminAPI) userID(t *testing.T, name string) string {
+	var users []struct{ ID string }
+	a.do(t, "GET", "/users?exact=true&username="+url.QueryEscape(name), nil, &users)
+	if len(users) != 1 {
+		t.Fatalf("user %s: %v", name, users)
+	}
+	return users[0].ID
+}
+
+func (a kcPQAdminAPI) credential(t *testing.T, user, label string) M {
+	var creds []M
+	a.do(t, "GET", "/users/"+user+"/credentials", nil, &creds)
+	for _, c := range creds {
+		if c["type"] == "webauthn" && c["userLabel"] == label {
+			return c
+		}
+	}
+	return nil
+}
+
+func (a kcPQAdminAPI) deleteCredentials(t *testing.T, user, label string) {
+	if c := a.credential(t, user, label); c != nil {
+		a.do(t, "DELETE", "/users/"+user+"/credentials/"+str(c["id"]), nil, nil)
+	}
 }

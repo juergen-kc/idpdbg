@@ -18,7 +18,7 @@ MCP tool: `webauthn_decode`.
 | `--authenticator-data` | string | authenticatorData, base64url (authentication). |
 | `--signature` | string | Assertion signature, base64url. |
 | `--public-key` | string | Credential public key for assertions: COSE (base64url), JWK or PEM (CLI: @file). CLI: `@path` reads a file, `-` reads stdin. |
-| `--alg` | string | Signature algorithm when public_key is a JWK or PEM (ES256, RS256, PS256, EdDSA). |
+| `--alg` | string | Signature algorithm when public_key is a JWK or PEM (ES256, RS256, PS256, EdDSA, ML-DSA-44/65/87; default follows the key). |
 | `--expected-challenge` | string | Challenge the RP issued (base64url). |
 | `--expected-origin` | string | Origin the ceremony must come from, e.g. https://example.com. |
 | `--rp-id` | string | RP ID whose SHA-256 must be the rpIdHash. |
@@ -30,7 +30,7 @@ Plus the [common parameters](README.md#common-parameters).
 
 ## webauthn register
 
-Register a passkey with a relying party: fetches (or takes) the creation options and checks them (challenge, user handle, algorithms, RP ID against the origin), makes the credential, submits it and reports whether the server accepts it. The authenticator is a software one (ES256, EdDSA or RS256; none, packed self attestation, packed with an attestation certificate chain, fido-u2f, tpm, android-key or apple) or, with authenticator=usb, a real security key over CTAP2 or U2F, whose attestation is verified locally (the person must touch the key: tell them first). Returns the credential for webauthn.login. tamper sends a deliberately broken response to test that the server rejects it.
+Register a passkey with a relying party: fetches (or takes) the creation options and checks them (challenge, user handle, algorithms, RP ID against the origin), makes the credential, submits it and reports whether the server accepts it. The authenticator is a software one (ES256, EdDSA, RS256, or ML-DSA-44/65/87 (draft-ietf-cose-dilithium); none, packed self attestation, packed with an attestation certificate chain, fido-u2f, tpm, android-key or apple) or, with authenticator=usb, a real security key over CTAP2 or U2F, whose attestation is verified locally (the person must touch the key: tell them first). Returns the credential for webauthn.login. tamper sends a deliberately broken response to test that the server rejects it.
 
 MCP tool: `webauthn_register`. **Changes data at the remote system.**
 
@@ -53,7 +53,7 @@ MCP tool: `webauthn_register`. **Changes data at the remote system.**
 | `--authenticator` | string | software, or usb for a connected security key. Default `software`. One of `software`, `usb`. |
 | `--resident-key` | bool | Security key: make a discoverable credential (stored on the key, using one of its slots). |
 | `--metadata` | bool | Security key: check the key's attestation against the FIDO Metadata Service (model, certification, security status, chain to the model's root). |
-| `--alg` | int | Software authenticator: COSE algorithm (-7 ES256, -8 EdDSA, -257 RS256); default the server's first supported. |
+| `--alg` | int | Software authenticator: COSE algorithm (-7 ES256, -8 EdDSA, -257 RS256, or post-quantum -48 ML-DSA-44, -49 ML-DSA-65, -50 ML-DSA-87); default the server's first supported. |
 | `--attestation-format` | string | Software authenticator: attestation statement format: none, packed self attestation, packed with an attestation certificate (x5c), fido-u2f (ES256 only), tpm (a software TPM with the FIDO test manufacturer ID; ES256 or RS256), android-key (a software-backed Android Keystore key) or apple (Apple anonymous). Android Key and Apple chain to attestation_ca, not Google's or Apple's roots, so a relying party that pins those must reject them. Default `none`. One of `none`, `packed`, `packed-x5c`, `fido-u2f`, `tpm`, `android-key`, `apple`. |
 | `--attestation-ca` | string | With packed-x5c, fido-u2f, tpm, android-key or apple: certificate and private key (PEM) of the CA that issues the attestation certificate, one the relying party trusts; default a throwaway CA, whose root the result shows. May be a file path (CLI or profile only). Over MCP it must be passed in the call, never taken from a profile or the environment. |
 | `--backup-eligible` | bool | Mark the credential as a synced passkey (BE and BS flags). |

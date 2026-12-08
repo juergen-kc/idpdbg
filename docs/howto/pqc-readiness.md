@@ -103,6 +103,24 @@ or the JSON serialization, and checks the HPKE rules (no `enc` or `ek` with
 integrated encryption, empty IV and tag, `ek` present with key encryption).
 The keys are `AKP` JWKs; the public one is about 1.6 KB for `HPKE-9`.
 
+## Try post-quantum passkeys
+
+idpdbg's software authenticator makes ML-DSA passkeys (COSE key type `AKP`,
+draft-ietf-cose-dilithium): `-48` ML-DSA-44, `-49` ML-DSA-65, `-50`
+ML-DSA-87. Use them to see whether a relying party accepts them, verifies
+their signatures, and refuses a broken one:
+
+```bash
+idpdbg webauthn register --server https://rp.example.com --alg -49 --attestation-format packed --out cred.txt
+idpdbg webauthn register --server https://rp.example.com --alg -49 --attestation-format packed --tamper bad_attestation_signature
+idpdbg webauthn login --server https://rp.example.com --credential @cred.txt
+```
+
+Without `--alg` idpdbg picks the relying party's first algorithm, and says
+when the relying party offers ML-DSA. The public key is 1312 to 2592 bytes
+and a signature 2420 to 4627, far more than ES256's 64: relying parties that
+cap the size of a credential or of a form field reject them for that alone.
+
 ## Deadlines it measures against
 
 | Source | What | When |

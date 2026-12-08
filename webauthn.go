@@ -6,6 +6,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"crypto/sha256"
 	stdasn1 "encoding/asn1"
@@ -198,7 +199,14 @@ func cborJSON(v any) any {
 
 // ---- COSE keys (RFC 9052/9053) ----
 
-var coseAlgs = map[int64]string{-7: "ES256", -35: "ES384", -36: "ES512", -8: "EdDSA", -257: "RS256", -258: "RS384", -259: "RS512", -37: "PS256", -38: "PS384", -39: "PS512", -65535: "RS1"}
+var coseAlgs = map[int64]string{-7: "ES256", -35: "ES384", -36: "ES512", -8: "EdDSA", -257: "RS256", -258: "RS384", -259: "RS512", -37: "PS256", -38: "PS384", -39: "PS512", -65535: "RS1",
+	// Fully specified (RFC 9864) and ML-DSA (draft-ietf-cose-dilithium).
+	-9: "ESP256", -51: "ESP384", -52: "ESP512", -19: "Ed25519",
+	-48: "ML-DSA-44", -49: "ML-DSA-65", -50: "ML-DSA-87"}
+
+// coseKtyAKP is the COSE key type of ML-DSA keys (draft-ietf-cose-dilithium):
+// -1 is the public key, -2 the seed.
+const coseKtyAKP = 7
 
 func coseInt(m map[any]any, k int64) (int64, bool) {
 	v, ok := m[k].(int64)
@@ -236,6 +244,16 @@ func coseKey(v any) (any, string, error) {
 		return &ecdsa.PublicKey{Curve: curve, X: x, Y: y}, alg, nil
 	case 3:
 		return &rsa.PublicKey{N: new(big.Int).SetBytes(coseBytes(m, -1)), E: int(new(big.Int).SetBytes(coseBytes(m, -2)).Int64())}, alg, nil
+	case coseKtyAKP:
+		params := mldsaAlgs[alg]
+		if params == nil {
+			return nil, alg, fmt.Errorf("unsupported AKP algorithm %s (ML-DSA-44 -48, ML-DSA-65 -49, ML-DSA-87 -50)", alg)
+		}
+		pub, err := mldsa.NewPublicKey(params(), coseBytes(m, -1))
+		if err != nil {
+			return nil, alg, fmt.Errorf("%s public key: %w", alg, err)
+		}
+		return pub, alg, nil
 	case 1:
 		crv, _ := coseInt(m, -1)
 		if crv != 6 {
@@ -262,7 +280,7 @@ func webauthnVerify(alg string, pub any, data, sig []byte) error {
 		h = crypto.SHA1
 	}
 	var digest []byte
-	if alg != "EdDSA" {
+	if alg != "EdDSA" && alg != "Ed25519" {
 		hh := h.New()
 		hh.Write(data)
 		digest = hh.Sum(nil)
@@ -281,6 +299,15 @@ func webauthnVerify(alg string, pub any, data, sig []byte) error {
 	case ed25519.PublicKey:
 		if !ed25519.Verify(k, data, sig) {
 			return errors.New("Ed25519 signature does not verify")
+		}
+		return nil
+	case *mldsa.PublicKey:
+		// ML-DSA signs the data itself, with an empty context.
+		if name := k.Parameters().String(); name != alg {
+			return fmt.Errorf("an %s key cannot verify an %s signature", name, alg)
+		}
+		if err := mldsa.Verify(k, data, sig, nil); err != nil {
+			return fmt.Errorf("%s signature does not verify", alg)
 		}
 		return nil
 	}
@@ -385,13 +412,13 @@ func webauthnInputs(c *Ctx) (*webauthnInput, error) {
 	fields := map[string]*[]byte{"client_data_json": &in.ClientData, "authenticator_data": &in.AuthData, "attestation_object": &in.AttObj, "signature": &in.Sig}
 	if cred := c.Str("credential"); cred != "" {
 		var pkc struct {
-			Response map[string]string `json:"response"`
+			Response map[string]any `json:"response"` // also transports (a list) and publicKeyAlgorithm (a number)
 		}
 		if err := json.Unmarshal([]byte(cred), &pkc); err != nil || pkc.Response == nil {
 			return nil, errors.New("credential must be a PublicKeyCredential JSON object with a response member")
 		}
 		for name, ptr := range map[string]*[]byte{"clientDataJSON": &in.ClientData, "authenticatorData": &in.AuthData, "attestationObject": &in.AttObj, "signature": &in.Sig, "userHandle": &in.UserHandle} {
-			if v := pkc.Response[name]; v != "" {
+			if v, _ := pkc.Response[name].(string); v != "" {
 				b, err := binParam(v)
 				if err != nil {
 					return nil, fmt.Errorf("credential.response.%s: %w", name, err)
@@ -643,6 +670,8 @@ func webauthnPublicKey(s, alg string) (any, string, error) {
 			alg = "ES256"
 		case ed25519.PublicKey:
 			alg = "EdDSA"
+		case *mldsa.PublicKey:
+			alg = pub.(*mldsa.PublicKey).Parameters().String()
 		default:
 			alg = "RS256"
 		}
@@ -661,7 +690,7 @@ func init() {
 			{Name: "authenticator_data", Type: "string", Desc: "authenticatorData, base64url (authentication)"},
 			{Name: "signature", Type: "string", Desc: "Assertion signature, base64url"},
 			{Name: "public_key", Type: "string", File: true, Desc: "Credential public key for assertions: COSE (base64url), JWK or PEM (CLI: @file)"},
-			{Name: "alg", Type: "string", Desc: "Signature algorithm when public_key is a JWK or PEM (ES256, RS256, PS256, EdDSA)"},
+			{Name: "alg", Type: "string", Desc: "Signature algorithm when public_key is a JWK or PEM (ES256, RS256, PS256, EdDSA, ML-DSA-44/65/87; default follows the key)"},
 			{Name: "expected_challenge", Type: "string", Desc: "Challenge the RP issued (base64url)"},
 			{Name: "expected_origin", Type: "string", Desc: "Origin the ceremony must come from, e.g. https://example.com"},
 			{Name: "rp_id", Type: "string", Desc: "RP ID whose SHA-256 must be the rpIdHash"},

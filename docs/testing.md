@@ -66,7 +66,12 @@ is in [development.md](development.md#interop-tests).
   pass: ML-DSA-65 ID and access tokens, an ML-DSA-87 access token, and
   `at_hash` computed with SHAKE256 as the OpenID Connect Token Hash
   Algorithm Implementer's Guide specifies. Before that guide, idpdbg used
-  SHA-256 there and reported a mismatch.
+  SHA-256 there and reported a mismatch. The same realm takes ML-DSA
+  passkeys (experimental feature `webauthn-ml-dsa`, verified by
+  WebAuthn4j): the software authenticator registers an ML-DSA-44, -65 and
+  -87 passkey through the `webauthn-register` required action, with packed
+  self attestation so that Keycloak verifies an ML-DSA signature, and a
+  passkey with a broken attestation signature is refused.
 - Samba 4.22 as an AD domain controller (functional level 2016), in CI on
   every push (`interop_samba_test.go`, set up by `testdata/samba`). It covers:
   - kinit, keytabs, service tickets with PAC verification, and RC4 tickets
@@ -188,8 +193,10 @@ Compared with the upstream debugger, this version leaves out:
   `origin`) and checked with `vp dc_response`, and the mdoc handover is
   checked against the example in OpenID4VP 1.0 Appendix B.2.6.2, but no
   browser or third-party wallet takes part.
-- For the software authenticator, ML-DSA keys in COSE (passkeys). Its TPM,
-  Android Key and Apple attestation is tested against go-webauthn (which
+- Signing in with an ML-DSA passkey at a real relying party: Keycloak's
+  default sign-in doesn't ask for a passkey, so ML-DSA assertions are
+  verified by idpdbg's own decoder only.
+- For the software authenticator, its TPM, Android Key and Apple attestation is tested against go-webauthn (which
   verifies TPM attestation in full, and rejects Android Key and Apple for
   not chaining to Google's and Apple's roots) and idpdbg's own decoder,
   not against a relying party that trusts its CA for those two.

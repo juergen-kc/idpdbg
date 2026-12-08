@@ -14,6 +14,25 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Added
+- Post-quantum passkeys: the software authenticator of `webauthn register`
+  makes ML-DSA-44, ML-DSA-65 and ML-DSA-87 keys (`--alg -48`, `-49`, `-50`;
+  COSE key type `AKP`, draft-ietf-cose-dilithium), with attestation `none`,
+  `packed` or `packed-x5c`, and `webauthn login` signs with them.
+  `webauthn decode` verifies ML-DSA attestation and assertion signatures
+  (with the credential's public key as PEM or JWK), and also takes the
+  fully specified algorithms ESP256, ESP384, ESP512 and Ed25519 (RFC 9864).
+  An info check says when a relying party offers ML-DSA.
+- Interop: Keycloak's `webauthn-ml-dsa` feature (WebAuthn4j) accepts
+  idpdbg's ML-DSA-44, -65 and -87 passkeys with packed self attestation,
+  and refuses one with a broken attestation signature; in CI with the
+  other post-quantum Keycloak tests.
+
+### Fixed
+- `webauthn decode` refused credentials with a `transports` list or a
+  `publicKeyAlgorithm` in the response, including idpdbg's own
+  `credential_response`.
+
 ## [0.49.0] - 2026-12-08
 
 ### Fixed

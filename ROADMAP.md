@@ -34,7 +34,8 @@ Post-quantum cryptography across the identity stack, as the standards
 settle. Done: `pqc assess` (TLS, OAuth and OIDC metadata, JWKS, SAML and
 WS-Federation metadata, CycloneDX CBOM); JWE with HPKE and ML-KEM
 (draft-ietf-jose-hpke-encrypt, draft-ietf-jose-hpke-pq-pqt) in `jwe encrypt`,
-`jwe decrypt` and `jwe keygen`. Next, in this order:
+`jwe decrypt` and `jwe keygen`; ML-DSA passkeys for the software
+authenticator, registered at Keycloak. Next, in this order:
 
 - ML-DSA token signing against a real IdP in CI, once Keycloak merges it
   (keycloak/keycloak#50358): until then CI tests ML-DSA keys from a
@@ -50,8 +51,6 @@ Legacy or niche: planned when someone needs them.
 
 - Composite (hybrid ML-DSA plus classical) and SLH-DSA certificates, once
   Go's standard library supports them
-- ML-DSA keys in COSE for the software authenticator (passkeys), once
-  relying parties accept them
 - On Windows, the `fido` commands without administrator rights (Windows'
   WebAuthn API has no credential management for security keys)
 
