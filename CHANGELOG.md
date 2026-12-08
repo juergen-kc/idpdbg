@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.51.0] - 2026-12-08
+
 ### Added
 - Composite ML-DSA JWTs (RFC 10073 in JOSE, draft-ietf-jose-pq-composite-sigs-07):
   `jwt sign` and `jwt verify` take `ML-DSA-44-ES256`, `ML-DSA-65-ES256`,
@@ -1185,7 +1187,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.50.0...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.51.0...HEAD
+[0.51.0]: https://github.com/juergen-kc/idpdbg/compare/v0.50.0...v0.51.0
 [0.50.0]: https://github.com/juergen-kc/idpdbg/compare/v0.49.0...v0.50.0
 [0.49.0]: https://github.com/juergen-kc/idpdbg/compare/v0.48.0...v0.49.0
 [0.48.0]: https://github.com/juergen-kc/idpdbg/compare/v0.47.0...v0.48.0
