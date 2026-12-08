@@ -32,10 +32,10 @@ details.
 
 Post-quantum cryptography across the identity stack, as the standards
 settle. Done: `pqc assess` (TLS, OAuth and OIDC metadata, JWKS, SAML and
-WS-Federation metadata, CycloneDX CBOM). Next, in this order:
+WS-Federation metadata, CycloneDX CBOM); JWE with HPKE and ML-KEM
+(draft-ietf-jose-hpke-encrypt, draft-ietf-jose-hpke-pq-pqt) in `jwe encrypt`,
+`jwe decrypt` and `jwe keygen`. Next, in this order:
 
-- JWE with ML-KEM: the HPKE suites of draft-ietf-jose-hpke-pq-pqt in
-  `jwe encrypt` and `jwe decrypt` (Go's standard library has the KEMs)
 - ML-DSA token signing against a real IdP, once Keycloak ships it
   (planned for Keycloak 27)
 - XML Signature with ML-DSA for SAML, once the URIs are registered

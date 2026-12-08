@@ -397,15 +397,20 @@ func contentEncrypt(enc string, cek, plain, aad []byte) (iv, ct, tag []byte, err
 type jweParts struct {
 	Header                      M
 	B64Header                   string
+	AAD                         []byte // the AEAD additional data: the protected header, plus "." and the JWE AAD in the JSON serialization
 	EncKey, IV, Ciphertext, Tag []byte
+	JSON                        bool
 }
 
 func parseJWE(s string) (*jweParts, error) {
+	if looksLikeJSON(s) {
+		return parseJWEJSON(s)
+	}
 	parts := strings.Split(strings.TrimSpace(s), ".")
 	if len(parts) != 5 {
 		return nil, fmt.Errorf("not a compact JWE: expected 5 parts, found %d", len(parts))
 	}
-	p := &jweParts{B64Header: parts[0]}
+	p := &jweParts{B64Header: parts[0], AAD: []byte(parts[0])}
 	hb, err := b64urlDecode(parts[0])
 	if err != nil || json.Unmarshal(hb, &p.Header) != nil {
 		return nil, errors.New("the protected header is not base64url JSON")
@@ -414,6 +419,62 @@ func parseJWE(s string) (*jweParts, error) {
 	for i, d := range dec {
 		if *d, err = b64urlDecode(parts[i+1]); err != nil {
 			return nil, fmt.Errorf("part %d is not base64url", i+2)
+		}
+	}
+	return p, nil
+}
+
+// parseJWEJSON reads the flattened JSON serialization, or the general one
+// with a single recipient (RFC 7516 §7.2). The protected, shared unprotected
+// and per-recipient headers are merged; they must not share a name.
+func parseJWEJSON(s string) (*jweParts, error) {
+	var j struct {
+		Protected, AAD, IV, Ciphertext, Tag string
+		EncryptedKey                        string `json:"encrypted_key"`
+		Unprotected, Header                 M
+		Recipients                          []struct {
+			Header       M
+			EncryptedKey string `json:"encrypted_key"`
+		}
+	}
+	if err := json.Unmarshal([]byte(s), &j); err != nil {
+		return nil, fmt.Errorf("not a JWE JSON serialization: %w", err)
+	}
+	if j.Recipients != nil {
+		if len(j.Recipients) != 1 || j.Header != nil || j.EncryptedKey != "" {
+			return nil, fmt.Errorf("a JWE for %d recipients: idpdbg decrypts one recipient at a time", len(j.Recipients))
+		}
+		j.Header, j.EncryptedKey = j.Recipients[0].Header, j.Recipients[0].EncryptedKey
+	}
+	if j.Ciphertext == "" {
+		return nil, errors.New("not a JWE JSON serialization: no ciphertext")
+	}
+	p := &jweParts{B64Header: j.Protected, AAD: []byte(j.Protected), Header: M{}, JSON: true}
+	if j.AAD != "" {
+		p.AAD = []byte(j.Protected + "." + j.AAD)
+	}
+	if j.Protected != "" {
+		hb, err := b64urlDecode(j.Protected)
+		if err != nil || json.Unmarshal(hb, &p.Header) != nil {
+			return nil, errors.New("the protected header is not base64url JSON")
+		}
+	}
+	for _, h := range []M{j.Unprotected, j.Header} {
+		for k, v := range h {
+			if _, dup := p.Header[k]; dup {
+				return nil, fmt.Errorf("header parameter %q appears in more than one header (RFC 7516 §7.2.1)", k)
+			}
+			p.Header[k] = v
+		}
+	}
+	var err error
+	for _, f := range []struct {
+		name string
+		in   string
+		out  *[]byte
+	}{{"encrypted_key", j.EncryptedKey, &p.EncKey}, {"iv", j.IV, &p.IV}, {"ciphertext", j.Ciphertext, &p.Ciphertext}, {"tag", j.Tag, &p.Tag}} {
+		if *f.out, err = b64urlDecode(f.in); err != nil {
+			return nil, fmt.Errorf("%s is not base64url", f.name)
 		}
 	}
 	return p, nil
@@ -519,7 +580,7 @@ func runJWEDecrypt(c *Ctx) (M, error) {
 	var cs Checks
 	out := M{"header": p.Header}
 	defer func() { out["checks"] = cs }()
-	alg, enc := str(p.Header["alg"]), str(p.Header["enc"])
+	alg := str(p.Header["alg"])
 	switch {
 	case alg == "RSA1_5":
 		cs.add("key management algorithm", "warn", "RSA1_5 is open to padding-oracle attacks; use RSA-OAEP-256 or ECDH-ES", "RFC 8725 §3.2")
@@ -530,30 +591,52 @@ func runJWEDecrypt(c *Ctx) (M, error) {
 			cs.add("PBES2 iteration count", "warn", fmt.Sprintf("p2c=%v is low; RFC 7518 recommends at least 1000", p.Header["p2c"]), "RFC 7518 §4.8.1.2")
 		}
 	}
+	var plain []byte
+	if isHPKEAlg(alg) {
+		if plain, err = hpkeDecrypt(&cs, p, c.Str("key")); plain == nil {
+			return out, err
+		}
+	} else if plain, err = jweDecryptClassic(c, &cs, p); plain == nil {
+		return out, err
+	}
+	return jweDecryptedOut(out, &cs, p, plain), nil
+}
+
+// jweDecryptClassic decrypts with the algorithms of RFC 7518. It returns nil
+// plaintext when a check failed.
+func jweDecryptClassic(c *Ctx, cs *Checks, p *jweParts) ([]byte, error) {
+	alg, enc := str(p.Header["alg"]), str(p.Header["enc"])
 	if _, ok := encKeyBits[enc]; !ok {
 		cs.add("content encryption algorithm", "fail", "unsupported enc "+enc, "RFC 7518 §5.1")
-		return out, nil
+		return nil, nil
 	}
 	var key any
+	var err error
 	if k := c.Str("key"); k != "" {
 		if key, err = loadPrivateKey(k); err != nil {
-			return out, fmt.Errorf("key: %w", err)
+			return nil, fmt.Errorf("key: %w", err)
 		}
 	} else if !strings.HasPrefix(alg, "PBES2-") {
-		return out, errors.New("pass key (PEM, or a private/oct JWK)")
+		return nil, errors.New("pass key (PEM, or a private/oct JWK)")
 	}
 	cek, err := unwrapCEK(p, key, c.Str("password"))
 	if !cs.ok(err == nil, "content key recovered ("+alg+")", detailOr(err, ""), "RFC 7516 §5.2") {
-		return out, nil
+		return nil, nil
 	}
-	plain, err := contentDecrypt(enc, cek, p.IV, p.Ciphertext, p.Tag, []byte(p.B64Header))
+	plain, err := contentDecrypt(enc, cek, p.IV, p.Ciphertext, p.Tag, p.AAD)
 	if !cs.ok(err == nil, "decrypted and authenticated ("+enc+")", detailOr(err, ""), "RFC 7516 §5.2") {
-		return out, nil
+		return nil, nil
 	}
+	return plain, nil
+}
+
+// jweDecryptedOut decompresses and describes the plaintext.
+func jweDecryptedOut(out M, cs *Checks, p *jweParts, plain []byte) M {
 	if str(p.Header["zip"]) == "DEF" {
+		var err error
 		if plain, err = io.ReadAll(io.LimitReader(flate.NewReader(bytes.NewReader(plain)), 16<<20)); err != nil {
 			cs.add("decompression", "fail", err.Error(), "RFC 7516 §4.1.3")
-			return out, nil
+			return out
 		}
 		cs.add("compression before encryption", "info", "zip=DEF can leak plaintext length information", "RFC 8725 §3.6")
 	}
@@ -569,30 +652,41 @@ func runJWEDecrypt(c *Ctx) (M, error) {
 	case json.Unmarshal(plain, &js) == nil:
 		out["payload"] = js
 		if m, ok := js.(map[string]any); ok {
-			timeChecks(&cs, m, 60)
+			timeChecks(cs, m, 60)
 		}
 	default:
 		out["payload_text"] = string(plain)
 	}
-	return out, nil
+	return out
 }
 
 // ---- encrypt ----
 
 func runJWEEncrypt(c *Ctx) (M, error) {
 	alg, enc := c.Str("alg"), c.Str("enc")
-	if _, ok := encKeyBits[enc]; !ok {
-		return nil, fmt.Errorf("unsupported enc %q", enc)
-	}
-	header := M{"alg": alg, "enc": enc}
+	header := M{"alg": alg}
 	if kid := c.Str("kid"); kid != "" {
 		header["kid"] = kid
 	}
 	if cty := c.Str("cty"); cty != "" {
 		header["cty"] = cty
 	}
+	payload, err := jwePayload(c)
+	if err != nil {
+		return nil, err
+	}
+	if isHPKEAlg(alg) {
+		token, err := hpkeEncrypt(header, c.Str("key"), enc, payload)
+		if err != nil {
+			return nil, err
+		}
+		return M{"token": token, "header": header}, nil
+	}
+	if _, ok := encKeyBits[enc]; !ok {
+		return nil, fmt.Errorf("unsupported enc %q", enc)
+	}
+	header["enc"] = enc
 	var key any
-	var err error
 	if alg == "dir" || strings.HasSuffix(alg, "KW") && !strings.HasPrefix(alg, "ECDH-ES") && !strings.HasPrefix(alg, "PBES2") {
 		if key, err = loadPrivateKey(c.Str("key")); err != nil {
 			return nil, fmt.Errorf("key: %w", err)
@@ -671,6 +765,16 @@ func runJWEEncrypt(c *Ctx) (M, error) {
 	}
 	hb, _ := json.Marshal(header)
 	b64h := b64url(hb)
+	iv, ct, tag, err := contentEncrypt(enc, cek, payload, []byte(b64h))
+	if err != nil {
+		return nil, err
+	}
+	token := strings.Join([]string{b64h, b64url(encKey), b64url(iv), b64url(ct), b64url(tag)}, ".")
+	return M{"token": token, "header": header}, nil
+}
+
+// jwePayload is the plaintext: payload, or claims as JSON.
+func jwePayload(c *Ctx) ([]byte, error) {
 	payload := []byte(c.Str("payload"))
 	if c.Has("claims") {
 		claims, _ := c.Args["claims"].(map[string]any)
@@ -684,12 +788,7 @@ func runJWEEncrypt(c *Ctx) (M, error) {
 	if len(payload) == 0 {
 		return nil, errors.New("pass payload or claims")
 	}
-	iv, ct, tag, err := contentEncrypt(enc, cek, payload, []byte(b64h))
-	if err != nil {
-		return nil, err
-	}
-	token := strings.Join([]string{b64h, b64url(encKey), b64url(iv), b64url(ct), b64url(tag)}, ".")
-	return M{"token": token, "header": header}, nil
+	return payload, nil
 }
 
 // ---- jwt sign ----
@@ -774,20 +873,20 @@ func init() {
 	register(
 		&Op{
 			Name:    "jwe.decrypt",
-			Summary: "Decrypt a compact JWE with every registered algorithm: RSA-OAEP(-256/384/512), RSA1_5, ECDH-ES (+A128/192/256KW, P-256/384/521 and X25519), AES key wrap, AES-GCM key wrap, PBES2 and dir; content A128/192/256GCM and A128CBC-HS256/A192CBC-HS384/A256CBC-HS512; zip=DEF. Shows the header, the payload or nested JWT, and flags weak choices.",
+			Summary: "Decrypt a JWE (compact, or JSON serialization for one recipient) with every registered algorithm: RSA-OAEP(-256/384/512), RSA1_5, ECDH-ES (+A128/192/256KW, P-256/384/521 and X25519), AES key wrap, AES-GCM key wrap, PBES2 and dir, and HPKE (draft-ietf-jose-hpke-encrypt) including the post-quantum ML-KEM suites HPKE-8 to HPKE-13; content A128/192/256GCM and A128CBC-HS256/A192CBC-HS384/A256CBC-HS512; zip=DEF. Shows the header, the payload or nested JWT, and flags weak choices.",
 			Params: []Param{
-				{Name: "token", Type: "string", Required: true, File: true, Desc: "The compact JWE (CLI: @file or - for stdin)"},
-				{Name: "key", Type: "string", Path: true, Explicit: true, Desc: "Decryption key: PEM private key, or a private or oct JWK"},
+				{Name: "token", Type: "string", Required: true, File: true, Desc: "The compact JWE, or its JSON serialization (CLI: @file or - for stdin)"},
+				{Name: "key", Type: "string", Path: true, Explicit: true, Desc: "Decryption key: PEM private key, or a private or oct JWK (an AKP JWK for HPKE-8 to HPKE-13)"},
 				{Name: "password", Type: "string", Secret: true, Explicit: true, Desc: "Password for PBES2 (prefer env IDPDBG_PASSWORD)"}},
 			Run: runJWEDecrypt,
 		},
 		&Op{
 			Name:    "jwe.encrypt",
-			Summary: "Encrypt a payload or JSON claims into a compact JWE for a recipient key (public PEM/JWK, or an oct JWK for dir and AES key wrap, or a password for PBES2). For producing test tokens.",
+			Summary: "Encrypt a payload or JSON claims into a compact JWE for a recipient key (public PEM/JWK, or an oct JWK for dir and AES key wrap, or a password for PBES2). HPKE-n and HPKE-n-KE (draft-ietf-jose-hpke-encrypt) take an EC or X25519 key, and the post-quantum HPKE-8 to HPKE-13 an AKP JWK with ML-KEM from jwe keygen. For producing test tokens.",
 			Params: []Param{
-				{Name: "alg", Type: "string", Desc: "Key management: RSA-OAEP-256, RSA-OAEP, ECDH-ES, ECDH-ES+A128KW, ECDH-ES+A256KW, A128KW, A256KW, dir, PBES2-HS256+A128KW…", Default: "RSA-OAEP-256"},
-				{Name: "enc", Type: "string", Enum: []string{"A128GCM", "A192GCM", "A256GCM", "A128CBC-HS256", "A192CBC-HS384", "A256CBC-HS512"}, Desc: "Content encryption", Default: "A256GCM"},
-				{Name: "key", Type: "string", Path: true, Desc: "Recipient key: public PEM or certificate, a public JWK, or an oct JWK"},
+				{Name: "alg", Type: "string", Desc: "Key management: RSA-OAEP-256, RSA-OAEP, ECDH-ES, ECDH-ES+A128KW, ECDH-ES+A256KW, A128KW, A256KW, dir, PBES2-HS256+A128KW…, or HPKE: HPKE-0 to HPKE-4 and HPKE-7 (classical), HPKE-8, HPKE-9, HPKE-10, HPKE-12, HPKE-13 (ML-KEM), each but HPKE-4 also as -KE", Default: "RSA-OAEP-256"},
+				{Name: "enc", Type: "string", Enum: []string{"A128GCM", "A192GCM", "A256GCM", "A128CBC-HS256", "A192CBC-HS384", "A256CBC-HS512"}, Desc: "Content encryption (not used by integrated HPKE-n, which encrypts the content itself)", Default: "A256GCM"},
+				{Name: "key", Type: "string", Path: true, Desc: "Recipient key: public PEM or certificate, a public JWK (AKP for HPKE-8 to HPKE-13), or an oct JWK"},
 				{Name: "password", Type: "string", Secret: true, Explicit: true, Desc: "Password for PBES2"},
 				{Name: "payload", Type: "string", File: true, Desc: "Plaintext to encrypt (or use claims)"},
 				{Name: "claims", Type: "json", Desc: "JSON claims to encrypt"},

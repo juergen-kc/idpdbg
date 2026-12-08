@@ -6,34 +6,47 @@
 
 ## jwe decrypt
 
-Decrypt a compact JWE with every registered algorithm: RSA-OAEP(-256/384/512), RSA1_5, ECDH-ES (+A128/192/256KW, P-256/384/521 and X25519), AES key wrap, AES-GCM key wrap, PBES2 and dir; content A128/192/256GCM and A128CBC-HS256/A192CBC-HS384/A256CBC-HS512; zip=DEF. Shows the header, the payload or nested JWT, and flags weak choices.
+Decrypt a JWE (compact, or JSON serialization for one recipient) with every registered algorithm: RSA-OAEP(-256/384/512), RSA1_5, ECDH-ES (+A128/192/256KW, P-256/384/521 and X25519), AES key wrap, AES-GCM key wrap, PBES2 and dir, and HPKE (draft-ietf-jose-hpke-encrypt) including the post-quantum ML-KEM suites HPKE-8 to HPKE-13; content A128/192/256GCM and A128CBC-HS256/A192CBC-HS384/A256CBC-HS512; zip=DEF. Shows the header, the payload or nested JWT, and flags weak choices.
 
 MCP tool: `jwe_decrypt`.
 
 | Parameter | Type | Description |
 |---|---|---|
-| `--token` | string | The compact JWE (CLI: @file or - for stdin). **Required.** CLI: `@path` reads a file, `-` reads stdin. |
-| `--key` | string | Decryption key: PEM private key, or a private or oct JWK. May be a file path (CLI or profile only). Over MCP it must be passed in the call, never taken from a profile or the environment. |
+| `--token` | string | The compact JWE, or its JSON serialization (CLI: @file or - for stdin). **Required.** CLI: `@path` reads a file, `-` reads stdin. |
+| `--key` | string | Decryption key: PEM private key, or a private or oct JWK (an AKP JWK for HPKE-8 to HPKE-13). May be a file path (CLI or profile only). Over MCP it must be passed in the call, never taken from a profile or the environment. |
 | `--password` | string | Password for PBES2 (prefer env IDPDBG_PASSWORD). Secret: falls back to `IDPDBG_PASSWORD`, redacted in traces. Over MCP it must be passed in the call, never taken from a profile or the environment. |
 
 Plus the [common parameters](README.md#common-parameters).
 
 ## jwe encrypt
 
-Encrypt a payload or JSON claims into a compact JWE for a recipient key (public PEM/JWK, or an oct JWK for dir and AES key wrap, or a password for PBES2). For producing test tokens.
+Encrypt a payload or JSON claims into a compact JWE for a recipient key (public PEM/JWK, or an oct JWK for dir and AES key wrap, or a password for PBES2). HPKE-n and HPKE-n-KE (draft-ietf-jose-hpke-encrypt) take an EC or X25519 key, and the post-quantum HPKE-8 to HPKE-13 an AKP JWK with ML-KEM from jwe keygen. For producing test tokens.
 
 MCP tool: `jwe_encrypt`.
 
 | Parameter | Type | Description |
 |---|---|---|
-| `--alg` | string | Key management: RSA-OAEP-256, RSA-OAEP, ECDH-ES, ECDH-ES+A128KW, ECDH-ES+A256KW, A128KW, A256KW, dir, PBES2-HS256+A128KW…. Default `RSA-OAEP-256`. |
-| `--enc` | string | Content encryption. Default `A256GCM`. One of `A128GCM`, `A192GCM`, `A256GCM`, `A128CBC-HS256`, `A192CBC-HS384`, `A256CBC-HS512`. |
-| `--key` | string | Recipient key: public PEM or certificate, a public JWK, or an oct JWK. May be a file path (CLI or profile only). |
+| `--alg` | string | Key management: RSA-OAEP-256, RSA-OAEP, ECDH-ES, ECDH-ES+A128KW, ECDH-ES+A256KW, A128KW, A256KW, dir, PBES2-HS256+A128KW…, or HPKE: HPKE-0 to HPKE-4 and HPKE-7 (classical), HPKE-8, HPKE-9, HPKE-10, HPKE-12, HPKE-13 (ML-KEM), each but HPKE-4 also as -KE. Default `RSA-OAEP-256`. |
+| `--enc` | string | Content encryption (not used by integrated HPKE-n, which encrypts the content itself). Default `A256GCM`. One of `A128GCM`, `A192GCM`, `A256GCM`, `A128CBC-HS256`, `A192CBC-HS384`, `A256CBC-HS512`. |
+| `--key` | string | Recipient key: public PEM or certificate, a public JWK (AKP for HPKE-8 to HPKE-13), or an oct JWK. May be a file path (CLI or profile only). |
 | `--password` | string | Password for PBES2. Secret: falls back to `IDPDBG_PASSWORD`, redacted in traces. Over MCP it must be passed in the call, never taken from a profile or the environment. |
 | `--payload` | string | Plaintext to encrypt (or use claims). CLI: `@path` reads a file, `-` reads stdin. |
 | `--claims` | json | JSON claims to encrypt. |
 | `--iat-now` | bool | Add iat to claims when missing. Default `true`. |
 | `--kid` | string | kid header. |
 | `--cty` | string | cty header, e.g. JWT for a nested token. |
+
+Plus the [common parameters](README.md#common-parameters).
+
+## jwe keygen
+
+Generate a test key pair as JWKs for a JWE HPKE algorithm: an AKP key with ML-KEM for HPKE-8 to HPKE-13 (draft-ietf-jose-hpke-pq-pqt), an EC or X25519 key for the others. Returns the public JWK (for the sender) and the private JWK (for jwe decrypt). For testing only.
+
+MCP tool: `jwe_keygen`.
+
+| Parameter | Type | Description |
+|---|---|---|
+| `--alg` | string | The algorithm the key is for (HPKE-n integrated, HPKE-n-KE key encryption). Default `HPKE-9`. One of `HPKE-0`, `HPKE-0-KE`, `HPKE-1`, `HPKE-1-KE`, `HPKE-2`, `HPKE-2-KE`, `HPKE-3`, `HPKE-3-KE`, `HPKE-4`, `HPKE-7`, `HPKE-7-KE`, `HPKE-8`, `HPKE-8-KE`, `HPKE-9`, `HPKE-9-KE`, `HPKE-10`, `HPKE-10-KE`, `HPKE-12`, `HPKE-12-KE`, `HPKE-13`, `HPKE-13-KE`. |
+| `--kid` | string | kid; default the JWK thumbprint. |
 
 Plus the [common parameters](README.md#common-parameters).

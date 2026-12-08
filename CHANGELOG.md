@@ -14,6 +14,21 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Added
+- JWE with HPKE (draft-ietf-jose-hpke-encrypt), including the
+  post-quantum ML-KEM suites of draft-ietf-jose-hpke-pq-pqt: `jwe encrypt`
+  and `jwe decrypt` handle integrated encryption (`HPKE-0` to `HPKE-4`,
+  `HPKE-7`, and with ML-KEM `HPKE-8` (MLKEM768-P256), `HPKE-9` (X-Wing),
+  `HPKE-10` (MLKEM1024-P384), `HPKE-12` and `HPKE-13` (ML-KEM-768/1024))
+  and key encryption (the `-KE` variants), and say whether the key
+  encapsulation is post-quantum. Checked against the drafts' published
+  examples. The X448 suites (`HPKE-5`, `HPKE-6`) and pre-shared keys are
+  not supported: Go's crypto/hpke has neither.
+- `jwe keygen`: a test key pair as JWKs for an HPKE algorithm (an `AKP`
+  key with ML-KEM for `HPKE-8` to `HPKE-13`).
+- `jwe decrypt` reads the JWE JSON serialization (flattened, or general
+  with one recipient), including JWE AAD.
+
 ## [0.47.0] - 2026-12-08
 
 ### Added

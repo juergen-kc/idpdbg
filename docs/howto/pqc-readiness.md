@@ -82,6 +82,27 @@ Compliance and inventory tools read that format directly:
 idpdbg pqc assess --issuer https://idp.example.com --cbom | jq .cbom > idp.cbom.json
 ```
 
+## Try post-quantum token encryption
+
+To see whether a relying party or library handles JWEs encrypted with
+ML-KEM, make a key and a token with the HPKE suites of
+draft-ietf-jose-hpke-pq-pqt. `HPKE-9` is X-Wing (ML-KEM-768 with X25519);
+`HPKE-8` and `HPKE-10` pair ML-KEM with P-256 and P-384, `HPKE-12` and
+`HPKE-13` are ML-KEM alone, and a `-KE` suffix uses HPKE to encrypt a
+content key instead of the content:
+
+```bash
+idpdbg jwe keygen --alg HPKE-9 > kp.json
+jq .public_jwk kp.json > pub.json; jq .private_jwk kp.json > priv.json
+idpdbg jwe encrypt --alg HPKE-9 --key @pub.json --claims '{"sub":"alice"}' | jq -r .token > token.jwe
+idpdbg jwe decrypt --token @token.jwe --key @priv.json
+```
+
+`jwe decrypt` also takes tokens from other implementations, in the compact
+or the JSON serialization, and checks the HPKE rules (no `enc` or `ek` with
+integrated encryption, empty IV and tag, `ek` present with key encryption).
+The keys are `AKP` JWKs; the public one is about 1.6 KB for `HPKE-9`.
+
 ## Deadlines it measures against
 
 | Source | What | When |
