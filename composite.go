@@ -14,6 +14,7 @@ import (
 	"crypto/x509"
 	"fmt"
 	"io"
+	"strings"
 )
 
 // Composite ML-DSA (RFC 10073): an ML-DSA and a classical signature over
@@ -89,6 +90,7 @@ var compositeAlgs, compositeByOID = func() (map[string]*compositeAlg, map[string
 var compositeECPriv = map[elliptic.Curve][2][]byte{
 	elliptic.P256(): {{0x30, 0x31, 0x02, 0x01, 0x01, 0x04, 0x20}, {0xa0, 0x0a, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07}},
 	elliptic.P384(): {{0x30, 0x3e, 0x02, 0x01, 0x01, 0x04, 0x30}, {0xa0, 0x07, 0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x22}},
+	elliptic.P521(): {{0x30, 0x50, 0x02, 0x01, 0x01, 0x04, 0x42}, {0xa0, 0x07, 0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x23}},
 }
 
 func hashOf(h crypto.Hash, b []byte) []byte {
@@ -126,6 +128,7 @@ type compositePrivateKey struct {
 	ml  *mldsa.PrivateKey
 	ec  *ecdsa.PrivateKey
 	ed  ed25519.PrivateKey
+	rsa *rsa.PrivateKey
 }
 
 func (k *compositePublicKey) Bytes() []byte {
@@ -165,10 +168,13 @@ func (k *compositePrivateKey) Public() crypto.PublicKey { return k.pub }
 // Bytes is the composite private key: the ML-DSA seed and the classical key.
 func (k *compositePrivateKey) Bytes() []byte {
 	out := k.ml.Bytes()
-	if k.ec != nil {
+	switch {
+	case k.ec != nil:
 		d, _ := k.ec.Bytes()
 		f := compositeECPriv[k.pub.alg.curve]
 		return append(append(append(out, f[0]...), d...), f[1]...)
+	case k.rsa != nil:
+		return append(out, x509.MarshalPKCS1PrivateKey(k.rsa)...)
 	}
 	return append(out, k.ed.Seed()...)
 }
@@ -181,14 +187,21 @@ func (k *compositePrivateKey) Sign(r io.Reader, msg []byte, _ crypto.SignerOpts)
 	if err != nil {
 		return nil, fmt.Errorf("%s: ML-DSA component: %w", a.name, err)
 	}
-	if k.ec != nil {
-		ts, err := ecdsa.SignASN1(r, k.ec, hashOf(a.tradHash, m))
-		if err != nil {
-			return nil, fmt.Errorf("%s: ECDSA component: %w", a.name, err)
-		}
-		return append(sig, ts...), nil
+	var ts []byte
+	switch a.kind {
+	case "ecdsa":
+		ts, err = ecdsa.SignASN1(r, k.ec, hashOf(a.tradHash, m))
+	case "rsa-pss":
+		ts, err = rsa.SignPSS(r, k.rsa, a.tradHash, hashOf(a.tradHash, m), &rsa.PSSOptions{SaltLength: a.salt, Hash: a.tradHash})
+	case "rsa-pkcs1":
+		ts, err = rsa.SignPKCS1v15(r, k.rsa, a.tradHash, hashOf(a.tradHash, m))
+	default:
+		ts = ed25519.Sign(k.ed, m)
 	}
-	return append(sig, ed25519.Sign(k.ed, m)...), nil
+	if err != nil {
+		return nil, fmt.Errorf("%s: classical component: %w", a.name, err)
+	}
+	return append(sig, ts...), nil
 }
 
 // verify checks both component signatures; either failing fails it.
@@ -269,29 +282,58 @@ func parseCompositePrivate(alg string, b []byte) (*compositePrivateKey, error) {
 	if a == nil {
 		return nil, fmt.Errorf("unknown composite alg %q", alg)
 	}
+	return a.parsePrivate(b)
+}
+
+// rsaBits is the RSA size the name fixes (RSA2048, RSA3072, RSA4096).
+func (a *compositeAlg) rsaBits() int {
+	for _, n := range []int{2048, 3072, 4096} {
+		if strings.Contains(a.name, fmt.Sprintf("RSA%d", n)) {
+			return n
+		}
+	}
+	return 0
+}
+
+// parsePrivate reads a serialized composite private key: the 32-byte
+// ML-DSA seed, then an ECPrivateKey with the curve OID and no public key,
+// an RSAPrivateKey, or a 32-byte Ed25519 seed (RFC 10073 §5.2, Table 3).
+func (a *compositeAlg) parsePrivate(b []byte) (*compositePrivateKey, error) {
+	if a.missing != "" {
+		return nil, fmt.Errorf("%s: not supported (%s)", a.name, a.missing)
+	}
 	if len(b) <= 32 {
-		return nil, fmt.Errorf("%s private key too short", alg)
+		return nil, fmt.Errorf("%s private key too short", a.name)
 	}
 	ml, err := mldsa.NewPrivateKey(a.ml(), b[:32])
 	if err != nil {
-		return nil, fmt.Errorf("%s: ML-DSA seed: %w", alg, err)
+		return nil, fmt.Errorf("%s: ML-DSA seed: %w", a.name, err)
 	}
 	k := &compositePrivateKey{ml: ml}
 	pub := &compositePublicKey{alg: a, ml: ml.PublicKey()}
 	trad := b[32:]
-	if a.curve != nil {
+	switch a.kind {
+	case "ecdsa":
 		f := compositeECPriv[a.curve]
 		size := (a.curve.Params().BitSize + 7) / 8
 		if len(trad) != len(f[0])+size+len(f[1]) || !bytes.HasPrefix(trad, f[0]) || !bytes.HasSuffix(trad, f[1]) {
-			return nil, fmt.Errorf("%s: the ECDSA private key must be an ECPrivateKey with the curve OID and no public key (draft-ietf-jose-pq-composite-sigs §4.2.2)", alg)
+			return nil, fmt.Errorf("%s: the ECDSA private key must be an ECPrivateKey with the curve OID and no public key (RFC 10073 §5.2)", a.name)
 		}
 		if k.ec, err = ecdsa.ParseRawPrivateKey(a.curve, trad[len(f[0]):len(f[0])+size]); err != nil {
-			return nil, fmt.Errorf("%s: ECDSA private key: %w", alg, err)
+			return nil, fmt.Errorf("%s: ECDSA private key: %w", a.name, err)
 		}
 		pub.ec = &k.ec.PublicKey
-	} else {
+	case "rsa-pss", "rsa-pkcs1":
+		if k.rsa, err = x509.ParsePKCS1PrivateKey(trad); err != nil {
+			return nil, fmt.Errorf("%s: RSA private key (RSAPrivateKey): %w", a.name, err)
+		}
+		if n := k.rsa.N.BitLen(); n != a.rsaBits() {
+			return nil, fmt.Errorf("%s: the RSA key has %d bits, not %d", a.name, n, a.rsaBits())
+		}
+		pub.rsa = &k.rsa.PublicKey
+	default:
 		if len(trad) != ed25519.SeedSize {
-			return nil, fmt.Errorf("%s: Ed25519 private key of %d bytes", alg, len(trad))
+			return nil, fmt.Errorf("%s: Ed25519 private key of %d bytes", a.name, len(trad))
 		}
 		k.ed = ed25519.NewKeyFromSeed(trad)
 		pub.ed = k.ed.Public().(ed25519.PublicKey)
@@ -305,17 +347,30 @@ func generateComposite(alg string) (*compositePrivateKey, error) {
 	if a == nil {
 		return nil, fmt.Errorf("unknown composite alg %q", alg)
 	}
+	return a.generate()
+}
+
+func (a *compositeAlg) generate() (*compositePrivateKey, error) {
+	if a.missing != "" {
+		return nil, fmt.Errorf("%s: not supported (%s)", a.rfc, a.missing)
+	}
 	ml, err := mldsa.GenerateKey(a.ml())
 	if err != nil {
 		return nil, err
 	}
 	k := &compositePrivateKey{ml: ml, pub: &compositePublicKey{alg: a, ml: ml.PublicKey()}}
-	if a.curve != nil {
+	switch a.kind {
+	case "ecdsa":
 		if k.ec, err = ecdsa.GenerateKey(a.curve, rand.Reader); err != nil {
 			return nil, err
 		}
 		k.pub.ec = &k.ec.PublicKey
-	} else {
+	case "rsa-pss", "rsa-pkcs1":
+		if k.rsa, err = rsa.GenerateKey(rand.Reader, a.rsaBits()); err != nil {
+			return nil, err
+		}
+		k.pub.rsa = &k.rsa.PublicKey
+	default:
 		pub, priv, err := ed25519.GenerateKey(rand.Reader)
 		if err != nil {
 			return nil, err

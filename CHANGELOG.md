@@ -14,6 +14,16 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Added
+- `pki ca` and `pki issue` make composite ML-DSA keys and certificates
+  (RFC 10073), for the 15 algorithms Go has the classical half of: key
+  types named as in the RFC in lower case (`mldsa65-ecdsa-p384-sha512`).
+  Composite and classical CAs and leaves mix in either direction. Keys are
+  PKCS #8 with the composite OID; `pki issue` and `jwt sign` read them, and
+  the issuing CA's key must match its certificate. Tested with the
+  composite keys and trust anchors of Bouncy Castle, the RFC authors'
+  reference implementation and an OpenSSL provider.
+
 ## [0.52.0] - 2026-12-08
 
 ### Added

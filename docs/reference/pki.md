@@ -45,7 +45,7 @@ MCP tool: `pki_ca`.
 |---|---|---|
 | `--levels` | int | CA levels: 1 (root signs leaves), 2 (root and issuing CA) or 3 (root, intermediate, issuing). Default `3`. |
 | `--root-cn` | string | Root CA common name. Default `idpdbg Test Root CA`. |
-| `--ca-key-type` | string | Key algorithm for the CAs. Default `ecdsa-p384`. One of `ecdsa-p256`, `ecdsa-p384`, `rsa-2048`, `rsa-3072`, `rsa-4096`, `ed25519`, `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`. |
+| `--ca-key-type` | string | Key algorithm for the CAs; the mldsa… types are composite ML-DSA (RFC 10073). Default `ecdsa-p384`. One of `ecdsa-p256`, `ecdsa-p384`, `rsa-2048`, `rsa-3072`, `rsa-4096`, `ed25519`, `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`, `mldsa44-rsa2048-pss-sha256`, `mldsa44-rsa2048-pkcs15-sha256`, `mldsa44-ed25519-sha512`, `mldsa44-ecdsa-p256-sha256`, `mldsa65-rsa3072-pss-sha512`, `mldsa65-rsa3072-pkcs15-sha512`, `mldsa65-rsa4096-pss-sha512`, `mldsa65-rsa4096-pkcs15-sha512`, `mldsa65-ecdsa-p256-sha512`, `mldsa65-ecdsa-p384-sha512`, `mldsa65-ed25519-sha512`, `mldsa87-ecdsa-p384-sha512`, `mldsa87-rsa3072-pss-sha512`, `mldsa87-rsa4096-pss-sha512`, `mldsa87-ecdsa-p521-sha512`. |
 | `--permitted-dns` | list | Name constraint: DNS domains the issuing CA may issue for. |
 | `--out-dir` | string | CLI only: write the PEM files here (existing files are never overwritten). |
 | `--cn` | string | Subject common name. Default `localhost`. |
@@ -56,7 +56,7 @@ MCP tool: `pki_ca`.
 | `--uris` | list | URI subjectAltNames, e.g. spiffe://example.org/workload. |
 | `--usage` | string | Extended key usage. Default `server`. One of `server`, `client`, `both`, `email`, `code`. |
 | `--validity-days` | int | Lifetime in days. Default `90`. |
-| `--key-type` | string | Key algorithm. Default `ecdsa-p256`. One of `ecdsa-p256`, `ecdsa-p384`, `rsa-2048`, `rsa-3072`, `rsa-4096`, `ed25519`, `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`. |
+| `--key-type` | string | Key algorithm; the mldsa… types are composite ML-DSA (RFC 10073). Default `ecdsa-p256`. One of `ecdsa-p256`, `ecdsa-p384`, `rsa-2048`, `rsa-3072`, `rsa-4096`, `ed25519`, `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`, `mldsa44-rsa2048-pss-sha256`, `mldsa44-rsa2048-pkcs15-sha256`, `mldsa44-ed25519-sha512`, `mldsa44-ecdsa-p256-sha256`, `mldsa65-rsa3072-pss-sha512`, `mldsa65-rsa3072-pkcs15-sha512`, `mldsa65-rsa4096-pss-sha512`, `mldsa65-rsa4096-pkcs15-sha512`, `mldsa65-ecdsa-p256-sha512`, `mldsa65-ecdsa-p384-sha512`, `mldsa65-ed25519-sha512`, `mldsa87-ecdsa-p384-sha512`, `mldsa87-rsa3072-pss-sha512`, `mldsa87-rsa4096-pss-sha512`, `mldsa87-ecdsa-p521-sha512`. |
 | `--crl-urls` | list | CRL distribution point URLs. |
 | `--ocsp-urls` | list | OCSP responder URLs (authorityInfoAccess). |
 | `--ca-issuers-urls` | list | caIssuers URLs (authorityInfoAccess). |
@@ -84,7 +84,7 @@ MCP tool: `pki_issue`.
 | `--uris` | list | URI subjectAltNames, e.g. spiffe://example.org/workload. |
 | `--usage` | string | Extended key usage. Default `server`. One of `server`, `client`, `both`, `email`, `code`. |
 | `--validity-days` | int | Lifetime in days. Default `90`. |
-| `--key-type` | string | Key algorithm. Default `ecdsa-p256`. One of `ecdsa-p256`, `ecdsa-p384`, `rsa-2048`, `rsa-3072`, `rsa-4096`, `ed25519`, `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`. |
+| `--key-type` | string | Key algorithm; the mldsa… types are composite ML-DSA (RFC 10073). Default `ecdsa-p256`. One of `ecdsa-p256`, `ecdsa-p384`, `rsa-2048`, `rsa-3072`, `rsa-4096`, `ed25519`, `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`, `mldsa44-rsa2048-pss-sha256`, `mldsa44-rsa2048-pkcs15-sha256`, `mldsa44-ed25519-sha512`, `mldsa44-ecdsa-p256-sha256`, `mldsa65-rsa3072-pss-sha512`, `mldsa65-rsa3072-pkcs15-sha512`, `mldsa65-rsa4096-pss-sha512`, `mldsa65-rsa4096-pkcs15-sha512`, `mldsa65-ecdsa-p256-sha512`, `mldsa65-ecdsa-p384-sha512`, `mldsa65-ed25519-sha512`, `mldsa87-ecdsa-p384-sha512`, `mldsa87-rsa3072-pss-sha512`, `mldsa87-rsa4096-pss-sha512`, `mldsa87-ecdsa-p521-sha512`. |
 | `--crl-urls` | list | CRL distribution point URLs. |
 | `--ocsp-urls` | list | OCSP responder URLs (authorityInfoAccess). |
 | `--ca-issuers-urls` | list | caIssuers URLs (authorityInfoAccess). |

@@ -2,12 +2,23 @@ package main
 
 import (
 	"bytes"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha1"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
+
+	"golang.org/x/crypto/cryptobyte"
+	cbasn1 "golang.org/x/crypto/cryptobyte/asn1"
 )
 
 // Composite ML-DSA in X.509 (RFC 10073 §5): Go's x509 parses such
@@ -281,4 +292,193 @@ func ekuAllows(c *x509.Certificate, want []x509.ExtKeyUsage) bool {
 		}
 	}
 	return len(want) == 0
+}
+
+// ---- issuing ----
+
+func (a *compositeAlg) oidValue() asn1.ObjectIdentifier {
+	var oid asn1.ObjectIdentifier
+	for _, p := range strings.Split(a.oid, ".") {
+		n, _ := strconv.Atoi(p)
+		oid = append(oid, n)
+	}
+	return oid
+}
+
+// algID is the AlgorithmIdentifier of a composite key or signature: the
+// OID with the parameters absent.
+func (a *compositeAlg) algID() []byte {
+	b, _ := asn1.Marshal(pkix.AlgorithmIdentifier{Algorithm: a.oidValue()})
+	return b
+}
+
+func (k *compositePublicKey) spkiDER() []byte {
+	pub := k.Bytes()
+	b, _ := asn1.Marshal(spki{Algorithm: pkix.AlgorithmIdentifier{Algorithm: k.alg.oidValue()}, PublicKey: asn1.BitString{Bytes: pub, BitLength: 8 * len(pub)}})
+	return b
+}
+
+// compositePKCS8 is OneAsymmetricKey (RFC 5958) as RFC 10073 §5.2 uses it.
+type compositePKCS8 struct {
+	Version    int
+	Algorithm  pkix.AlgorithmIdentifier
+	PrivateKey []byte
+	Attributes asn1.RawValue  `asn1:"optional,tag:0"`
+	PublicKey  asn1.BitString `asn1:"optional,tag:1"`
+}
+
+func marshalCompositePKCS8(k *compositePrivateKey) []byte {
+	b, _ := asn1.Marshal(struct {
+		Version    int
+		Algorithm  pkix.AlgorithmIdentifier
+		PrivateKey []byte
+	}{0, pkix.AlgorithmIdentifier{Algorithm: k.pub.alg.oidValue()}, k.Bytes()})
+	return b
+}
+
+// parseCompositePKCS8 reads a composite private key; ok is false when der
+// is not one.
+func parseCompositePKCS8(der []byte) (k *compositePrivateKey, ok bool, err error) {
+	var p compositePKCS8
+	if rest, err := asn1.Unmarshal(der, &p); err != nil || len(rest) > 0 {
+		return nil, false, nil
+	}
+	a := compositeByOID[p.Algorithm.Algorithm.String()]
+	if a == nil {
+		return nil, false, nil
+	}
+	if len(p.Algorithm.Parameters.FullBytes) > 0 {
+		return nil, true, fmt.Errorf("%s: the algorithm parameters must be absent (RFC 10073 §5.3)", a.rfc)
+	}
+	if k, err = a.parsePrivate(p.PrivateKey); err != nil {
+		return nil, true, err
+	}
+	k.pub.x509 = true
+	if len(p.PublicKey.Bytes) > 0 && !bytes.Equal(p.PublicKey.RightAlign(), k.pub.Bytes()) {
+		return nil, true, fmt.Errorf("%s: the private key's public key does not belong to it", a.rfc)
+	}
+	return k, true, nil
+}
+
+// createCertificate is x509.CreateCertificate that also takes composite
+// keys, as the subject's key, the signer, or both. Go cannot encode either,
+// so it builds the certificate with a stand-in ECDSA key, and idpdbg swaps
+// in the composite key and algorithm and signs the result itself.
+func createCertificate(tmpl, parent *x509.Certificate, pub any, signer crypto.Signer) ([]byte, error) {
+	cpub, _ := pub.(*compositePublicKey)
+	csigner, _ := signer.(*compositePrivateKey)
+	if parent != tmpl && parent.PublicKey == nil {
+		// Go checks the issuer's key against its certificate only when it
+		// knows the key.
+		pk, _ := spkiKey(parent.RawSubjectPublicKeyInfo).(*compositePublicKey)
+		if pk == nil || csigner == nil || !bytes.Equal(pk.Bytes(), csigner.pub.Bytes()) || pk.alg != csigner.pub.alg {
+			return nil, errors.New("the issuer's private key does not belong to its certificate")
+		}
+	}
+	if cpub == nil && csigner == nil {
+		return x509.CreateCertificate(rand.Reader, tmpl, parent, pub, signer)
+	}
+	stand, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	t := *tmpl
+	goPub, goSigner := pub, signer
+	if cpub != nil {
+		goPub = &stand.PublicKey
+		if len(t.SubjectKeyId) == 0 {
+			// RFC 5280 §4.2.1.2 method 1, over the real key; Go would
+			// hash the stand-in.
+			h := sha1.Sum(cpub.Bytes())
+			t.SubjectKeyId = h[:]
+		}
+	}
+	if csigner != nil {
+		goSigner = stand
+	}
+	if parent == tmpl {
+		parent = &t // self-signed: the issuer is the patched template
+	}
+	der, err := x509.CreateCertificate(rand.Reader, &t, parent, goPub, goSigner)
+	if err != nil {
+		return nil, err
+	}
+	in := cryptobyte.String(der)
+	var cert, tbs, sigAlg cryptobyte.String
+	if !in.ReadASN1(&cert, cbasn1.SEQUENCE) || !cert.ReadASN1(&tbs, cbasn1.SEQUENCE) || !cert.ReadASN1Element(&sigAlg, cbasn1.SEQUENCE) {
+		return nil, errors.New("composite certificate: cannot re-read Go's certificate")
+	}
+	algID := []byte(sigAlg)
+	if csigner != nil {
+		algID = csigner.pub.alg.algID()
+	}
+	var b cryptobyte.Builder
+	b.AddASN1(cbasn1.SEQUENCE, func(b *cryptobyte.Builder) {
+		var el cryptobyte.String
+		var tag cbasn1.Tag
+		// version [0], serial, signature, issuer, validity, subject, spki, ...
+		for i := 0; !tbs.Empty(); i++ {
+			if !tbs.ReadAnyASN1Element(&el, &tag) {
+				b.SetError(errors.New("composite certificate: bad TBSCertificate"))
+				return
+			}
+			switch {
+			case i == 2:
+				b.AddBytes(algID)
+			case i == 6 && cpub != nil:
+				b.AddBytes(cpub.spkiDER())
+			default:
+				b.AddBytes(el)
+			}
+		}
+	})
+	newTBS, err := b.Bytes()
+	if err != nil {
+		return nil, err
+	}
+	var sig []byte
+	if csigner != nil {
+		if sig, err = csigner.Sign(rand.Reader, newTBS, nil); err != nil {
+			return nil, err
+		}
+	} else {
+		// A classical issuer: sign as Go chose to, and check it.
+		goCert, err := x509.ParseCertificate(der)
+		if err != nil {
+			return nil, err
+		}
+		if sig, err = signClassical(signer, goCert.SignatureAlgorithm, newTBS); err != nil {
+			return nil, err
+		}
+		if err := parent.CheckSignature(goCert.SignatureAlgorithm, newTBS, sig); err != nil {
+			return nil, fmt.Errorf("composite certificate: the issuer's signature does not check: %w", err)
+		}
+	}
+	return asn1.Marshal(struct {
+		TBS asn1.RawValue
+		Alg asn1.RawValue
+		Sig asn1.BitString
+	}{asn1.RawValue{FullBytes: newTBS}, asn1.RawValue{FullBytes: algID}, asn1.BitString{Bytes: sig, BitLength: 8 * len(sig)}})
+}
+
+// signClassical signs msg the way x509.CreateCertificate does for alg.
+func signClassical(s crypto.Signer, alg x509.SignatureAlgorithm, msg []byte) ([]byte, error) {
+	var h crypto.Hash
+	switch alg {
+	case x509.SHA256WithRSA, x509.SHA256WithRSAPSS, x509.ECDSAWithSHA256:
+		h = crypto.SHA256
+	case x509.SHA384WithRSA, x509.SHA384WithRSAPSS, x509.ECDSAWithSHA384:
+		h = crypto.SHA384
+	case x509.SHA512WithRSA, x509.SHA512WithRSAPSS, x509.ECDSAWithSHA512:
+		h = crypto.SHA512
+	case x509.PureEd25519, x509.MLDSA44, x509.MLDSA65, x509.MLDSA87:
+	default:
+		return nil, fmt.Errorf("composite certificate: cannot sign with %v", alg)
+	}
+	var opts crypto.SignerOpts = h
+	switch alg {
+	case x509.SHA256WithRSAPSS, x509.SHA384WithRSAPSS, x509.SHA512WithRSAPSS:
+		opts = &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash, Hash: h}
+	}
+	return crypto.SignMessage(s, rand.Reader, msg, opts)
 }

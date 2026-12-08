@@ -549,10 +549,37 @@ func generateKey(kind string) (crypto.Signer, error) {
 	case "ml-dsa-87":
 		return mldsa.GenerateKey(mldsa.MLDSA87())
 	}
+	if a := compositeKeyTypes[strings.ToLower(kind)]; a != nil {
+		k, err := a.generate()
+		if k != nil {
+			k.pub.x509 = true
+		}
+		return k, err
+	}
 	return nil, fmt.Errorf("unknown key_type %q", kind)
 }
 
-var keyTypes = []string{"ecdsa-p256", "ecdsa-p384", "rsa-2048", "rsa-3072", "rsa-4096", "ed25519", "ml-dsa-44", "ml-dsa-65", "ml-dsa-87"}
+// compositeKeyTypes are the composite ML-DSA key types, by RFC 10073's
+// name in lower case (mldsa65-ecdsa-p384-sha512).
+var compositeKeyTypes = func() map[string]*compositeAlg {
+	m := map[string]*compositeAlg{}
+	for _, a := range compositeTable {
+		if a.missing == "" {
+			m[strings.ToLower(a.rfc)] = a
+		}
+	}
+	return m
+}()
+
+var keyTypes = func() []string {
+	t := []string{"ecdsa-p256", "ecdsa-p384", "rsa-2048", "rsa-3072", "rsa-4096", "ed25519", "ml-dsa-44", "ml-dsa-65", "ml-dsa-87"}
+	for _, a := range compositeTable {
+		if a.missing == "" {
+			t = append(t, strings.ToLower(a.rfc))
+		}
+	}
+	return t
+}()
 
 func serialNumber() *big.Int {
 	n, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
@@ -560,7 +587,12 @@ func serialNumber() *big.Int {
 }
 
 func keyPEM(k crypto.Signer) string {
-	der, _ := x509.MarshalPKCS8PrivateKey(k)
+	var der []byte
+	if ck, ok := k.(*compositePrivateKey); ok {
+		der = marshalCompositePKCS8(ck)
+	} else {
+		der, _ = x509.MarshalPKCS8PrivateKey(k)
+	}
 	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
 }
 
@@ -569,7 +601,7 @@ func certPEM(c *x509.Certificate) string {
 }
 
 func sign(tmpl, parent *x509.Certificate, pub any, signer crypto.Signer) (*x509.Certificate, error) {
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, parent, pub, signer)
+	der, err := createCertificate(tmpl, parent, pub, signer)
 	if err != nil {
 		return nil, err
 	}
@@ -676,7 +708,7 @@ var leafParams = []Param{
 	{Name: "uris", Type: "list", Desc: "URI subjectAltNames, e.g. spiffe://example.org/workload"},
 	{Name: "usage", Type: "string", Enum: []string{"server", "client", "both", "email", "code"}, Desc: "Extended key usage", Default: "server"},
 	{Name: "validity_days", Type: "int", Desc: "Lifetime in days", Default: 90},
-	{Name: "key_type", Type: "string", Enum: keyTypes, Desc: "Key algorithm", Default: "ecdsa-p256"},
+	{Name: "key_type", Type: "string", Enum: keyTypes, Desc: "Key algorithm; the mldsa… types are composite ML-DSA (RFC 10073)", Default: "ecdsa-p256"},
 	{Name: "crl_urls", Type: "list", Desc: "CRL distribution point URLs"},
 	{Name: "ocsp_urls", Type: "list", Desc: "OCSP responder URLs (authorityInfoAccess)"},
 	{Name: "ca_issuers_urls", Type: "list", Desc: "caIssuers URLs (authorityInfoAccess)"},
@@ -741,7 +773,7 @@ func init() {
 			Params: append([]Param{
 				{Name: "levels", Type: "int", Desc: "CA levels: 1 (root signs leaves), 2 (root and issuing CA) or 3 (root, intermediate, issuing)", Default: 3},
 				{Name: "root_cn", Type: "string", Desc: "Root CA common name", Default: "idpdbg Test Root CA"},
-				{Name: "ca_key_type", Type: "string", Enum: keyTypes, Desc: "Key algorithm for the CAs", Default: "ecdsa-p384"},
+				{Name: "ca_key_type", Type: "string", Enum: keyTypes, Desc: "Key algorithm for the CAs; the mldsa… types are composite ML-DSA (RFC 10073)", Default: "ecdsa-p384"},
 				{Name: "permitted_dns", Type: "list", Desc: "Name constraint: DNS domains the issuing CA may issue for"},
 				{Name: "out_dir", Type: "string", Desc: "CLI only: write the PEM files here (existing files are never overwritten)"},
 			}, leafParams...),
@@ -796,7 +828,13 @@ func init() {
 					inter.AddCert(ch)
 				}
 				lc, _ := x509.ParseCertificate(pemDER(str(leaf["cert_pem"])))
-				_, verr := lc.Verify(x509.VerifyOptions{Roots: pool, Intermediates: inter, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}})
+				vopts := x509.VerifyOptions{Roots: pool, Intermediates: inter, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}}
+				var verr error
+				if chainUsesComposite(append([]*x509.Certificate{lc}, chain...)) {
+					_, verr = compositePath(lc, chain[:len(chain)-1], chain[len(chain)-1:], vopts)
+				} else {
+					_, verr = lc.Verify(vopts)
+				}
 				cs.ok(verr == nil, "leaf verifies up to the new root", detailOr(verr, ""), "RFC 5280 §6")
 				if dir, err := writeOutDir(c, files); err != nil {
 					return nil, err

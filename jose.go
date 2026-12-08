@@ -33,6 +33,12 @@ func loadSigner(pemText string) (crypto.Signer, error) {
 				return s, nil
 			}
 		}
+		if k, ok, err := parseCompositePKCS8(blk.Bytes); ok {
+			if err != nil {
+				return nil, err
+			}
+			return k, nil
+		}
 		if k, ok, err := parseMLDSAPKCS8(blk.Bytes); ok {
 			if err != nil {
 				return nil, err
@@ -71,6 +77,9 @@ func signerAlg(s crypto.Signer, prefer string) (string, error) {
 	case *mldsa.PublicKey:
 		return pub.Parameters().String(), nil
 	case *compositePublicKey:
+		if !pub.alg.jose {
+			return "", fmt.Errorf("%s has no JOSE algorithm (draft-ietf-jose-pq-composite-sigs)", pub.alg.rfc)
+		}
 		return pub.alg.name, nil
 	}
 	return "", errors.New("unsupported key type for JWT signing")
@@ -94,6 +103,9 @@ func publicJWK(pub crypto.PublicKey) (M, error) {
 		// draft-ietf-cose-dilithium: an Algorithm Key Pair, bound to one alg.
 		return M{"kty": "AKP", "alg": k.Parameters().String(), "pub": b64url(k.Bytes())}, nil
 	case *compositePublicKey:
+		if !k.alg.jose {
+			return nil, fmt.Errorf("%s has no JOSE algorithm (draft-ietf-jose-pq-composite-sigs)", k.alg.rfc)
+		}
 		return M{"kty": "AKP", "alg": k.alg.name, "pub": b64url(k.Bytes())}, nil
 	}
 	return nil, errors.New("unsupported public key type")

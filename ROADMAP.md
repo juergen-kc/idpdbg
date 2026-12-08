@@ -52,8 +52,7 @@ authenticator, registered at Keycloak; composite ML-DSA JWTs
 
 Legacy or niche: planned when someone needs them.
 
-- SLH-DSA certificates, once Go's standard library supports them; and
-  issuing composite ML-DSA certificates with `pki ca`
+- SLH-DSA certificates, once Go's standard library supports them
 - On Windows, the `fido` commands without administrator rights (Windows'
   WebAuthn API has no credential management for security keys)
 

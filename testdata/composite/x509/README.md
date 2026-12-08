@@ -14,3 +14,7 @@ https://github.com/IETF-Hackathon/pqc-certificates at commit
 
 Go has no brainpool curves (.47, .50) or Ed448 (.51); idpdbg names those
 and says it cannot verify them.
+
+`<oid>_priv.der` are the same implementations' composite private keys
+(PKCS #8, RFC 10073 §5.2) for the 15 algorithms idpdbg supports, from the
+same artifacts, unchanged. They are published test keys.

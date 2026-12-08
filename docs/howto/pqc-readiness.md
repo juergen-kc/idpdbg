@@ -163,8 +163,20 @@ Go's own chain verifier rejects these certificates, so for a chain with a
 composite key or signature idpdbg checks the path itself: each signature,
 validity, CA constraints and path length, the host name and the extended
 key usage, but not name constraints or certificate policies. Roots must be
-passed: no trust store has composite roots yet. idpdbg doesn't issue
-composite certificates.
+passed: no trust store has composite roots yet.
+
+`pki ca` and `pki issue` make composite keys and certificates too: pass a
+key type named as in RFC 10073, in lower case.
+
+```bash
+idpdbg pki ca --ca-key-type mldsa87-ecdsa-p384-sha512 --key-type mldsa65-ecdsa-p256-sha512 --out-dir ./composite-pki
+```
+
+The keys are PKCS #8 with the composite OID (RFC 10073 §5.2). Composite
+and classical keys mix: a composite CA can issue an ECDSA leaf, and an
+ECDSA or ML-DSA CA a composite one. A key from `pki ca` whose algorithm
+also has a JOSE name (`mldsa65-ecdsa-p384-sha512` is `ML-DSA-65-ES384`)
+signs JWTs with `jwt sign` as well.
 
 ## Not covered
 
