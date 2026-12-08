@@ -83,7 +83,7 @@ func crlAncestors(issuer *x509.Certificate, candidates []*x509.Certificate) []*x
 	for cur := issuer; len(out) < 8 && !bytes.Equal(cur.RawIssuer, cur.RawSubject); {
 		var next *x509.Certificate
 		for _, c := range candidates {
-			if c != cur && c.IsCA && bytes.Equal(c.RawSubject, cur.RawIssuer) && cur.CheckSignatureFrom(c) == nil {
+			if c != cur && c.IsCA && bytes.Equal(c.RawSubject, cur.RawIssuer) && certSignedBy(cur, c) == nil {
 				next = c
 				break
 			}
@@ -231,7 +231,7 @@ func checkCRL(cs *Checks, prefix string, l *x509.RevocationList, cert, issuer *x
 		authoritative = cs.ok(named, prefix+"certificate names this CRL's issuer (cRLIssuer in its distribution point)", l.Issuer.String()+" issues an indirect CRL for "+cert.Issuer.String(), "RFC 5280 §6.3.3(b)(1)")
 		signer = nil
 		for _, ci := range crlIssuers {
-			if bytes.Equal(ci.RawSubject, l.RawIssuer) && l.CheckSignatureFrom(ci) == nil {
+			if bytes.Equal(ci.RawSubject, l.RawIssuer) && crlSignedBy(l, ci) == nil {
 				signer = ci
 			}
 		}
@@ -247,7 +247,7 @@ func checkCRL(cs *Checks, prefix string, l *x509.RevocationList, cert, issuer *x
 		// self-signed with the right name) cannot vouch for the CRL.
 		var by *x509.Certificate
 		for _, a := range crlAncestors(issuer, crlIssuers) {
-			if a != signer && bytes.Equal(signer.RawIssuer, a.RawSubject) && signer.CheckSignatureFrom(a) == nil {
+			if a != signer && bytes.Equal(signer.RawIssuer, a.RawSubject) && certSignedBy(signer, a) == nil {
 				by = a
 			}
 		}
@@ -255,7 +255,7 @@ func checkCRL(cs *Checks, prefix string, l *x509.RevocationList, cert, issuer *x
 			authoritative = false
 		}
 	}
-	if err := l.CheckSignatureFrom(signer); err != nil {
+	if err := crlSignedBy(l, signer); err != nil {
 		cs.add(prefix+"CRL signature", "fail", err.Error(), "RFC 5280 §6.3.3(f)")
 		return out, signer
 	}

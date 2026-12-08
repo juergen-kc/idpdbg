@@ -100,7 +100,7 @@ behind, so run it after changing an operation.
 | `core.go` | Operation registry, parameter resolution, profiles, checks |
 | `httpx.go` | Recording HTTP transport, loopback listener for browser flows |
 | `oidc.go`, `jwt.go` | OAuth 2.0 / OpenID Connect, JWT and JWKS |
-| `oauthx.go`, `jose.go`, `composite.go` | Client assertions, DPoP, PAR, JAR, mTLS, logout, registration management; JWS signing; composite ML-DSA (RFC 10073) and `jwt keygen` |
+| `oauthx.go`, `jose.go`, `composite.go`, `composite_x509.go` | Client assertions, DPoP, PAR, JAR, mTLS, logout, registration management; JWS signing; composite ML-DSA (RFC 10073) keys and signatures in JOSE and X.509, `jwt keygen` |
 | `saml.go`, `saml2.go`, `saml_idplogout.go` | SAML 2.0; Single Logout (SP- and IdP-initiated), Artifact binding, Redirect-binding signatures |
 | `scim.go` | SCIM 2.0 |
 | `ldapops.go`, `ldap_ad.go`, `ldap_adpasswd.go` | LDAP; Active Directory attribute decoding and password change/reset |

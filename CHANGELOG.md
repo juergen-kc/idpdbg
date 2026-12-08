@@ -14,6 +14,19 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Added
+- Composite ML-DSA certificates (RFC 10073): `pki decode` shows the key
+  (both components) and the signature algorithm, checks signatures in a
+  chain, CSR self-signatures and CRL signatures, and applies the
+  signing-only key usage rule. `pki verify` verifies chains with composite
+  keys or signatures, which Go's verifier rejects, with its own path check
+  (signatures, validity, CA constraints, path length, host name, extended
+  key usage; not name constraints or policies). `pqc assess` and the CBOM
+  count composite certificates as hybrid. 15 of the 18 algorithms;
+  brainpool and Ed448 are named but not verifiable in Go. Tested against
+  the IETF PQC hackathon's certificates from Bouncy Castle, the reference
+  implementation and an OpenSSL provider.
+
 ## [0.51.0] - 2026-12-08
 
 ### Added

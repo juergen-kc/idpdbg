@@ -61,12 +61,18 @@ func keyDescription(pub any) string {
 		return "Ed25519"
 	case *mldsa.PublicKey:
 		return k.Parameters().String()
+	case *compositePublicKey:
+		return k.describe()
+	case compositeUnsupported:
+		return k.alg.rfc + " (composite; " + k.alg.missing + ")"
+	case error:
+		return k.Error()
 	}
 	return fmt.Sprintf("%T", pub)
 }
 
 func selfSignedCert(c *x509.Certificate) bool {
-	return c.Subject.String() == c.Issuer.String() && c.CheckSignatureFrom(c) == nil
+	return c.Subject.String() == c.Issuer.String() && certSignedBy(c, c) == nil
 }
 
 func certDetail(c *x509.Certificate) M {
@@ -75,7 +81,7 @@ func certDetail(c *x509.Certificate) M {
 	out := M{
 		"subject": c.Subject.String(), "issuer": c.Issuer.String(), "serial": hex.EncodeToString(c.SerialNumber.Bytes()),
 		"not_before": c.NotBefore.UTC().Format(time.RFC3339), "not_after": c.NotAfter.UTC().Format(time.RFC3339) + " (" + relTime(c.NotAfter) + ")",
-		"key": keyDescription(c.PublicKey), "signature_algorithm": c.SignatureAlgorithm.String(),
+		"key": keyDescription(certKey(c)), "signature_algorithm": certSigAlg(c),
 		"sha256_fingerprint": hex.EncodeToString(s256[:]), "sha1_fingerprint": hex.EncodeToString(s1[:]),
 		"self_signed": selfSignedCert(c),
 	}
@@ -189,7 +195,7 @@ func certChecks(cs *Checks, c *x509.Certificate, role string) {
 	switch c.SignatureAlgorithm {
 	case x509.MD5WithRSA, x509.SHA1WithRSA, x509.ECDSAWithSHA1, x509.DSAWithSHA1:
 		if role == "root" {
-			cs.add(who+": signature algorithm", "info", c.SignatureAlgorithm.String()+" on a root's self-signature does not weaken trust", "")
+			cs.add(who+": signature algorithm", "info", certSigAlg(c)+" on a root's self-signature does not weaken trust", "")
 		} else {
 			cs.add(who+": signature algorithm", "fail", c.SignatureAlgorithm.String()+" is no longer collision-resistant", "CA/B Forum BR §7.1.3")
 		}
@@ -222,9 +228,24 @@ func certChecks(cs *Checks, c *x509.Certificate, role string) {
 // only signs, so its key usage may not include encipherment or key
 // agreement, and needs at least one signing bit.
 func mldsaChecks(cs *Checks, c *x509.Certificate, who string) {
-	const ref = "RFC 9881 §5"
-	if k, ok := c.PublicKey.(*mldsa.PublicKey); ok {
+	ref, kind := "RFC 9881 §5", "ML-DSA"
+	signOnly := false
+	switch k := certKey(c).(type) {
+	case *mldsa.PublicKey:
 		cs.add(who+": post-quantum key", "info", k.Parameters().String()+" (FIPS 204), a "+fmt.Sprint(len(k.Bytes()))+"-byte public key", ref)
+		signOnly = true
+	case *compositePublicKey:
+		ref, kind = "RFC 10073 §5.2", "composite ML-DSA"
+		cs.add(who+": post-quantum key", "info", k.describe()+", a "+fmt.Sprint(len(k.Bytes()))+"-byte public key; both signatures must verify", "RFC 10073")
+		signOnly = true
+	case compositeUnsupported:
+		ref, kind = "RFC 10073 §5.2", "composite ML-DSA"
+		cs.add(who+": post-quantum key", "warn", k.alg.rfc+": idpdbg cannot use this composite key ("+k.alg.missing+")", "RFC 10073")
+		signOnly = true
+	case error:
+		cs.add(who+": post-quantum key", "fail", k.Error(), "RFC 10073 §4.1")
+	}
+	if signOnly {
 		if c.KeyUsage != 0 {
 			bad := []string{}
 			for bit, name := range map[x509.KeyUsage]string{x509.KeyUsageKeyEncipherment: "keyEncipherment", x509.KeyUsageDataEncipherment: "dataEncipherment",
@@ -234,14 +255,22 @@ func mldsaChecks(cs *Checks, c *x509.Certificate, who string) {
 				}
 			}
 			sort.Strings(bad)
-			cs.ok(len(bad) == 0, who+": ML-DSA key usage only signs", strings.Join(bad, ", "), ref)
+			cs.ok(len(bad) == 0, who+": "+kind+" key usage only signs", strings.Join(bad, ", "), ref)
 			sign := x509.KeyUsageDigitalSignature | x509.KeyUsageContentCommitment | x509.KeyUsageCertSign | x509.KeyUsageCRLSign
-			cs.ok(c.KeyUsage&sign != 0, who+": ML-DSA key usage has a signing bit", "digitalSignature, nonRepudiation, keyCertSign or cRLSign", ref)
+			cs.ok(c.KeyUsage&sign != 0, who+": "+kind+" key usage has a signing bit", "digitalSignature, nonRepudiation, keyCertSign or cRLSign", ref)
 		}
 	}
 	switch c.SignatureAlgorithm {
 	case x509.MLDSA44, x509.MLDSA65, x509.MLDSA87:
-		cs.add(who+": post-quantum signature", "info", c.SignatureAlgorithm.String()+", "+fmt.Sprint(len(c.Signature))+" bytes", ref)
+		cs.add(who+": post-quantum signature", "info", c.SignatureAlgorithm.String()+", "+fmt.Sprint(len(c.Signature))+" bytes", "RFC 9881")
+	case x509.UnknownSignatureAlgorithm:
+		if alg, _, sig, err := signatureOf(c.Raw); alg != nil {
+			if err != nil {
+				cs.add(who+": post-quantum signature", "fail", err.Error(), "RFC 10073 §5.3")
+			} else {
+				cs.add(who+": post-quantum signature", "info", alg.rfc+" (composite ML-DSA), "+fmt.Sprint(len(sig))+" bytes", "RFC 10073")
+			}
+		}
 	}
 }
 
@@ -347,7 +376,7 @@ func runPKIDecode(c *Ctx) (M, error) {
 			certChecks(&cs, cert, role)
 			if i+1 < len(o.Certs) {
 				next := o.Certs[i+1]
-				cs.ok(cert.CheckSignatureFrom(next) == nil, fmt.Sprintf("chain: certificate %d is signed by certificate %d", i+1, i+2),
+				cs.ok(certSignedBy(cert, next) == nil, fmt.Sprintf("chain: certificate %d is signed by certificate %d", i+1, i+2),
 					cert.Issuer.String()+" <- "+next.Subject.String(), "RFC 5246 §7.4.2 / RFC 8446 §4.4.2")
 			}
 		}
@@ -357,10 +386,14 @@ func runPKIDecode(c *Ctx) (M, error) {
 		}
 	}
 	for _, r := range o.CSRs {
-		d := M{"subject": r.Subject.String(), "key": keyDescription(r.PublicKey), "signature_algorithm": r.SignatureAlgorithm.String(),
+		key := r.PublicKey
+		if key == nil {
+			key = spkiKey(r.RawSubjectPublicKeyInfo)
+		}
+		d := M{"subject": r.Subject.String(), "key": keyDescription(key), "signature_algorithm": csrSigAlg(r),
 			"dns": r.DNSNames, "email": r.EmailAddresses}
 		out["csrs"] = append(asList(out["csrs"]), d)
-		cs.ok(r.CheckSignature() == nil, "CSR "+r.Subject.CommonName+": self-signature (proof of possession)", detailOr(r.CheckSignature(), ""), "RFC 2986 §4.2")
+		cs.ok(csrSignature(r) == nil, "CSR "+r.Subject.CommonName+": self-signature (proof of possession)", detailOr(csrSignature(r), ""), "RFC 2986 §4.2")
 	}
 	var issuers []*x509.Certificate
 	if s := c.Str("issuer_cert"); s != "" {
@@ -388,7 +421,7 @@ func runPKIDecode(c *Ctx) (M, error) {
 		cs.ok(!l.NextUpdate.IsZero() && time.Now().Before(l.NextUpdate), "CRL: nextUpdate in the future", "next update "+relTime(l.NextUpdate), "RFC 5280 §5.1.2.5")
 		verified := false
 		for _, is := range issuers {
-			if l.CheckSignatureFrom(is) == nil {
+			if crlSignedBy(l, is) == nil {
 				verified = true
 				cs.add("CRL: signature", "pass", "signed by "+is.Subject.String(), "RFC 5280 §5.1.1.3")
 			}
@@ -431,11 +464,13 @@ func runPKIVerify(c *Ctx) (M, error) {
 		opts.Intermediates.AddCert(ic)
 	}
 	rootsFrom := "the system trust store"
+	var roots []*x509.Certificate
 	if s := c.Str("roots"); s != "" {
 		ro, err := parsePKI(s)
 		if err != nil || len(ro.Certs) == 0 {
 			return nil, fmt.Errorf("roots: %v", err)
 		}
+		roots = ro.Certs
 		opts.Roots = x509.NewCertPool()
 		for _, r := range ro.Certs {
 			opts.Roots.AddCert(r)
@@ -459,8 +494,16 @@ func runPKIVerify(c *Ctx) (M, error) {
 	}
 	var cs Checks
 	leaf := o.Certs[0]
-	chains, verr := leaf.Verify(opts)
-	cs.ok(verr == nil, "chain verifies against "+rootsFrom, detailOr(verr, fmt.Sprintf("%d path(s) found", len(chains))), "RFC 5280 §6")
+	var chains [][]*x509.Certificate
+	var verr error
+	if chainUsesComposite(append(append([]*x509.Certificate{}, o.Certs...), roots...)) {
+		// Go's verifier knows no composite ML-DSA: idpdbg's own path check.
+		chains, verr = compositePath(leaf, o.Certs[1:], roots, opts)
+		cs.ok(verr == nil, "chain verifies against "+rootsFrom, detailOr(verr, "1 path found by idpdbg's own path check (composite ML-DSA, which Go's verifier does not know): signatures, validity, CA constraints and path length, hostname, extended key usage; not name constraints or policies"), "RFC 5280 §6, RFC 10073")
+	} else {
+		chains, verr = leaf.Verify(opts)
+		cs.ok(verr == nil, "chain verifies against "+rootsFrom, detailOr(verr, fmt.Sprintf("%d path(s) found", len(chains))), "RFC 5280 §6")
+	}
 	var paths [][]string
 	for _, ch := range chains {
 		var names []string
@@ -673,7 +716,7 @@ func init() {
 	register(
 		&Op{
 			Name:    "pki.decode",
-			Summary: "Decode X.509 certificates, chains, CSRs and CRLs (PEM or base64 DER): subject, SANs, key, every common extension, fingerprints. Checks validity, key size, signature algorithm, SAN presence, CA flags, chain order, CSR self-signature and CRL freshness and signature.",
+			Summary: "Decode X.509 certificates, chains, CSRs and CRLs (PEM or base64 DER): subject, SANs, key, every common extension, fingerprints. Checks validity, key size, signature algorithm, SAN presence, CA flags, chain order, CSR self-signature and CRL freshness and signature. Knows ML-DSA and composite ML-DSA (RFC 10073) keys and signatures.",
 			Params: []Param{
 				{Name: "input", Type: "string", Required: true, Path: true, File: true, Desc: "PEM (any number of blocks) or base64 DER; a path from the CLI or a profile; - for stdin"},
 				{Name: "hostname", Type: "string", Desc: "Check that the first certificate is valid for this host name or IP"},
@@ -683,7 +726,7 @@ func init() {
 		},
 		&Op{
 			Name:    "pki.verify",
-			Summary: "Verify a certificate chain (leaf first, then intermediates) against the system trust store or supplied roots, for a host name and key usage, now or at a given time. Returns every valid path.",
+			Summary: "Verify a certificate chain (leaf first, then intermediates) against the system trust store or supplied roots, for a host name and key usage, now or at a given time. Returns every valid path. Chains with composite ML-DSA (RFC 10073) keys or signatures, which Go's verifier does not know, get idpdbg's own path check (signatures, validity, CA constraints, path length, host name, key usage; not name constraints or policies).",
 			Params: []Param{
 				{Name: "chain", Type: "string", Required: true, Path: true, File: true, Desc: "PEM chain, leaf first"},
 				{Name: "roots", Type: "string", Path: true, Desc: "PEM root certificates to trust instead of the system store"},

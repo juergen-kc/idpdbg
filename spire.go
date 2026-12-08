@@ -329,7 +329,7 @@ func describeBundle(cs *Checks, b *types.Bundle, prefix string) (M, *spiffeBundl
 		}
 		sb.X509 = append(sb.X509, cert)
 		pem.Encode(&pemText, &pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})
-		e := M{"subject": cert.Subject.String(), "not_after": unixTime(cert.NotAfter.Unix()), "key": keyDescription(cert.PublicKey)}
+		e := M{"subject": cert.Subject.String(), "not_after": unixTime(cert.NotAfter.Unix()), "key": keyDescription(certKey(cert))}
 		if a.Tainted {
 			e["tainted"] = true
 			cs.add(fmt.Sprintf("%sX.509 authority %d", prefix, i+1), "warn", "tainted: being rotated out, and SVIDs it signed are being replaced", "SPIRE forced rotation")

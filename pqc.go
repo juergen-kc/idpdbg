@@ -126,13 +126,23 @@ func jwkQuantum(k M) (desc, q string) {
 
 // certQuantum classifies a certificate's public key.
 func certQuantum(c *x509.Certificate) string {
-	switch c.PublicKey.(type) {
+	switch certKey(c).(type) {
 	case *mldsa.PublicKey:
 		return qsPQ
+	case *compositePublicKey, compositeUnsupported:
+		return qsHybrid
 	case *rsa.PublicKey, *ecdsa.PublicKey, ed25519.PublicKey:
 		return qsClassical
 	}
 	return qsUnknown
+}
+
+// certSigQuantum classifies the algorithm a certificate is signed with.
+func certSigQuantum(c *x509.Certificate) string {
+	if alg, _, _, _ := signatureOf(c.Raw); alg != nil {
+		return qsHybrid
+	}
+	return sigAlgQuantum(c.SignatureAlgorithm)
 }
 
 func sigAlgQuantum(a x509.SignatureAlgorithm) string {
@@ -313,8 +323,8 @@ func pqcTLS(c *Ctx, cs *Checks, ep pqcEndpoint) pqcTLSResult {
 		if i > 0 && selfSignedCert(pc) {
 			continue // a sent root is ignored by clients
 		}
-		kq, sq := certQuantum(pc), sigAlgQuantum(pc.SignatureAlgorithm)
-		chain = append(chain, M{"subject": pc.Subject.String(), "key": keyDescription(pc.PublicKey), "signature_algorithm": pc.SignatureAlgorithm.String(), "key_quantum_safety": kq, "signature_quantum_safety": sq})
+		kq, sq := certQuantum(pc), certSigQuantum(pc)
+		chain = append(chain, M{"subject": pc.Subject.String(), "key": keyDescription(certKey(pc)), "signature_algorithm": certSigAlg(pc), "key_quantum_safety": kq, "signature_quantum_safety": sq})
 		if !qsSafe(kq) || !qsSafe(sq) {
 			r.Certs = qsClassical
 		}
@@ -323,7 +333,7 @@ func pqcTLS(c *Ctx, cs *Checks, ep pqcEndpoint) pqcTLSResult {
 	r.Chain = st.PeerCertificates
 	if len(st.PeerCertificates) > 0 {
 		leaf := st.PeerCertificates[0]
-		r.Leaf = keyDescription(leaf.PublicKey) + " key, " + leaf.SignatureAlgorithm.String() + " signature"
+		r.Leaf = keyDescription(certKey(leaf)) + " key, " + certSigAlg(leaf) + " signature"
 	}
 	return r
 }
@@ -594,7 +604,7 @@ func pqcMetadata(c *Ctx, cs *Checks, src string, eps *[]pqcEndpoint) (M, []pqcAs
 				}
 				fp := fingerprint(cert)
 				q := certQuantum(cert)
-				e := M{"role": role.Tag, "subject": cert.Subject.String(), "key": keyDescription(cert.PublicKey), "quantum_safety": q, "sha256_fingerprint": fp}
+				e := M{"role": role.Tag, "subject": cert.Subject.String(), "key": keyDescription(certKey(cert)), "quantum_safety": q, "sha256_fingerprint": fp}
 				if use != "encryption" && !seen["s"+fp] {
 					seen["s"+fp] = true
 					signing = append(signing, e)

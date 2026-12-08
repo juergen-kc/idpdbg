@@ -22,7 +22,7 @@ what an attacker can do **today**:
 |---|---|---|
 | `warn` | TLS without an ML-KEM key exchange; tokens or assertions encrypted with RSA or ECDH | Traffic and ciphertext recorded now can be decrypted once the computer exists ("harvest now, decrypt later"). |
 | `info` | Classical certificates and token or assertion signatures | Forging a signature needs the computer at the time of the forgery. These must move before the deadlines, not today. |
-| `pass` | ML-KEM key exchange (hybrid or pure), ML-DSA certificates and signing keys, ML-KEM token encryption | Already post-quantum. |
+| `pass` | ML-KEM key exchange (hybrid or pure), ML-DSA and composite ML-DSA certificates and signing keys, ML-KEM token encryption | Already post-quantum. |
 | `fail` | An endpoint on plain http | Readable today, quantum computer or not. |
 
 A final `PQC readiness` check sums it up: *not ready* (something is exposed
@@ -148,6 +148,23 @@ cap the size of a credential or of a form field reject them for that alone.
 | NIST IR 8547 | Quantum-vulnerable signatures and key establishment | Deprecated after 2030, disallowed after 2035 |
 | CNSA 2.0 (NSA) | Web browsers, servers and cloud services in US national security systems | Support and prefer by 2025, exclusively by 2033 |
 | EU coordinated roadmap | Start; high-risk use cases; as many systems as feasible | End of 2026; end of 2030; 2035 |
+
+## Composite certificates
+
+`pki decode` and `pki verify` read composite ML-DSA certificates (RFC 10073:
+an ML-DSA and a classical signature that must both verify), from 15 of its
+18 algorithms; Go has no brainpool curves or Ed448 for the other three.
+
+```bash
+idpdbg pki verify --chain @chain.pem --roots @composite-root.pem --hostname idp.example.com
+```
+
+Go's own chain verifier rejects these certificates, so for a chain with a
+composite key or signature idpdbg checks the path itself: each signature,
+validity, CA constraints and path length, the host name and the extended
+key usage, but not name constraints or certificate policies. Roots must be
+passed: no trust store has composite roots yet. idpdbg doesn't issue
+composite certificates.
 
 ## Not covered
 

@@ -65,7 +65,7 @@ func parseSPIFFEBundle(td spiffeid.TrustDomain, s string) (*spiffeBundle, error)
 func (b *spiffeBundle) describe() M {
 	var x []M
 	for _, c := range b.X509 {
-		x = append(x, M{"subject": c.Subject.String(), "not_after": c.NotAfter.UTC().Format(time.RFC3339) + " (" + relTime(c.NotAfter) + ")", "key": keyDescription(c.PublicKey)})
+		x = append(x, M{"subject": c.Subject.String(), "not_after": c.NotAfter.UTC().Format(time.RFC3339) + " (" + relTime(c.NotAfter) + ")", "key": keyDescription(certKey(c))})
 	}
 	var kids []string
 	for k := range b.JWT {

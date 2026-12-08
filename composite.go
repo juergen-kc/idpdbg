@@ -8,38 +8,81 @@ import (
 	"crypto/elliptic"
 	"crypto/mldsa"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/sha512"
+	"crypto/x509"
 	"fmt"
 	"io"
 )
 
 // Composite ML-DSA (RFC 10073): an ML-DSA and a classical signature over
-// the same message representative, both of which must verify. JOSE names
-// and keys follow draft-ietf-jose-pq-composite-sigs-07: kty AKP, pub is
-// the ML-DSA public key followed by the classical one, priv the ML-DSA
-// seed followed by the classical private key, and the signature the
-// ML-DSA signature followed by the classical one.
+// the same message representative, both of which must verify. Keys and
+// signatures are the ML-DSA part followed by the classical one; private
+// keys the ML-DSA seed followed by the classical key. In JOSE
+// (draft-ietf-jose-pq-composite-sigs-07) the keys are AKP JWKs; in X.509
+// the serialized key and signature fill the BIT STRINGs as they are.
 
 type compositeAlg struct {
-	name, label string
-	ml          func() mldsa.Parameters
-	curve       elliptic.Curve // nil for Ed25519
-	ecHash      crypto.Hash    // the ECDSA component's own hash
-	ph          crypto.Hash    // pre-hash of the message
-}
-
-// compositeAlgs are the JWS algorithms of draft-ietf-jose-pq-composite-sigs
-// (Table 4), with their RFC 10073 labels (Table 6).
-var compositeAlgs = map[string]*compositeAlg{
-	"ML-DSA-44-ES256":   {"ML-DSA-44-ES256", "COMPSIG-MLDSA44-ECDSA-P256-SHA256", mldsa.MLDSA44, elliptic.P256(), crypto.SHA256, crypto.SHA256},
-	"ML-DSA-65-ES256":   {"ML-DSA-65-ES256", "COMPSIG-MLDSA65-ECDSA-P256-SHA512", mldsa.MLDSA65, elliptic.P256(), crypto.SHA256, crypto.SHA512},
-	"ML-DSA-65-ES384":   {"ML-DSA-65-ES384", "COMPSIG-MLDSA65-ECDSA-P384-SHA512", mldsa.MLDSA65, elliptic.P384(), crypto.SHA384, crypto.SHA512},
-	"ML-DSA-87-ES384":   {"ML-DSA-87-ES384", "COMPSIG-MLDSA87-ECDSA-P384-SHA512", mldsa.MLDSA87, elliptic.P384(), crypto.SHA384, crypto.SHA512},
-	"ML-DSA-44-Ed25519": {"ML-DSA-44-Ed25519", "COMPSIG-MLDSA44-Ed25519-SHA512", mldsa.MLDSA44, nil, 0, crypto.SHA512},
+	name     string // the JOSE alg, or RFC 10073's name without "id-"
+	rfc      string // RFC 10073's name without "id-", for X.509
+	jose     bool
+	oid      string
+	label    string
+	ml       func() mldsa.Parameters
+	kind     string         // ecdsa, ed25519, rsa-pss, rsa-pkcs1; empty when Go lacks it
+	curve    elliptic.Curve // ECDSA
+	tradHash crypto.Hash    // the ECDSA or RSA component's own hash
+	salt     int            // RSASSA-PSS salt length
+	ph       crypto.Hash    // pre-hash of the message
+	missing  string         // why idpdbg cannot verify it
 }
 
 const compositePrefix = "CompositeAlgorithmSignatures2025"
+
+// compositeTable lists RFC 10073 §6, with the JOSE names of
+// draft-ietf-jose-pq-composite-sigs Table 4 where it has one.
+var compositeTable = []*compositeAlg{
+	{name: "MLDSA44-RSA2048-PSS-SHA256", oid: "1.3.6.1.5.5.7.6.37", ml: mldsa.MLDSA44, kind: "rsa-pss", tradHash: crypto.SHA256, salt: 32, ph: crypto.SHA256},
+	{name: "MLDSA44-RSA2048-PKCS15-SHA256", oid: "1.3.6.1.5.5.7.6.38", ml: mldsa.MLDSA44, kind: "rsa-pkcs1", tradHash: crypto.SHA256, ph: crypto.SHA256},
+	{name: "ML-DSA-44-Ed25519", rfc: "MLDSA44-Ed25519-SHA512", jose: true, oid: "1.3.6.1.5.5.7.6.39", label: "COMPSIG-MLDSA44-Ed25519-SHA512", ml: mldsa.MLDSA44, kind: "ed25519", ph: crypto.SHA512},
+	{name: "ML-DSA-44-ES256", rfc: "MLDSA44-ECDSA-P256-SHA256", jose: true, oid: "1.3.6.1.5.5.7.6.40", label: "COMPSIG-MLDSA44-ECDSA-P256-SHA256", ml: mldsa.MLDSA44, kind: "ecdsa", curve: elliptic.P256(), tradHash: crypto.SHA256, ph: crypto.SHA256},
+	{name: "MLDSA65-RSA3072-PSS-SHA512", oid: "1.3.6.1.5.5.7.6.41", ml: mldsa.MLDSA65, kind: "rsa-pss", tradHash: crypto.SHA256, salt: 32, ph: crypto.SHA512},
+	{name: "MLDSA65-RSA3072-PKCS15-SHA512", oid: "1.3.6.1.5.5.7.6.42", ml: mldsa.MLDSA65, kind: "rsa-pkcs1", tradHash: crypto.SHA256, ph: crypto.SHA512},
+	{name: "MLDSA65-RSA4096-PSS-SHA512", oid: "1.3.6.1.5.5.7.6.43", ml: mldsa.MLDSA65, kind: "rsa-pss", tradHash: crypto.SHA384, salt: 48, ph: crypto.SHA512},
+	{name: "MLDSA65-RSA4096-PKCS15-SHA512", oid: "1.3.6.1.5.5.7.6.44", ml: mldsa.MLDSA65, kind: "rsa-pkcs1", tradHash: crypto.SHA384, ph: crypto.SHA512},
+	{name: "ML-DSA-65-ES256", rfc: "MLDSA65-ECDSA-P256-SHA512", jose: true, oid: "1.3.6.1.5.5.7.6.45", label: "COMPSIG-MLDSA65-ECDSA-P256-SHA512", ml: mldsa.MLDSA65, kind: "ecdsa", curve: elliptic.P256(), tradHash: crypto.SHA256, ph: crypto.SHA512},
+	{name: "ML-DSA-65-ES384", rfc: "MLDSA65-ECDSA-P384-SHA512", jose: true, oid: "1.3.6.1.5.5.7.6.46", label: "COMPSIG-MLDSA65-ECDSA-P384-SHA512", ml: mldsa.MLDSA65, kind: "ecdsa", curve: elliptic.P384(), tradHash: crypto.SHA384, ph: crypto.SHA512},
+	{name: "MLDSA65-ECDSA-brainpoolP256r1-SHA512", oid: "1.3.6.1.5.5.7.6.47", label: "COMPSIG-MLDSA65-ECDSA-BP256-SHA512", ml: mldsa.MLDSA65, missing: "Go has no brainpool curves"},
+	{name: "MLDSA65-Ed25519-SHA512", oid: "1.3.6.1.5.5.7.6.48", ml: mldsa.MLDSA65, kind: "ed25519", ph: crypto.SHA512},
+	{name: "ML-DSA-87-ES384", rfc: "MLDSA87-ECDSA-P384-SHA512", jose: true, oid: "1.3.6.1.5.5.7.6.49", label: "COMPSIG-MLDSA87-ECDSA-P384-SHA512", ml: mldsa.MLDSA87, kind: "ecdsa", curve: elliptic.P384(), tradHash: crypto.SHA384, ph: crypto.SHA512},
+	{name: "MLDSA87-ECDSA-brainpoolP384r1-SHA512", oid: "1.3.6.1.5.5.7.6.50", label: "COMPSIG-MLDSA87-ECDSA-BP384-SHA512", ml: mldsa.MLDSA87, missing: "Go has no brainpool curves"},
+	{name: "MLDSA87-Ed448-SHAKE256", oid: "1.3.6.1.5.5.7.6.51", ml: mldsa.MLDSA87, missing: "Go has no Ed448"},
+	{name: "MLDSA87-RSA3072-PSS-SHA512", oid: "1.3.6.1.5.5.7.6.52", ml: mldsa.MLDSA87, kind: "rsa-pss", tradHash: crypto.SHA256, salt: 32, ph: crypto.SHA512},
+	{name: "MLDSA87-RSA4096-PSS-SHA512", oid: "1.3.6.1.5.5.7.6.53", ml: mldsa.MLDSA87, kind: "rsa-pss", tradHash: crypto.SHA384, salt: 48, ph: crypto.SHA512},
+	{name: "MLDSA87-ECDSA-P521-SHA512", oid: "1.3.6.1.5.5.7.6.54", ml: mldsa.MLDSA87, kind: "ecdsa", curve: elliptic.P521(), tradHash: crypto.SHA512, ph: crypto.SHA512},
+}
+
+// compositeAlgs are the JOSE algorithms by alg, compositeByOID all of
+// RFC 10073's by OID.
+var compositeAlgs, compositeByOID = func() (map[string]*compositeAlg, map[string]*compositeAlg) {
+	jose, byOID := map[string]*compositeAlg{}, map[string]*compositeAlg{}
+	for _, a := range compositeTable {
+		if a.rfc == "" {
+			a.rfc = a.name
+		}
+		if a.label == "" {
+			// The label is the name with the curve or RSA size spelled as
+			// RFC 10073 does.
+			a.label = "COMPSIG-" + a.name
+		}
+		if a.jose {
+			jose[a.name] = a
+		}
+		byOID[a.oid] = a
+	}
+	return jose, byOID
+}()
 
 // ECPrivateKey (RFC 5915) with the curve OID and no public key: the only
 // form the draft allows (§4.2.2, Table 3), d between fixed bytes.
@@ -48,36 +91,34 @@ var compositeECPriv = map[elliptic.Curve][2][]byte{
 	elliptic.P384(): {{0x30, 0x3e, 0x02, 0x01, 0x01, 0x04, 0x30}, {0xa0, 0x07, 0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x22}},
 }
 
-// representative is M' = Prefix || Label || len(ctx) || ctx || PH(M), with
-// the empty context JOSE requires.
-func (a *compositeAlg) representative(msg []byte) []byte {
-	var ph []byte
-	if a.ph == crypto.SHA256 {
-		s := sha256.Sum256(msg)
-		ph = s[:]
-	} else {
-		s := sha512.Sum512(msg)
-		ph = s[:]
-	}
-	m := append([]byte(compositePrefix), a.label...)
-	m = append(m, 0)
-	return append(m, ph...)
-}
-
-func (a *compositeAlg) ecDigest(m []byte) []byte {
-	if a.ecHash == crypto.SHA256 {
-		s := sha256.Sum256(m)
+func hashOf(h crypto.Hash, b []byte) []byte {
+	switch h {
+	case crypto.SHA256:
+		s := sha256.Sum256(b)
+		return s[:]
+	case crypto.SHA384:
+		s := sha512.Sum384(b)
 		return s[:]
 	}
-	s := sha512.Sum384(m)
+	s := sha512.Sum512(b)
 	return s[:]
 }
 
+// representative is M' = Prefix || Label || len(ctx) || ctx || PH(M), with
+// the empty context JOSE and X.509 use.
+func (a *compositeAlg) representative(msg []byte) []byte {
+	m := append([]byte(compositePrefix), a.label...)
+	m = append(m, 0)
+	return append(m, hashOf(a.ph, msg)...)
+}
+
 type compositePublicKey struct {
-	alg *compositeAlg
-	ml  *mldsa.PublicKey
-	ec  *ecdsa.PublicKey
-	ed  ed25519.PublicKey
+	alg  *compositeAlg
+	x509 bool // from a certificate: named as RFC 10073 does
+	ml   *mldsa.PublicKey
+	ec   *ecdsa.PublicKey
+	ed   ed25519.PublicKey
+	rsa  *rsa.PublicKey
 }
 
 type compositePrivateKey struct {
@@ -89,11 +130,34 @@ type compositePrivateKey struct {
 
 func (k *compositePublicKey) Bytes() []byte {
 	out := k.ml.Bytes()
-	if k.ec != nil {
+	switch {
+	case k.ec != nil:
 		b, _ := k.ec.Bytes()
 		return append(out, b...)
+	case k.rsa != nil:
+		return append(out, x509.MarshalPKCS1PublicKey(k.rsa)...)
 	}
 	return append(out, k.ed...)
+}
+
+// algName is the algorithm's name where the key came from.
+func (k *compositePublicKey) algName() string {
+	if k.x509 {
+		return k.alg.rfc
+	}
+	return k.alg.name
+}
+
+// describe is the key for people: both components.
+func (k *compositePublicKey) describe() string {
+	trad := "Ed25519"
+	switch {
+	case k.ec != nil:
+		trad = "ECDSA " + k.ec.Curve.Params().Name
+	case k.rsa != nil:
+		trad = fmt.Sprintf("RSA %d", k.rsa.N.BitLen())
+	}
+	return fmt.Sprintf("%s (composite: %s + %s)", k.algName(), k.alg.ml().String(), trad)
 }
 
 func (k *compositePrivateKey) Public() crypto.PublicKey { return k.pub }
@@ -118,7 +182,7 @@ func (k *compositePrivateKey) Sign(r io.Reader, msg []byte, _ crypto.SignerOpts)
 		return nil, fmt.Errorf("%s: ML-DSA component: %w", a.name, err)
 	}
 	if k.ec != nil {
-		ts, err := ecdsa.SignASN1(r, k.ec, a.ecDigest(m))
+		ts, err := ecdsa.SignASN1(r, k.ec, hashOf(a.tradHash, m))
 		if err != nil {
 			return nil, fmt.Errorf("%s: ECDSA component: %w", a.name, err)
 		}
@@ -132,20 +196,30 @@ func (k *compositePublicKey) verify(msg, sig []byte) error {
 	a := k.alg
 	n := a.ml().SignatureSize()
 	if len(sig) <= n {
-		return fmt.Errorf("%s signature too short (%d bytes; the ML-DSA part alone is %d)", a.name, len(sig), n)
+		return fmt.Errorf("%s signature too short (%d bytes; the ML-DSA part alone is %d)", k.algName(), len(sig), n)
 	}
 	m := a.representative(msg)
 	if mldsa.Verify(k.ml, m, sig[:n], &mldsa.Options{Context: a.label}) != nil {
-		return fmt.Errorf("%s: the ML-DSA component does not verify", a.name)
+		return fmt.Errorf("%s: the ML-DSA component does not verify", k.algName())
 	}
-	if k.ec != nil {
-		if !ecdsa.VerifyASN1(k.ec, a.ecDigest(m), sig[n:]) {
-			return fmt.Errorf("%s: the ECDSA component does not verify (or is not a DER Ecdsa-Sig-Value)", a.name)
+	ts := sig[n:]
+	switch a.kind {
+	case "ecdsa":
+		if !ecdsa.VerifyASN1(k.ec, hashOf(a.tradHash, m), ts) {
+			return fmt.Errorf("%s: the ECDSA component does not verify (or is not a DER Ecdsa-Sig-Value)", k.algName())
 		}
-		return nil
-	}
-	if len(sig[n:]) != ed25519.SignatureSize || !ed25519.Verify(k.ed, m, sig[n:]) {
-		return fmt.Errorf("%s: the Ed25519 component does not verify", a.name)
+	case "rsa-pss":
+		if rsa.VerifyPSS(k.rsa, a.tradHash, hashOf(a.tradHash, m), ts, &rsa.PSSOptions{SaltLength: a.salt, Hash: a.tradHash}) != nil {
+			return fmt.Errorf("%s: the RSASSA-PSS component does not verify", k.algName())
+		}
+	case "rsa-pkcs1":
+		if rsa.VerifyPKCS1v15(k.rsa, a.tradHash, hashOf(a.tradHash, m), ts) != nil {
+			return fmt.Errorf("%s: the RSASSA-PKCS1-v1_5 component does not verify", k.algName())
+		}
+	default:
+		if len(ts) != ed25519.SignatureSize || !ed25519.Verify(k.ed, m, ts) {
+			return fmt.Errorf("%s: the Ed25519 component does not verify", k.algName())
+		}
 	}
 	return nil
 }
@@ -155,23 +229,37 @@ func parseCompositePublic(alg string, b []byte) (*compositePublicKey, error) {
 	if a == nil {
 		return nil, fmt.Errorf("unknown composite alg %q", alg)
 	}
+	return a.parsePublic(b)
+}
+
+func (a *compositeAlg) parsePublic(b []byte) (*compositePublicKey, error) {
+	if a.missing != "" {
+		return nil, fmt.Errorf("%s: not supported (%s)", a.name, a.missing)
+	}
 	n := a.ml().PublicKeySize()
 	if len(b) <= n {
-		return nil, fmt.Errorf("%s public key too short (%d bytes)", alg, len(b))
+		return nil, fmt.Errorf("%s public key too short (%d bytes)", a.name, len(b))
 	}
 	ml, err := mldsa.NewPublicKey(a.ml(), b[:n])
 	if err != nil {
-		return nil, fmt.Errorf("%s: ML-DSA public key: %w", alg, err)
+		return nil, fmt.Errorf("%s: ML-DSA public key: %w", a.name, err)
 	}
 	k := &compositePublicKey{alg: a, ml: ml}
-	if a.curve != nil {
-		if k.ec, err = ecdsa.ParseUncompressedPublicKey(a.curve, b[n:]); err != nil {
-			return nil, fmt.Errorf("%s: ECDSA public key (uncompressed X9.62 point): %w", alg, err)
+	trad := b[n:]
+	switch a.kind {
+	case "ecdsa":
+		if k.ec, err = ecdsa.ParseUncompressedPublicKey(a.curve, trad); err != nil {
+			return nil, fmt.Errorf("%s: ECDSA public key (uncompressed X9.62 point): %w", a.name, err)
 		}
-	} else if len(b[n:]) != ed25519.PublicKeySize {
-		return nil, fmt.Errorf("%s: Ed25519 public key of %d bytes", alg, len(b[n:]))
-	} else {
-		k.ed = ed25519.PublicKey(b[n:])
+	case "rsa-pss", "rsa-pkcs1":
+		if k.rsa, err = x509.ParsePKCS1PublicKey(trad); err != nil {
+			return nil, fmt.Errorf("%s: RSA public key (RSAPublicKey): %w", a.name, err)
+		}
+	default:
+		if len(trad) != ed25519.PublicKeySize {
+			return nil, fmt.Errorf("%s: Ed25519 public key of %d bytes", a.name, len(trad))
+		}
+		k.ed = ed25519.PublicKey(trad)
 	}
 	return k, nil
 }

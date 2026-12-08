@@ -343,7 +343,7 @@ func applyDelta(cs *Checks, prefix string, delta, base *x509.RevocationList, cer
 	if !cs.ok(bytes.Equal(delta.RawIssuer, base.RawIssuer), p+"same issuer as the base CRL", delta.Issuer.String(), "RFC 5280 §5.2.4") {
 		return d
 	}
-	if err := delta.CheckSignatureFrom(issuer); err != nil {
+	if err := crlSignedBy(delta, issuer); err != nil {
 		cs.add(p+"signature", "fail", err.Error(), "RFC 5280 §6.3.3(f)")
 		return d
 	}

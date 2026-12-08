@@ -6,7 +6,7 @@
 
 ## pki decode
 
-Decode X.509 certificates, chains, CSRs and CRLs (PEM or base64 DER): subject, SANs, key, every common extension, fingerprints. Checks validity, key size, signature algorithm, SAN presence, CA flags, chain order, CSR self-signature and CRL freshness and signature.
+Decode X.509 certificates, chains, CSRs and CRLs (PEM or base64 DER): subject, SANs, key, every common extension, fingerprints. Checks validity, key size, signature algorithm, SAN presence, CA flags, chain order, CSR self-signature and CRL freshness and signature. Knows ML-DSA and composite ML-DSA (RFC 10073) keys and signatures.
 
 MCP tool: `pki_decode`.
 
@@ -21,7 +21,7 @@ Plus the [common parameters](README.md#common-parameters).
 
 ## pki verify
 
-Verify a certificate chain (leaf first, then intermediates) against the system trust store or supplied roots, for a host name and key usage, now or at a given time. Returns every valid path.
+Verify a certificate chain (leaf first, then intermediates) against the system trust store or supplied roots, for a host name and key usage, now or at a given time. Returns every valid path. Chains with composite ML-DSA (RFC 10073) keys or signatures, which Go's verifier does not know, get idpdbg's own path check (signatures, validity, CA constraints, path length, host name, key usage; not name constraints or policies).
 
 MCP tool: `pki_verify`.
 

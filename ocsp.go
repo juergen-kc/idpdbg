@@ -165,7 +165,7 @@ func certSummary(c *x509.Certificate) M {
 // addresses only unless allowPrivate).
 func issuerFor(c *Ctx, cs *Checks, cert *x509.Certificate, candidates []*x509.Certificate, fetch, allowPrivate bool) (*x509.Certificate, error) {
 	for _, ic := range candidates {
-		if ic != cert && cert.CheckSignatureFrom(ic) == nil {
+		if ic != cert && certSignedBy(cert, ic) == nil {
 			return ic, nil
 		}
 	}
@@ -189,7 +189,7 @@ func issuerFor(c *Ctx, cs *Checks, cert *x509.Certificate, candidates []*x509.Ce
 			continue
 		}
 		ic, err := parseIssuerDownload(res.Body)
-		if err == nil && cert.CheckSignatureFrom(ic) == nil {
+		if err == nil && certSignedBy(cert, ic) == nil {
 			cs.add("issuer certificate fetched", "info", "from "+u, "RFC 5280 §4.2.2.1")
 			return ic, nil
 		}

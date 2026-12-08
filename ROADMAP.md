@@ -37,7 +37,8 @@ WS-Federation metadata, CycloneDX CBOM); JWE with HPKE and ML-KEM
 `jwe decrypt` and `jwe keygen`; ML-DSA passkeys for the software
 authenticator, registered at Keycloak; composite ML-DSA JWTs
 (draft-ietf-jose-pq-composite-sigs) in `jwt sign`, `jwt verify` and
-`jwt keygen`. Next, in this order:
+`jwt keygen`; composite ML-DSA certificates (RFC 10073) in `pki decode`,
+`pki verify` and `pqc assess`. Next, in this order:
 
 - ML-DSA token signing against a real IdP in CI, once Keycloak merges it
   (keycloak/keycloak#50358): until then CI tests ML-DSA keys from a
@@ -51,8 +52,8 @@ authenticator, registered at Keycloak; composite ML-DSA JWTs
 
 Legacy or niche: planned when someone needs them.
 
-- Composite (hybrid ML-DSA plus classical) and SLH-DSA certificates, once
-  Go's standard library supports them
+- SLH-DSA certificates, once Go's standard library supports them; and
+  issuing composite ML-DSA certificates with `pki ca`
 - On Windows, the `fido` commands without administrator rights (Windows'
   WebAuthn API has no credential management for security keys)
 

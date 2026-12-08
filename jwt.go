@@ -464,7 +464,7 @@ func certInfo(c *x509.Certificate) M {
 		"not_after":          c.NotAfter.UTC().Format(time.RFC3339) + " (" + relTime(c.NotAfter) + ")",
 		"sha256_fingerprint": hex.EncodeToString(sum[:]),
 		"public_key":         c.PublicKeyAlgorithm.String(),
-		"signature_alg":      c.SignatureAlgorithm.String(),
+		"signature_alg":      certSigAlg(c),
 	}
 }
 

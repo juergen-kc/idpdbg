@@ -169,8 +169,8 @@ func pqcKeyAsset(kid, desc, use, q, where string) pqcAsset {
 func pqcCertAssets(c *x509.Certificate, where string) []pqcAsset {
 	fp := fingerprint(c)
 	ref := pqcRef("certificate", fp)
-	sigName := c.SignatureAlgorithm.String()
-	sig := pqcAlgAsset(sigName, "signature", sigAlgQuantum(c.SignatureAlgorithm), "X.509 certificate signature")
+	sigName := certSigAlg(c)
+	sig := pqcAlgAsset(sigName, "signature", certSigQuantum(c), "X.509 certificate signature")
 	cert := pqcAsset{Ref: ref, Comp: M{"type": "cryptographic-asset", "bom-ref": ref, "name": c.Subject.String(),
 		"cryptoProperties": M{"assetType": "certificate", "certificateProperties": M{
 			"serialNumber": hex.EncodeToString(c.SerialNumber.Bytes()), "subjectName": c.Subject.String(), "issuerName": c.Issuer.String(),
@@ -178,7 +178,7 @@ func pqcCertAssets(c *x509.Certificate, where string) []pqcAsset {
 			"certificateFormat": "X.509", "fingerprint": M{"alg": "SHA-256", "content": fp},
 			"relatedCryptographicAssets": []M{{"type": "signature", "ref": sig.Ref}},
 		}},
-		"properties": pqcProps("found_in", where, "key", keyDescription(c.PublicKey), "quantum_safety", certQuantum(c))}}
+		"properties": pqcProps("found_in", where, "key", keyDescription(certKey(c)), "quantum_safety", certQuantum(c))}}
 	return []pqcAsset{cert, sig}
 }
 
