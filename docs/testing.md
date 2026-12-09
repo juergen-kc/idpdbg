@@ -146,6 +146,16 @@ is in [development.md](development.md#interop-tests).
   Active Directory's AS-REP nonce, and encrypts the public-key reply with
   3DES although AES was offered. It sends PA_PKINIT_KX only for anonymous
 PKINIT, although RFC 8062 says it should with Diffie-Hellman too.
+- FreeRADIUS 3.2.11, in CI on every push (`interop_radius_test.go`, set up
+  by `scripts/freeradius.sh`, configured in `testdata/freeradius`): PAP,
+  CHAP and MS-CHAPv2 accepted, with MS-CHAPv2's authenticator response
+  matching and the MPPE keys hidden; the VLAN tunnel attributes, Class and
+  Reply-Message decoded; an MS-CHAPv2 rejection with its error code 691; a
+  wrong shared secret met with silence; Status-Server; and RadSec with a
+  client certificate from idpdbg's test CA (refused without one). FreeRADIUS
+  has the BlastRADIUS fixes: it puts Message-Authenticator first in every
+  response and drops idpdbg's probe without one. Access-Challenge, and a
+  server without those fixes, are tested against a mock server.
 - SSFgo 0.4.2's conformance transmitter, an independent SSF 1.0 and CAEP
   implementation, in CI on every push (`interop_ssf_test.go`, set up by
   `scripts/ssf.sh`, pinned in `testdata/ssf`). It covers discovery of an

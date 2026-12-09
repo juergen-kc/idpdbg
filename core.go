@@ -437,7 +437,7 @@ func prepareGuarded(op *Op, raw M, cli bool) (M, map[string]string, *secretGuard
 	return args, stored, guard, nil
 }
 
-var defaultPorts = map[string]string{"http": "80", "https": "443", "ldap": "389", "ldaps": "636", "kerberos": "88", "spire": "8081"}
+var defaultPorts = map[string]string{"http": "80", "https": "443", "ldap": "389", "ldaps": "636", "kerberos": "88", "spire": "8081", "radius": "1812", "radsec": "2083"}
 
 // targetOrigin is the scheme://host:port of a URL-valued argument, or "".
 func targetOrigin(v any) string {

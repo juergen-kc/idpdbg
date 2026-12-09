@@ -14,6 +14,19 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Added
+- A `radius` group. `radius access` sends an Access-Request with PAP, CHAP
+  or MS-CHAPv2 over UDP or RadSec (RADIUS over TLS, RFC 6614, with a
+  client certificate) and checks the answer: the response authenticator,
+  Message-Authenticator and the BlastRADIUS fixes (CVE-2024-3596), with
+  `probe_blastradius` to see whether the server drops requests without
+  Message-Authenticator; MS-CHAPv2's authenticator response and error
+  codes; the attributes returned, vendor attributes named and credentials
+  hidden. It answers an Access-Challenge with `state`. `radius status`
+  sends Status-Server (RFC 5997), and `radius decode` decodes a packet and,
+  with the shared secret, verifies it. Tested against FreeRADIUS 3.2.11 in
+  CI.
+
 ## [0.58.0] - 2026-12-09
 
 ### Added

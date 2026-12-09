@@ -49,6 +49,17 @@ Next, in this order:
 - PKINIT with ML-KEM (draft-bokovoy-kitten-pkinit-pqc), once a KDC
   implements it
 
+## Phase 4: RADIUS
+
+Done: Access-Requests with PAP, CHAP and MS-CHAPv2 over UDP and RadSec,
+Access-Challenge, Status-Server, packet decoding, and the BlastRADIUS
+checks, tested against FreeRADIUS in CI. Next, in this order:
+
+- EAP: EAP-TLS, PEAP with MS-CHAPv2 and EAP-TTLS, with the server's
+  certificate checked as a supplicant would
+- Accounting (Start, Interim-Update, Stop) and Dynamic Authorization
+  (CoA and Disconnect, RFC 5176)
+
 ## On request
 
 Legacy or niche: planned when someone needs them.

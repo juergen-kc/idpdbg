@@ -1,0 +1,8 @@
+# Test users. alice is accepted with PAP, CHAP and MS-CHAPv2, and gets a
+# VLAN (RFC 3580 tunnel attributes) and a Class.
+alice	Cleartext-Password := "wonderland"
+	Reply-Message := "Hello, %{User-Name}",
+	Tunnel-Type := VLAN,
+	Tunnel-Medium-Type := IEEE-802,
+	Tunnel-Private-Group-Id := "42",
+	Class := "idpdbg-interop"

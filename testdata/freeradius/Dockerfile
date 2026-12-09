@@ -1,0 +1,7 @@
+# FreeRADIUS for idpdbg's interop tests (see scripts/freeradius.sh).
+FROM freeradius/freeradius-server:3.2.11-alpine@sha256:3573f5701d8e47d88016f2e306444f4e0b2860a09720a4f17f4cc068fe85c316
+COPY raddb/clients.conf /etc/raddb/clients.conf
+COPY raddb/mods-config/files/authorize /etc/raddb/mods-config/files/authorize
+COPY raddb/sites-enabled/radsec /etc/raddb/sites-enabled/radsec
+# In the foreground with every request in the log; threaded, as RadSec needs.
+CMD ["radiusd", "-fxx", "-l", "stdout"]

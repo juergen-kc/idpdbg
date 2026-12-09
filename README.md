@@ -14,14 +14,14 @@ against the specifications.
 - **Readable when you need it.** `--report out.html` writes a page of the run
   to attach to a ticket.
 - **Tested against real servers.** Every push runs idpdbg against Keycloak,
-  Samba AD, MIT Kerberos, a SCIM server, SPIRE and a Shared Signals
-  transmitter; [details](docs/testing.md).
+  Samba AD, MIT Kerberos, a SCIM server, SPIRE, a Shared Signals
+  transmitter and FreeRADIUS; [details](docs/testing.md).
 
 It covers OAuth 2.0 and OpenID Connect, JWT/JWE/SD-JWT, SAML 2.0, WS-Federation
 and WS-Trust, SCIM, LDAP, Kerberos and SPNEGO, PKI and TLS (post-quantum ML-DSA
 and ML-KEM included), WebAuthn and FIDO security keys, PIV and OpenPGP smart
-cards, SPIFFE and SPIRE, Shared Signals, GNAP, verifiable credentials (SD-JWT VC
-and mdoc) and XACML. It is inspired by [idptools.com](https://idptools.com/) /
+cards, RADIUS, SPIFFE and SPIRE, Shared Signals, GNAP, verifiable credentials
+(SD-JWT VC and mdoc) and XACML. It is inspired by [idptools.com](https://idptools.com/) /
 [id-proto-debugger](https://rcbj.github.io/id-proto-debugger/), as a fresh Go
 implementation.
 
@@ -143,6 +143,7 @@ What each group covers:
 | [`webauthn`](docs/reference/webauthn.md) | Decode ceremonies; register and sign in against a relying party with a software authenticator (attestation none, packed, fido-u2f, tpm, android-key or apple; post-quantum ML-DSA keys) or a real security key (on Windows through the Windows WebAuthn API, no administrator rights needed); `--tamper` negative tests |
 | [`fido`](docs/reference/fido.md) | Security keys over USB or an NFC reader, CTAP2 authenticatorGetInfo, the passkeys a key stores (list and delete, CTAP 2.1 credential management), FIDO Metadata Service (MDS3) lookups; on Windows as administrator, or without: the keys plugged in, the WebAuthn API and the passkeys Windows keeps |
 | [`card`](docs/reference/card.md) | Read cards and YubiKeys over PC/SC; decode APDUs, PIV and OpenPGP objects; generate a PIV key on the card and import its certificate; sign, authenticate and decrypt with an OpenPGP card, checked against its public key and fingerprint |
+| [`radius`](docs/reference/radius.md) | Access-Requests with PAP, CHAP or MS-CHAPv2 over UDP or RadSec (RADIUS over TLS), answering an Access-Challenge; response authenticator and Message-Authenticator checks, the BlastRADIUS fixes (CVE-2024-3596) and a probe for them; MS-CHAPv2 mutual authentication; returned attributes decoded (VLAN, Class, vendor roles); Status-Server; packet decoding |
 | [`oath`](docs/reference/oath.md), [`yubico`](docs/reference/yubico.md) | HOTP and TOTP codes; Yubico OTP decoding and checks |
 | [`spiffe`](docs/reference/spiffe.md) | SPIFFE IDs, X509- and JWT-SVIDs, trust bundles, the Workload API |
 | [`spire`](docs/reference/spire.md) | The SPIRE Server API over the admin socket or mTLS: server, CA and bundle state, entries, agents, federation; minting checked SVIDs; creating and deleting entries and join tokens; banning and deleting agents, CA rotation, and federation relationships and bundles |

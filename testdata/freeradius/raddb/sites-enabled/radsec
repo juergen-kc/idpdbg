@@ -1,0 +1,27 @@
+# RadSec (RADIUS over TLS, RFC 6614) on port 2083, with the certificates
+# scripts/freeradius.sh makes with idpdbg's test CA. Clients must present a
+# certificate from that CA; the shared secret is "radsec".
+listen {
+	ipaddr = *
+	port = 2083
+	type = auth+acct
+	proto = tcp
+	virtual_server = default
+	clients = radsec
+	tls {
+		private_key_file = ${certdir}/idpdbg/server.key
+		certificate_file = ${certdir}/idpdbg/server.pem
+		ca_file = ${certdir}/idpdbg/ca.pem
+		require_client_cert = yes
+		tls_min_version = "1.2"
+		fragment_size = 8192
+	}
+}
+
+clients radsec {
+	client any {
+		ipaddr = 0.0.0.0/0
+		proto = tls
+		secret = radsec
+	}
+}
