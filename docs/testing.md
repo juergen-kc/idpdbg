@@ -156,8 +156,20 @@ PKINIT, although RFC 8062 says it should with Diffie-Hellman too.
   push endpoint, as RFC 8935 does, which `ssf receive` had not offered, and
   verifies a new stream on its own with a verification event that has no
   `state`, which `ssf receive` had mistaken for a wrong answer to its own
-  request. By hand, `ssf discover` against the public test transmitter
-  ssf.caep.dev, which announces implementer's draft `1_0-ID2`.
+  request.
+- The public test transmitter ssf.caep.dev, by hand with a token from its
+  website: discovery, a poll stream created, read, listed, paused,
+  re-enabled and updated, verification with the state echoed, and polling
+  with acknowledgement. Its verification and stream-updated events and a
+  session-revoked event sent from its website pass the SET checks and,
+  under `--caep-interop`, the profile, except where caep.dev departs from
+  it: it announces implementer's draft `1_0-ID2` where the profile needs
+  `1_0` or later, its session-revoked has no `reason_admin`, and it
+  answers 404 instead of an empty list when asked for its streams before
+  there are any (SSF 1.0 §8.1.1.2). It offers no subject endpoints. Found
+  there and fixed in idpdbg: the profile check took stream-updated's
+  opaque stream subject, which SSF 1.0 §8.1.5 requires, for a breach, and
+  `ssf transmit` answered `null` instead of an empty list.
   The other way round, the same job runs SSFgo's receiver, held to the CAEP
   Interoperability Profile (`testdata/ssf/receiver`), against `ssf
   transmit`, by poll and by push: it accepts idpdbg's transmitter under the

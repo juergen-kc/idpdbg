@@ -14,6 +14,28 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Added
+- `ssf stream` with action get and no `stream_id` checks that the
+  transmitter answers with a list of streams, empty if there are none (SSF
+  1.0 §8.1.1.2).
+- `ssf poll` takes `state`, as sent with `ssf stream --action verify`, and
+  checks that the verification event echoes it.
+
+### Changed
+- `ssf stream` with add_subject or remove_subject at a transmitter without
+  that endpoint says that the transmitter chooses the subjects itself.
+- `ssf poll` returns empty lists, not null, when there are no events.
+
+### Fixed
+- `--caep-interop` no longer fails stream-updated events for their opaque
+  subject, which SSF 1.0 §8.1.5 requires.
+- `ssf transmit` answers a request for its streams with an empty list, not
+  null, when it has none.
+
+Tested against the public transmitter ssf.caep.dev: streams, verification,
+polling and CAEP events work, and idpdbg reports where caep.dev departs
+from the CAEP Interoperability Profile and SSF 1.0.
+
 ## [0.57.0] - 2026-12-09
 
 ### Added

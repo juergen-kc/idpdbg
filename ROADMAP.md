@@ -53,14 +53,11 @@ Next, in this order:
 
 Legacy or niche: planned when someone needs them.
 
-
 - SLH-DSA certificates, once Go's standard library supports them
 
 Waiting on hardware or an account, not on code:
 
 - FIDO over NFC with a real reader (tested against an emulated reader)
-- Shared Signals streams and events at the public test transmitter
-  ssf.caep.dev, which needs a token from its website
 
 ## Not planned
 

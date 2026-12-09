@@ -379,6 +379,22 @@ func runSSFStream(c *Ctx) (M, error) {
 		if res, err = ssfCall(c, "GET", withID(u), nil); err != nil {
 			return out, err
 		}
+		if sid == "" {
+			// Without stream_id the answer is a list, empty when there are
+			// no streams: not an error (caep.dev answers 404).
+			var list []any
+			isList := res.Status == 200 && json.Unmarshal(res.Body, &list) == nil && list != nil // null is no list
+			detail := fmt.Sprintf("HTTP %d", res.Status)
+			if !isList {
+				if body := strings.TrimSpace(string(res.Body)); len(body) <= 200 {
+					detail += " " + body
+				}
+			}
+			cs.ok(isList, "without stream_id: a list of streams, empty if there are none", detail, ssfRef+" §8.1.1.2")
+			if isList {
+				out["streams"] = len(list)
+			}
+		}
 	case "delete":
 		u, err := ep("configuration_endpoint")
 		if err != nil || sid == "" {
@@ -414,8 +430,13 @@ func runSSFStream(c *Ctx) (M, error) {
 		}
 	case "add_subject", "remove_subject":
 		u, err := ep(c.Str("action") + "_endpoint")
-		if err != nil || sid == "" || !c.Has("subject") {
-			return out, errors.New(c.Str("action") + " needs stream_id, subject and the endpoint")
+		if err != nil {
+			// The endpoints are optional (SSF 1.0 §7.1): without one the
+			// transmitter decides itself which subjects a stream carries.
+			return out, fmt.Errorf("%w, so it does not let receivers choose subjects: it decides which subjects a stream carries (%s §7.1)", err, ssfRef)
+		}
+		if sid == "" || !c.Has("subject") {
+			return out, errors.New(c.Str("action") + " needs stream_id and subject")
 		}
 		checkSubject(&cs, "subject", c.Args["subject"])
 		body := M{"stream_id": sid, "subject": c.Args["subject"]}
@@ -495,8 +516,8 @@ func runSSFPoll(c *Ctx) (M, error) {
 	}
 	sets, _ := body["sets"].(map[string]any)
 	out["more_available"] = body["moreAvailable"]
-	var got []M
-	var jtis []string
+	got, jtis := []M{}, []string{} // empty lists, not null, in JSON
+	stateSeen := false
 	for jti, tok := range sets {
 		var sc Checks
 		d := checkSET(&sc, str(tok), keys, direct, c.Str("issuer"), c.Str("audience"))
@@ -506,6 +527,11 @@ func runSSFPoll(c *Ctx) (M, error) {
 		if d != nil {
 			if cl, _ := d["claims"].(M); cl != nil {
 				sc.ok(str(cl["jti"]) == jti, "jti matches its key in sets", "", "RFC 8936 §2.4")
+				ev, _ := cl["events"].(map[string]any)[ssfEvBase+"verification"].(map[string]any)
+				if st := c.Str("state"); ev != nil && st != "" {
+					stateSeen = true
+					sc.ok(str(ev["state"]) == st, "verification event echoes our state", "state="+str(ev["state"]), ssfRef+" §8.1.4")
+				}
 			}
 		}
 		for _, ck := range sc {
@@ -517,6 +543,9 @@ func runSSFPoll(c *Ctx) (M, error) {
 	}
 	sort.Strings(jtis)
 	out["sets"], out["jtis"] = got, jtis
+	if c.Str("state") != "" && !stateSeen {
+		cs.add("verification event with our state", "info", "none in this batch; the transmitter may send it later, so poll again", ssfRef+" §8.1.4")
+	}
 	cs.add("events received", "info", fmt.Sprintf("%d SET(s); acknowledge them with ack on the next poll", len(sets)), "RFC 8936 §2.4")
 	return out, nil
 }
@@ -703,7 +732,8 @@ func init() {
 				{Name: "stream_id", Type: "string", Desc: "Stream whose poll endpoint to use"},
 				{Name: "endpoint", Type: "string", Desc: "Poll endpoint, instead of looking it up from the stream"},
 				{Name: "max_events", Type: "int", Desc: "maxEvents", Default: 10},
-				{Name: "ack", Type: "list", Desc: "jti values to acknowledge"}}),
+				{Name: "ack", Type: "list", Desc: "jti values to acknowledge"},
+				{Name: "state", Type: "string", Desc: "State sent with ssf stream verify: a verification event must echo it"}}),
 			Run: runSSFPoll,
 		},
 		&Op{

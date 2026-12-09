@@ -100,7 +100,16 @@ func newMockTransmitter(t *testing.T) *mockTransmitter {
 			tr.queues[id][jti] = tok
 			jsonOut(w, 201, s)
 		case "GET":
-			jsonOut(w, 200, tr.streams[r.URL.Query().Get("stream_id")])
+			id := r.URL.Query().Get("stream_id")
+			if id != "" {
+				jsonOut(w, 200, tr.streams[id])
+				return
+			}
+			list := []M{}
+			for _, s := range tr.streams {
+				list = append(list, s)
+			}
+			jsonOut(w, 200, list)
 		case "DELETE":
 			delete(tr.streams, r.URL.Query().Get("stream_id"))
 			jsonOut(w, 204, nil)
@@ -172,15 +181,25 @@ func TestSSF(t *testing.T) {
 	noFailures(t, run(t, "ssf.discover", M{"issuer": tr.URL}, nil))
 
 	t.Run("poll stream", func(t *testing.T) {
+		none := run(t, "ssf.stream", with(M{"action": "get"}), nil)
+		wantStatus(t, none, "without stream_id: a list of streams", "pass")
+		if none["streams"] != 0 {
+			t.Errorf("streams before any was created: %v", none["streams"])
+		}
 		created := run(t, "ssf.stream", with(M{"action": "create", "delivery": "poll", "events": []string{caepBase + "session-revoked", caepBase + "credential-change", caepBase + "risk-level-change"}}), nil)
 		wantStatus(t, created, "requested event delivered", "warn") // risk-level-change is not supported
 		for _, n := range []string{"stream_id returned", "stream iss", "poll endpoint_url", "transmitter accepted"} {
 			wantStatus(t, created, n, "pass")
 		}
 		sid := str(created["response"].(map[string]any)["stream_id"])
-		noFailures(t, run(t, "ssf.stream", with(M{"action": "verify", "stream_id": sid}), nil))
-		polled := run(t, "ssf.poll", with(M{"stream_id": sid, "audience": "https://receiver.example"}), nil)
+		if n := run(t, "ssf.stream", with(M{"action": "get"}), nil)["streams"]; n != 1 {
+			t.Errorf("listed streams: %v", n)
+		}
+		noFailures(t, run(t, "ssf.stream", with(M{"action": "verify", "stream_id": sid, "state": "st-1"}), nil))
+		polled := run(t, "ssf.poll", with(M{"stream_id": sid, "audience": "https://receiver.example", "state": "st-1"}), nil)
 		noFailures(t, polled)
+		wantStatus(t, polled, "verification event echoes our state", "pass")
+		wantStatus(t, run(t, "ssf.poll", with(M{"stream_id": sid, "state": "other"}), nil), "verification event echoes our state", "fail")
 		jtis := polled["jtis"].([]string)
 		if len(jtis) != 2 {
 			t.Fatalf("expected the session-revoked and verification SETs, got %v", jtis)
@@ -238,6 +257,30 @@ func TestSSF(t *testing.T) {
 		}
 		if !findOp("ssf.poll").Mutating || !findOp("ssf.receive").Mutating {
 			t.Error("poll and receive change remote state")
+		}
+	})
+
+	t.Run("a transmitter like caep.dev", func(t *testing.T) {
+		// It answers 404 to a list request when it has no streams, and has
+		// no subject endpoints.
+		var old *httptest.Server
+		old = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/.well-known/ssf-configuration":
+				fmt.Fprintf(w, `{"spec_version":"1_0-ID2","issuer":%q,"jwks_uri":%q,"delivery_methods_supported":[%q],"configuration_endpoint":%q}`,
+					old.URL, old.URL+"/jwks", ssfPoll, old.URL+"/streams")
+			default:
+				w.WriteHeader(404)
+				fmt.Fprint(w, `{"Error":"The stream does not exist."}`)
+			}
+		}))
+		defer old.Close()
+		wantStatus(t, run(t, "ssf.stream", M{"issuer": old.URL, "ssf_token": "mgmt", "action": "get"}, nil), "without stream_id: a list of streams", "fail")
+		_, err := runOp(t.Context(), findOp("ssf.stream"), M{"issuer": old.URL, "ssf_token": "mgmt", "action": "add_subject", "stream_id": "s1",
+			"subject": `{"format":"email","email":"alice@example.com"}`}, false, nil)
+		if err == nil || !strings.Contains(err.Error(), "no add_subject_endpoint, so it does not let receivers choose subjects") {
+			t.Errorf("add_subject without the endpoint: %v", err)
 		}
 	})
 

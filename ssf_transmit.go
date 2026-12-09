@@ -336,7 +336,7 @@ func (t *ssfTransmitter) handleStream(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
-		var all []M
+		all := []M{} // an empty list, not null, when there are none
 		for _, s := range t.streams {
 			all = append(all, s.Config)
 		}
@@ -856,9 +856,11 @@ func caepInteropSET(cs *Checks, token string, keys []M) {
 	}
 	events, _ := p.Claims["events"].(map[string]any)
 	cs.ok(len(events) == 1, "profile: exactly one event in the SET", fmt.Sprintf("%d event(s)", len(events)), ref+" §2.8.1")
-	verification := false
+	// SSF's own stream events name the stream with an opaque subject
+	// (SSF 1.0 §8.1.4, §8.1.5); the profile lists only verification.
+	streamEvent := false
 	for typ, body := range events {
-		verification = verification || typ == ssfEvBase+"verification"
+		streamEvent = streamEvent || typ == ssfEvBase+"verification" || typ == ssfEvBase+"stream-updated"
 		short := typ[strings.LastIndex(typ, "/")+1:]
 		switch short {
 		case "session-revoked", "credential-change", "device-compliance-change":
@@ -869,8 +871,8 @@ func caepInteropSET(cs *Checks, token string, keys []M) {
 	}
 	if sid, ok := p.Claims["sub_id"].(map[string]any); ok {
 		f := str(sid["format"])
-		okFormat := f == "email" || f == "iss_sub" || (f == "opaque" && verification)
-		cs.ok(okFormat, "profile: subject format is email or iss_sub (opaque only for verification)", "format="+f, ref+" §2.5")
+		okFormat := f == "email" || f == "iss_sub" || (f == "opaque" && streamEvent)
+		cs.ok(okFormat, "profile: subject format is email or iss_sub (opaque only for verification and stream-updated)", "format="+f, ref+" §2.5, "+ssfRef+" §8.1.5")
 	}
 }
 

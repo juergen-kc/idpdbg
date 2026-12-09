@@ -152,6 +152,8 @@ func TestSSFTransmitPoll(t *testing.T) {
 	disc := run(t, "ssf.discover", M{"issuer": issuer, "ca_cert": ca, "caep_interop": true}, nil)
 	noFailures(t, disc)
 	wantStatus(t, disc, "profile: spec_version is 1_0 or later", "pass")
+	none := run(t, "ssf.stream", M{"issuer": issuer, "ca_cert": ca, "ssf_token": "test-token", "action": "get"}, nil)
+	wantStatus(t, none, "without stream_id: a list of streams", "pass")
 
 	st, cfg := r.call("POST", issuer+"/ssf/stream", M{"delivery": M{"method": ssfPoll}, "events_requested": []string{caepBase + "session-revoked", caepBase + "credential-change", caepBase + "device-compliance-change"}}, false)
 	if st != 201 {
@@ -300,11 +302,17 @@ func TestSSFCAEPInteropSET(t *testing.T) {
 	var cs Checks
 	caepInteropSET(&cs, two, nil)
 	for _, n := range []string{"profile: exactly one event in the SET", "profile: session-revoked has a non-empty reason_admin",
-		"profile: subject format is email or iss_sub (opaque only for verification)"} {
+		"profile: subject format is email or iss_sub (opaque only for verification and stream-updated)"} {
 		if c := findCheck(cs, n); c == nil || c.Status != "fail" {
 			t.Errorf("%s: %+v", n, c)
 		}
 	}
+	// SSF requires the opaque stream subject on stream-updated (caep.dev).
+	updated := tx.sign(tx.key, "k1", M{"iss": "https://tx.example", "jti": "u", "iat": time.Now().Unix(), "sub_id": M{"format": "opaque", "id": "s1"},
+		"events": M{ssfEvBase + "stream-updated": M{"status": "paused"}}})
+	cs = nil
+	caepInteropSET(&cs, updated, nil)
+	noFailures(t, M{"checks": cs})
 	var meta Checks
 	caepInteropMetadata(&meta, M{"spec_version": "1_0-ID2", "jwks_uri": "x", "delivery_methods_supported": []any{ssfPoll}, "configuration_endpoint": "x"}, nil)
 	for _, n := range []string{"profile: spec_version is 1_0 or later", "profile: status_endpoint", "profile: verification_endpoint",

@@ -59,6 +59,7 @@ MCP tool: `ssf_poll`. **Changes data at the remote system.**
 | `--endpoint` | string | Poll endpoint, instead of looking it up from the stream. |
 | `--max-events` | int | maxEvents. Default `10`. |
 | `--ack` | list | jti values to acknowledge. |
+| `--state` | string | State sent with ssf stream verify: a verification event must echo it. |
 
 Plus the [common parameters](README.md#common-parameters).
 
