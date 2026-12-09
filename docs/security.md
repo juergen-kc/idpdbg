@@ -39,7 +39,8 @@ profile or in the comma-separated `IDPDBG_ALLOWED_HOSTS`. Pointing `--base-url`,
 `--issuer` or an endpoint override anywhere else while relying on the stored
 secret is refused, including the same host over plain http or on another port.
 An `IDPDBG_ALLOWED_HOSTS` entry is either a full origin (`https://host:8443`)
-or a bare host, which means its https and ldaps default ports only. Over MCP
+or a bare host, which means its default ports for https, ldaps, Kerberos,
+SPIRE and RadSec only (RADIUS over UDP needs `radius://host:1812`). Over MCP
 the same applies to secrets from environment variables, and neither `insecure`
 nor a caller's `ca_cert` is accepted while a stored secret is in use, so set `IDPDBG_ALLOWED_HOSTS`
 (or use a profile) when configuring the server that way. A secret passed
@@ -122,6 +123,12 @@ explicitly is always used as given.
   replaced while a stored one is in use. Minting, and creating and deleting
   entries and join tokens, are marked as changing data, so MCP clients ask
   before they run.
+- A RADIUS shared secret or password from a profile or the environment
+  only goes to the profile's `server` (a bare host there means RADIUS over
+  UDP on port 1812) or one in IDPDBG_ALLOWED_HOSTS. The address is checked
+  where idpdbg dials it, so a bare host or another port in an MCP call is
+  refused too. `radius.access` is marked as changing data: a sign-in
+  attempt can lock an account or start an MFA push.
 - Over MCP an OpenPGP card is never a signing or decryption oracle:
   `card.openpgp_sign` and `card.openpgp_decrypt` refuse a caller's message
   or ciphertext and only use idpdbg's own test values, and the test

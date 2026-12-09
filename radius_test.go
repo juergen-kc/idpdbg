@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/tls"
 	"crypto/x509"
@@ -10,6 +11,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -358,5 +361,38 @@ func TestRadiusDecode(t *testing.T) {
 	}
 	if _, err := parseRadius([]byte{1, 2, 0, 50}); err == nil {
 		t.Error("short packet parsed")
+	}
+}
+
+// A stored shared secret or password only goes to the profile's server,
+// even when an MCP caller names another one without a scheme.
+func TestRadiusStoredSecretGuard(t *testing.T) {
+	dir := filepath.ToSlash(t.TempDir())
+	t.Setenv("IDPDBG_CONFIG", dir+"/config.json")
+	t.Setenv("IDPDBG_ALLOWED_HOSTS", "")
+	t.Setenv("IDPDBG_SHARED_SECRET", "")
+	t.Setenv("IDPDBG_PASSWORD", "")
+	cfg := `{"profiles":{"rad":{"server":"127.0.0.1:1","shared_secret":"s","password":"p","username":"alice"}}}`
+	if err := os.WriteFile(dir+"/config.json", []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, srv := range []string{"evil.example", "evil.example:1812", "radius://evil.example", "radsec://127.0.0.1:1", "127.0.0.1:2"} {
+		for _, op := range []string{"radius.access", "radius.status"} {
+			_, err := runOp(context.Background(), findOp(op), M{"profile": "rad", "server": srv, "timeout": 1, "retries": 0}, false, nil)
+			if err == nil || !strings.Contains(err.Error(), "not named in the active profile") {
+				t.Errorf("%s to %s: %v", op, srv, err)
+			}
+		}
+	}
+	// From the environment over MCP too.
+	t.Setenv("IDPDBG_SHARED_SECRET", "s")
+	if _, err := runOp(context.Background(), findOp("radius.status"), M{"server": "evil.example", "timeout": 1}, false, nil); err == nil || !strings.Contains(err.Error(), "not named") {
+		t.Errorf("env secret to a bare host: %v", err)
+	}
+	t.Setenv("IDPDBG_SHARED_SECRET", "")
+	// The profile's own server gets past the guard (and nothing answers there).
+	_, err := runOp(context.Background(), findOp("radius.status"), M{"profile": "rad", "timeout": 1, "retries": 0}, false, nil)
+	if err != nil && strings.Contains(err.Error(), "refusing") {
+		t.Errorf("profile server refused: %v", err)
 	}
 }

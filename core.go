@@ -522,10 +522,16 @@ func guardStoredSecrets(op *Op, args, raw, prof M, stored map[string]string, cli
 		if o := targetOrigin(v); o != "" {
 			allowed[o] = true
 		}
-		// A profile's SPIRE server is host[:port], with or without a scheme.
+		// A profile's SPIRE server is host[:port], with or without a scheme;
+		// so is a RADIUS server, where no scheme means RADIUS over UDP.
 		if k == "server" {
 			if o, _ := spireOrigin(str(v)); o != "" {
 				allowed[o] = true
+			}
+			if s := strings.TrimSpace(str(v)); s != "" && !strings.Contains(s, "://") {
+				if o := targetOrigin("radius://" + s); o != "" {
+					allowed[o] = true
+				}
 			}
 		}
 		// A profile's KDCs are host[:port] without a scheme.
@@ -557,6 +563,7 @@ func guardStoredSecrets(op *Op, args, raw, prof M, stored map[string]string, cli
 			allowed["ldaps://"+strings.ToLower(h)+":636"] = true
 			allowed["kerberos://"+strings.ToLower(h)+":88"] = true
 			allowed["spire://"+strings.ToLower(h)+":8081"] = true
+			allowed["radsec://"+strings.ToLower(h)+":2083"] = true
 		}
 	}
 	params := map[string]Param{}

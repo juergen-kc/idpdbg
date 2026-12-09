@@ -58,6 +58,13 @@ func parseRadiusServer(s string) (radiusServer, error) {
 	return rs, nil
 }
 
+func (rs radiusServer) origin() string {
+	if rs.radsec {
+		return "radsec://" + rs.addr
+	}
+	return "radius://" + rs.addr
+}
+
 // radiusConn sends a request and waits for the response that matches it.
 type radiusConn struct {
 	c      *Ctx
@@ -68,6 +75,12 @@ type radiusConn struct {
 
 func dialRadius(c *Ctx, srv radiusServer) (*radiusConn, M, error) {
 	rc := &radiusConn{c: c, srv: srv}
+	// A stored shared secret or password only goes to a server the profile
+	// or IDPDBG_ALLOWED_HOSTS names. The guard at the start of the run skips
+	// a bare host, so the check is here, on the address actually dialled.
+	if err := c.allowDestination("the RADIUS request (shared secret and password)", srv.origin()); err != nil {
+		return nil, nil, err
+	}
 	timeout := time.Duration(c.Int("timeout")) * time.Second
 	if !srv.radsec {
 		conn, err := net.DialTimeout("udp", srv.addr, timeout)
