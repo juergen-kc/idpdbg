@@ -156,8 +156,8 @@ func sigAlgQuantum(a x509.SignatureAlgorithm) string {
 }
 
 // xmlAlgQuantum classifies XML Signature and Encryption algorithm URIs. No
-// post-quantum URI is registered yet; draft-eastlake-rfc9231bis-xmlsec-uris
-// proposes ml-dsa-*, slh-dsa-*, ml-kem-* and x-wing under
+// post-quantum URI is in IANA's registry yet; draft-eastlake-rfc9231bis-
+// xmlsec-uris defines ml-dsa-*, slh-dsa-*, ml-kem-* and x-wing under
 // http://www.w3.org/2026/08/xmldsig-more#.
 func xmlAlgQuantum(uri string) string {
 	u := strings.ToLower(uri)

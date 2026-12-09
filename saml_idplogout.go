@@ -378,7 +378,7 @@ func runSAMLIdPLogout(c *Ctx) (M, error) {
 	if err != nil {
 		return nil, err
 	}
-	if c.Bool("sign") && sp.Key == nil {
+	if c.Bool("sign") && sp.Signer == nil {
 		return nil, errors.New("sign requires sp_key and sp_cert")
 	}
 	port, path := c.Int("slo_port"), c.Str("slo_path")

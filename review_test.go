@@ -28,7 +28,7 @@ func TestReviewSAMLFixes(t *testing.T) {
 		enc := encryptAssertion(t, unsignedAssertion, &spKey.PublicKey, encAES256GCM, encRSAOAEP11)
 		doc := etree.NewDocument()
 		doc.ReadFromString(enc)
-		signed, err := signEnvelopedAfterIssuer(&spConfig{Key: idpKey, Cert: idpCert}, doc.Root())
+		signed, err := signEnvelopedAfterIssuer(&spConfig{Signer: idpKey, Key: idpKey, Cert: idpCert}, doc.Root())
 		if err != nil {
 			t.Fatal(err)
 		}

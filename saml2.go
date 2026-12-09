@@ -8,8 +8,6 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha1"
-	"crypto/sha256"
-	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/binary"
@@ -23,7 +21,6 @@ import (
 	"time"
 
 	"github.com/beevik/etree"
-	dsig "github.com/russellhaering/goxmldsig"
 	"github.com/russellhaering/goxmldsig/etreeutils"
 )
 
@@ -49,12 +46,10 @@ func samlNow() string { return time.Now().UTC().Format(samlTimeLayout) }
 // signEnvelopedAfterIssuer signs el and moves ds:Signature directly after
 // saml:Issuer, where the protocol schemas want it.
 func signEnvelopedAfterIssuer(sp *spConfig, el *etree.Element) (*etree.Element, error) {
-	if sp.Key == nil || sp.Cert == nil {
+	if sp.Signer == nil || sp.Cert == nil {
 		return nil, errors.New("signing an XML message requires sp_key and sp_cert")
 	}
-	sctx := dsig.NewDefaultSigningContext(dsig.TLSCertKeyStore(tls.Certificate{Certificate: [][]byte{sp.Cert.Raw}, PrivateKey: sp.Key}))
-	sctx.Canonicalizer = dsig.MakeC14N10ExclusiveCanonicalizerWithPrefixList("")
-	signed, err := sctx.SignEnveloped(el)
+	signed, err := signEnveloped(sp.Signer, sp.Cert, el)
 	if err != nil {
 		return nil, fmt.Errorf("signing: %w", err)
 	}
@@ -73,15 +68,13 @@ func signEnvelopedAfterIssuer(sp *spConfig, el *etree.Element) (*etree.Element, 
 	return signed, nil
 }
 
-const sigAlgRSASHA256 = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"
-
 // finishMessage encodes a protocol message for the HTTP-POST or HTTP-Redirect
 // binding, signing it in the way that binding requires.
 func finishMessage(sp *spConfig, doc *etree.Document, el *etree.Element, r *builtRequest, sign bool) (*builtRequest, error) {
 	if r.Param == "" {
 		r.Param = "SAMLRequest"
 	}
-	if sign && sp.Key == nil {
+	if sign && sp.Signer == nil {
 		return nil, errors.New("sign requires sp_key (and sp_cert for the POST binding)")
 	}
 	if r.Binding == bindPOST {
@@ -118,12 +111,11 @@ func finishMessage(sp *spConfig, doc *etree.Document, el *etree.Element, r *buil
 		query += "&RelayState=" + url.QueryEscape(r.RelayState)
 	}
 	if sign {
-		query += "&SigAlg=" + url.QueryEscape(sigAlgRSASHA256)
-		digest := sha256.Sum256([]byte(query))
-		sig, err := rsa.SignPKCS1v15(rand.Reader, sp.Key, crypto.SHA256, digest[:])
+		alg, sig, err := signRedirect(sp.Signer, func(alg string) string { return query + "&SigAlg=" + url.QueryEscape(alg) })
 		if err != nil {
 			return nil, err
 		}
+		query += "&SigAlg=" + url.QueryEscape(alg)
 		query += "&Signature=" + url.QueryEscape(base64.StdEncoding.EncodeToString(sig))
 		r.Signed = true
 	}
@@ -232,12 +224,24 @@ func checkRedirectSignature(cs *Checks, m *redirectMsg, trusted []*x509.Certific
 		return false
 	}
 	h, ok := redirectSigAlgs[alg]
-	if !ok {
+	mlAlg, isML := xmlMLDSA[alg]
+	if !ok && !isML {
 		cs.add(name, "fail", "unsupported SigAlg "+alg, ref)
 		return false
 	}
 	if len(trusted) == 0 {
 		cs.add(name, "warn", "signed with "+alg+", but no certificate was supplied to verify it (pass idp_metadata or idp_cert)", ref)
+		return false
+	}
+	if isML {
+		// Pure ML-DSA over the signed octets, empty context.
+		for _, cert := range trusted {
+			if cert.CheckSignature(mlAlg, []byte(signed), sig) == nil {
+				cs.add(name, "pass", "valid "+alg+" signature by "+cert.Subject.String(), ref)
+				return true
+			}
+		}
+		cs.add(name, "fail", "the query-string signature does not verify against any trusted certificate", ref)
 		return false
 	}
 	hh := h.New()
@@ -360,7 +364,7 @@ func resolveArtifact(c *Ctx, sp *spConfig, meta *idpMeta, trusted []*x509.Certif
 	req.CreateAttr("Destination", ars)
 	req.CreateElement("saml:Issuer").SetText(sp.EntityID)
 	req.CreateElement("samlp:Artifact").SetText(strings.TrimSpace(artifact))
-	if sp.Key != nil && sp.Cert != nil {
+	if sp.Signer != nil && sp.Cert != nil {
 		if req, err = signEnvelopedAfterIssuer(sp, req); err != nil {
 			return nil, info, err
 		}

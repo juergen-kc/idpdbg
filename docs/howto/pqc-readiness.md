@@ -62,8 +62,8 @@ info  PQC readiness                           partly ready: confidentiality is p
   type break on it.
 - **SAML and WS-Federation metadata**: signing and encryption certificates,
   `EncryptionMethod` and the algorithm-support extension's `SigningMethod`.
-  XML Signature has no registered post-quantum algorithm yet;
-  draft-eastlake-rfc9231bis-xmlsec-uris proposes them, and idpdbg recognises
+  XML Signature has no post-quantum algorithm in IANA's registry yet;
+  draft-eastlake-rfc9231bis-xmlsec-uris defines them, and idpdbg recognises
   its names.
 
 The handshakes are only inspected; nothing is sent over them, and whether a
@@ -177,6 +177,26 @@ and classical keys mix: a composite CA can issue an ECDSA leaf, and an
 ECDSA or ML-DSA CA a composite one. A key from `pki ca` whose algorithm
 also has a JOSE name (`mldsa65-ecdsa-p384-sha512` is `ML-DSA-65-ES384`)
 signs JWTs with `jwt sign` as well.
+
+## ML-DSA XML signatures
+
+idpdbg verifies SAML and WS-Federation messages, assertions and metadata
+signed with ML-DSA, and signs its own SAML requests with an ML-DSA SP key,
+using the URIs of draft-eastlake-rfc9231bis-xmlsec-uris-09 §3.3.15
+(`http://www.w3.org/2026/08/xmldsig-more#ml-dsa-44`, `-65`, `-87`): pure
+ML-DSA over the canonical `SignedInfo`, and in the HTTP-Redirect binding
+over the signed query string.
+
+```bash
+idpdbg pki ca --levels 1 --ca-key-type ml-dsa-65 --out-dir ./sp
+idpdbg saml authn-request --sso-url https://idp.example.com/sso --sign \
+  --sp-key @sp/root.key --sp-cert @sp/root.crt
+```
+
+A signature with a non-empty `SignatureContext` is reported, not verified:
+idpdbg uses the empty context only. No IdP signs with ML-DSA yet, so this
+is tested against idpdbg's own signatures. The SP key signs and does not
+decrypt; encrypted assertions still need an RSA key.
 
 ## Not covered
 

@@ -14,6 +14,20 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Added
+- XML Signature with ML-DSA (draft-eastlake-rfc9231bis-xmlsec-uris-09
+  §3.3.15): `saml decode`, `saml login`, `wsfed` and metadata checks verify
+  ML-DSA-44/65/87 signatures on messages, assertions and metadata, and on
+  HTTP-Redirect queries, and note them as post-quantum. `sp_key` may be an
+  ML-DSA key: idpdbg signs AuthnRequests, LogoutRequests, LogoutResponses
+  and ArtifactResolve with it. A signature with a non-empty
+  `SignatureContext` is reported instead of verified.
+
+### Changed
+- `sp_key` must belong to `sp_cert` when both are given, and is read as
+  any PEM private key; an ECDSA key is refused for signing, since
+  goxmldsig's ECDSA signature values are not XML Signature's r || s.
+
 ## [0.53.0] - 2026-12-09
 
 ### Added

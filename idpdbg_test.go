@@ -5,6 +5,7 @@ import (
 	"compress/flate"
 	"context"
 	"crypto"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -301,7 +302,7 @@ func TestOIDC(t *testing.T) {
 
 const acsURL = "https://sp.example/acs"
 
-func samlResponse(t *testing.T, key *rsa.PrivateKey, cert *x509.Certificate, inResponseTo, acs, audience string) string {
+func samlResponse(t *testing.T, key crypto.Signer, cert *x509.Certificate, inResponseTo, acs, audience string) string {
 	now := time.Now().UTC()
 	ts := func(d time.Duration) string { return now.Add(d).Format(samlTimeLayout) }
 	doc := etree.NewDocument()
@@ -332,9 +333,15 @@ func samlResponse(t *testing.T, key *rsa.PrivateKey, cert *x509.Certificate, inR
 	at.CreateAttr("Name", "role")
 	at.CreateElement("saml:AttributeValue").SetText("user")
 
-	sctx := dsig.NewDefaultSigningContext(dsig.TLSCertKeyStore(tls.Certificate{Certificate: [][]byte{cert.Raw}, PrivateKey: key}))
-	sctx.Canonicalizer = dsig.MakeC14N10ExclusiveCanonicalizerWithPrefixList("")
-	signed, err := sctx.SignEnveloped(a)
+	var signed *etree.Element
+	var err error
+	if _, ml := key.(*mldsa.PrivateKey); ml {
+		signed, err = signEnveloped(key, cert, a)
+	} else {
+		sctx := dsig.NewDefaultSigningContext(dsig.TLSCertKeyStore(tls.Certificate{Certificate: [][]byte{cert.Raw}, PrivateKey: key}))
+		sctx.Canonicalizer = dsig.MakeC14N10ExclusiveCanonicalizerWithPrefixList("")
+		signed, err = sctx.SignEnveloped(a)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

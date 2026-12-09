@@ -38,13 +38,14 @@ WS-Federation metadata, CycloneDX CBOM); JWE with HPKE and ML-KEM
 authenticator, registered at Keycloak; composite ML-DSA JWTs
 (draft-ietf-jose-pq-composite-sigs) in `jwt sign`, `jwt verify` and
 `jwt keygen`; composite ML-DSA certificates (RFC 10073) in `pki decode`,
-`pki verify` and `pqc assess`. Next, in this order:
+`pki verify`, `pqc assess`, `pki ca` and `pki issue`; XML Signature with
+ML-DSA (draft-eastlake-rfc9231bis-xmlsec-uris) for SAML and WS-Federation.
+Next, in this order:
 
 - ML-DSA token signing against a real IdP in CI, once Keycloak merges it
   (keycloak/keycloak#50358): until then CI tests ML-DSA keys from a
   nightly, and the ML-DSA token tests pass against a local build of that
   pull request
-- XML Signature with ML-DSA for SAML, once the URIs are registered
 - PKINIT with ML-KEM (draft-bokovoy-kitten-pkinit-pqc), once a KDC
   implements it
 

@@ -307,6 +307,12 @@ func checkSignatureID(cs *Checks, what string, el *etree.Element, trusted []*x50
 		return false, false
 	}
 	name := what + ": signature"
+	if sm := kid(sig, "SignedInfo", "SignatureMethod"); sm != nil && xmlMLDSA[sm.SelectAttrValue("Algorithm", "")] != 0 {
+		if ctx, ok := signatureContext(sig); ok && strings.TrimSpace(ctx) != "" {
+			cs.add(name, "fail", "ML-DSA signature with a SignatureContext; idpdbg verifies ML-DSA XML signatures with the empty context only", "draft-eastlake-rfc9231bis-xmlsec-uris §3.3.15")
+			return true, false
+		}
+	}
 	// The certificate goxmldsig verifies with: the first dsig-namespaced
 	// KeyInfo/X509Data/X509Certificate, not a look-alike in another
 	// namespace, so the signer reported is the one that signed.
@@ -378,6 +384,9 @@ func checkSignatureID(cs *Checks, what string, el *etree.Element, trusted []*x50
 		cs.add(name, "warn", "cryptographically valid with the trusted IdP certificate "+signer.Subject.String()+", but that certificate is outside its validity period (see below)", ref)
 	default:
 		cs.add(name, "warn", "cryptographically valid against the certificate embedded in the message, but trust is not established: pass idp_metadata or idp_cert", ref)
+	}
+	if xmlMLDSA[method] != 0 {
+		cs.add(what+": signature algorithm", "info", "post-quantum: "+method+" (draft-eastlake-rfc9231bis-xmlsec-uris §3.3.15; not yet in IANA's registry)", "FIPS 204")
 	}
 	if strings.HasSuffix(method, "rsa-sha1") || strings.HasSuffix(method, "dsa-sha1") {
 		cs.add(what+": signature algorithm", "warn", "SHA-1 based signature ("+method+")", "SAML Security Considerations")
@@ -809,17 +818,22 @@ type spConfig struct {
 	EntityID string
 	ACS      string
 	SLO      string
-	Key      *rsa.PrivateKey
+	Signer   crypto.Signer   // RSA, ECDSA or ML-DSA: signs requests
+	Key      *rsa.PrivateKey // the same key when it is RSA: decrypts
 	Cert     *x509.Certificate
 }
 
 func loadSP(c *Ctx) (*spConfig, error) {
 	sp := &spConfig{EntityID: c.Str("sp_entity_id"), ACS: c.Str("acs_url"), SLO: c.Str("slo_url")}
-	var err error
 	if s := c.Str("sp_key"); s != "" {
-		if sp.Key, err = loadRSAKey(s); err != nil {
+		b, err := inlineContent(s, isPEM)
+		if err != nil {
 			return nil, fmt.Errorf("sp_key: %w", err)
 		}
+		if sp.Signer, err = loadSigner(string(b)); err != nil {
+			return nil, fmt.Errorf("sp_key: %w", err)
+		}
+		sp.Key, _ = sp.Signer.(*rsa.PrivateKey)
 	}
 	if s := c.Str("sp_cert"); s != "" {
 		certs, err := loadCerts(s)
@@ -827,6 +841,11 @@ func loadSP(c *Ctx) (*spConfig, error) {
 			return nil, fmt.Errorf("sp_cert: %w", err)
 		}
 		sp.Cert = certs[0]
+	}
+	if sp.Signer != nil && sp.Cert != nil {
+		if pub, ok := sp.Cert.PublicKey.(interface{ Equal(crypto.PublicKey) bool }); !ok || !pub.Equal(sp.Signer.Public()) {
+			return nil, errors.New("sp_key does not belong to sp_cert")
+		}
 	}
 	return sp, nil
 }
@@ -950,11 +969,16 @@ func samlExpectFrom(c *Ctx, trusted []*x509.Certificate) (*samlExpect, error) {
 	ex := &samlExpect{Trusted: trusted, Audience: c.Str("sp_entity_id"), ACS: c.Str("acs_url"), InResponseTo: c.Str("in_response_to"),
 		Leeway: time.Duration(c.Int("leeway")) * time.Second}
 	if s := c.Str("sp_key"); s != "" {
-		k, err := loadRSAKey(s)
+		b, err := inlineContent(s, isPEM)
 		if err != nil {
 			return nil, fmt.Errorf("sp_key: %w", err)
 		}
-		ex.SPKey = k
+		k, err := loadSigner(string(b))
+		if err != nil {
+			return nil, fmt.Errorf("sp_key: %w", err)
+		}
+		// Only an RSA key decrypts; an ML-DSA SP key only signs requests.
+		ex.SPKey, _ = k.(*rsa.PrivateKey)
 	}
 	return ex, nil
 }
@@ -992,7 +1016,7 @@ func spMetadataXML(sp *spConfig, signed bool) string {
 var (
 	samlSPParams = []Param{
 		{Name: "sp_entity_id", Type: "string", Desc: "Entity ID this tool presents as the service provider", Default: "idpdbg"},
-		{Name: "sp_key", Type: "string", Path: true, Explicit: true, Desc: "SP RSA private key (PEM inline or a path) for signing requests and decrypting assertions"},
+		{Name: "sp_key", Type: "string", Path: true, Explicit: true, Desc: "SP private key (PEM inline or a path): RSA signs requests and decrypts assertions; ML-DSA only signs"},
 		{Name: "sp_cert", Type: "string", Path: true, Desc: "SP certificate (PEM inline or a path)"},
 	}
 	samlIDPParams = []Param{
@@ -1093,7 +1117,7 @@ func init() {
 					{Name: "sp_entity_id", Type: "string", Desc: "Expected audience (the SP entity ID)"},
 					{Name: "acs_url", Type: "string", Desc: "Expected Destination / Recipient (the ACS URL)"},
 					{Name: "in_response_to", Type: "string", Desc: "ID of the AuthnRequest the response must answer"},
-					{Name: "sp_key", Type: "string", Path: true, Explicit: true, Desc: "SP RSA private key (PEM inline or a path) to decrypt an EncryptedAssertion"},
+					{Name: "sp_key", Type: "string", Path: true, Explicit: true, Desc: "SP RSA private key (PEM inline or a path) to decrypt an EncryptedAssertion; other keys are ignored"},
 					leeway}),
 			Run: func(c *Ctx) (M, error) {
 				// A signed Redirect URL is parsed once; the signature is checked

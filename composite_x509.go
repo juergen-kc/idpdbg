@@ -367,7 +367,7 @@ func parseCompositePKCS8(der []byte) (k *compositePrivateKey, ok bool, err error
 func createCertificate(tmpl, parent *x509.Certificate, pub any, signer crypto.Signer) ([]byte, error) {
 	cpub, _ := pub.(*compositePublicKey)
 	csigner, _ := signer.(*compositePrivateKey)
-	if parent != tmpl && parent.PublicKey == nil {
+	if parent != tmpl && len(parent.Raw) > 0 && parent.PublicKey == nil {
 		// Go checks the issuer's key against its certificate only when it
 		// knows the key.
 		pk, _ := spkiKey(parent.RawSubjectPublicKeyInfo).(*compositePublicKey)
