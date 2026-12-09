@@ -1,12 +1,14 @@
 package main
 
 import (
+	"crypto"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha1" //nolint:gosec // WS-Trust's PSHA1 computed key is defined with SHA-1
 	"crypto/sha256"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -16,6 +18,9 @@ import (
 	"time"
 
 	"github.com/beevik/etree"
+	"github.com/google/uuid"
+	dsig "github.com/russellhaering/goxmldsig"
+	"github.com/russellhaering/goxmldsig/etreeutils"
 )
 
 // WS-Trust beyond bearer tokens: proof-of-possession keys (holder-of-key
@@ -55,7 +60,7 @@ func keyFingerprint(b []byte) string {
 
 // addPoPRequest adds the key elements of a holder-of-key RST and returns
 // what the requestor keeps: its entropy, or its RSA key.
-func addPoPRequest(c *Ctx, v trustVersion, rst *etree.Element, keyType string, out M) ([]byte, *rsa.PrivateKey, error) {
+func addPoPRequest(c *Ctx, v trustVersion, rst *etree.Element, keyType string, out M) ([]byte, *proofSigner, error) {
 	switch keyType {
 	case "symmetric":
 		rst.CreateElement("trust:KeyType").SetText(v.NS + "/SymmetricKey")
@@ -83,14 +88,25 @@ func addPoPRequest(c *Ctx, v trustVersion, rst *etree.Element, keyType string, o
 			}
 			key = k
 		}
-		kv := rst.CreateElement("trust:UseKey").CreateElement("ds:KeyInfo")
-		kv.CreateAttr("xmlns:ds", nsDS)
-		rk := kv.CreateElement("ds:KeyValue").CreateElement("ds:RSAKeyValue")
-		rk.CreateElement("ds:Modulus").SetText(base64.StdEncoding.EncodeToString(key.N.Bytes()))
-		rk.CreateElement("ds:Exponent").SetText(base64.StdEncoding.EncodeToString(big.NewInt(int64(key.E)).Bytes()))
+		ps, err := newProofSigner(c, key)
+		if err != nil {
+			return nil, nil, err
+		}
+		// UseKey carries the certificate whose key signs the request (the
+		// same certificate is in the security header): proof of possession,
+		// which WIF-based STSs such as AD FS require. AD FS reads UseKey
+		// with its token handlers and matches the token against the ones
+		// that signed the message: an RSAKeyValue matches none (ID3092), and
+		// it cannot read a SecurityTokenReference (ID3165, ID4065).
+		bst := rst.CreateElement("trust:UseKey").CreateElement("o:BinarySecurityToken")
+		bst.CreateAttr("xmlns:o", nsWSSE)
+		bst.CreateAttr("ValueType", wsseX509v3)
+		bst.CreateAttr("EncodingType", wsseBase64)
+		bst.SetText(base64.StdEncoding.EncodeToString(ps.cert))
 		der, _ := x509.MarshalPKIXPublicKey(&key.PublicKey)
-		out["proof_request"] = M{"key_type": "asymmetric", "public_key": keyFingerprint(der), "key_size": key.N.BitLen()}
-		return nil, key, nil
+		out["proof_request"] = M{"key_type": "asymmetric", "public_key": keyFingerprint(der), "key_size": key.N.BitLen(),
+			"proof_of_possession": "the request is signed with the key (" + ps.certSource + ", " + map[bool]string{false: "rsa-sha256", true: "rsa-sha1"}[ps.sha1] + ")"}
+		return nil, ps, nil
 	}
 	rst.CreateElement("trust:KeyType").SetText(v.Bearer)
 	return nil, nil, nil
@@ -399,8 +415,122 @@ func popFaultHint(fault, keyType string) string {
 	switch {
 	case keyType == "symmetric" && strings.Contains(fault, "RequestFailed"):
 		return " (AD FS issues symmetric proof keys only for relying parties with an encryption certificate: ID4007 in its log)"
-	case keyType == "asymmetric" && strings.Contains(fault, "InvalidRequest"):
-		return " (the STS may require proof of possession of the key, a request signed with it, which idpdbg does not send: AD FS logs ID3092)"
+	case keyType == "asymmetric" && strings.Contains(fault, "FailedAuthentication"):
+		return " (at certificatemixed the proof certificate is the credential: AD FS must trust its chain and map it to a user, so pass proof_key and proof_cert; a self-signed one fails with ID4070)"
+	case keyType == "asymmetric" && strings.Contains(fault, "InvalidSecurity"):
+		return " (AD FS takes a proof key only at certificatemixed, from a certificate it maps to a user (proof_key and proof_cert), signed with rsa-sha1 (algorithm suite Basic256: signature_algorithm rsa-sha1); usernamemixed accepts no certificate)"
 	}
 	return ""
+}
+
+const (
+	wsseX509v3      = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-x509-token-profile-1.0#X509v3"
+	wsseBase64      = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-soap-message-security-1.0#Base64Binary"
+	xmlExcC14N      = "http://www.w3.org/2001/10/xml-exc-c14n#"
+	xmlRSASHA256    = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"
+	xmlDigestSHA256 = "http://www.w3.org/2001/04/xmlenc#sha256"
+	xmlRSASHA1      = "http://www.w3.org/2000/09/xmldsig#rsa-sha1"
+	xmlDigestSHA1   = "http://www.w3.org/2000/09/xmldsig#sha1"
+)
+
+// proofSigner signs a WS-Trust request with the asymmetric proof key: the
+// key's certificate goes in the security header as a BinarySecurityToken,
+// and a signature with the key over the Timestamp makes it an endorsing
+// token (WS-SecurityPolicy 1.2 §8.4), which UseKey refers to.
+type proofSigner struct {
+	key        *rsa.PrivateKey
+	cert       []byte
+	id         string
+	certSource string
+	sha1       bool // algorithm suite Basic256, which AD FS's certificatemixed requires
+}
+
+func newProofSigner(c *Ctx, key *rsa.PrivateKey) (*proofSigner, error) {
+	ps := &proofSigner{key: key, id: "uuid-" + uuid.NewString() + "-1", sha1: c.Str("signature_algorithm") == "rsa-sha1"}
+	if s := c.Str("proof_cert"); s != "" {
+		certs, err := loadCerts(s)
+		if err != nil || len(certs) == 0 {
+			return nil, fmt.Errorf("proof_cert: %v", err)
+		}
+		pub, ok := certs[0].PublicKey.(*rsa.PublicKey)
+		if !ok || !pub.Equal(&key.PublicKey) {
+			return nil, errors.New("proof_cert does not belong to proof_key")
+		}
+		ps.cert, ps.certSource = certs[0].Raw, "certificate from proof_cert"
+		return ps, nil
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: "idpdbg WS-Trust proof key"},
+		NotBefore: time.Now().Add(-5 * time.Minute), NotAfter: time.Now().Add(24 * time.Hour), KeyUsage: x509.KeyUsageDigitalSignature}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		return nil, err
+	}
+	ps.cert, ps.certSource = der, "self-signed certificate"
+	return ps, nil
+}
+
+// sign adds the BinarySecurityToken and a signature over the Timestamp ts
+// and the WS-Addressing To header to the security header sec. WCF
+// requires both to be signed when a message credential endorses a
+// transport-secured message.
+func (ps *proofSigner) sign(sec, ts, to *etree.Element) error {
+	bst := etree.NewElement("o:BinarySecurityToken")
+	bst.CreateAttr("u:Id", ps.id)
+	bst.CreateAttr("ValueType", wsseX509v3)
+	bst.CreateAttr("EncodingType", wsseBase64)
+	bst.SetText(base64.StdEncoding.EncodeToString(ps.cert))
+	sec.InsertChildAt(ts.Index()+1, bst)
+	to.CreateAttr("u:Id", "_1")
+
+	hash, sigAlg, digAlg := crypto.SHA256, xmlRSASHA256, xmlDigestSHA256
+	if ps.sha1 {
+		hash, sigAlg, digAlg = crypto.SHA1, xmlRSASHA1, xmlDigestSHA1
+	}
+	sum := func(b []byte) []byte { h := hash.New(); h.Write(b); return h.Sum(nil) }
+	canon := dsig.MakeC14N10ExclusiveCanonicalizerWithPrefixList("")
+	sig := sec.CreateElement("ds:Signature")
+	sig.CreateAttr("xmlns:ds", nsDS)
+	si := sig.CreateElement("ds:SignedInfo")
+	si.CreateElement("ds:CanonicalizationMethod").CreateAttr("Algorithm", xmlExcC14N)
+	si.CreateElement("ds:SignatureMethod").CreateAttr("Algorithm", sigAlg)
+	for _, el := range []*etree.Element{ts, to} {
+		c14n, err := canonicalInContext(canon, el)
+		if err != nil {
+			return err
+		}
+		ref := si.CreateElement("ds:Reference")
+		ref.CreateAttr("URI", "#"+el.SelectAttrValue("u:Id", ""))
+		ref.CreateElement("ds:Transforms").CreateElement("ds:Transform").CreateAttr("Algorithm", xmlExcC14N)
+		ref.CreateElement("ds:DigestMethod").CreateAttr("Algorithm", digAlg)
+		ref.CreateElement("ds:DigestValue").SetText(base64.StdEncoding.EncodeToString(sum(c14n)))
+	}
+	sv := sig.CreateElement("ds:SignatureValue")
+	str := sig.CreateElement("ds:KeyInfo").CreateElement("o:SecurityTokenReference")
+	r := str.CreateElement("o:Reference")
+	r.CreateAttr("URI", "#"+ps.id)
+	r.CreateAttr("ValueType", wsseX509v3)
+	siC, err := canonicalInContext(canon, si)
+	if err != nil {
+		return err
+	}
+	value, err := rsa.SignPKCS1v15(rand.Reader, ps.key, hash, sum(siC))
+	if err != nil {
+		return err
+	}
+	sv.SetText(base64.StdEncoding.EncodeToString(value))
+	return nil
+}
+
+// canonicalInContext canonicalizes el with the namespaces in scope where it
+// sits in its document, as a verifier sees it.
+func canonicalInContext(canon dsig.Canonicalizer, el *etree.Element) ([]byte, error) {
+	ctx, err := etreeutils.NSBuildParentContext(el)
+	if err != nil {
+		return nil, err
+	}
+	detached, err := etreeutils.NSDetatch(ctx, el)
+	if err != nil {
+		return nil, err
+	}
+	return canon.Canonicalize(detached)
 }

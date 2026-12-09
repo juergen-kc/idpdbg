@@ -16,7 +16,9 @@ MCP tool: `wstrust_issue`.
 | `--applies-to` | string | Relying party identifier the token is for. **Required.** |
 | `--token-type` | string | Requested token type. Default `saml2`. One of `saml2`, `saml11`. |
 | `--key-type` | string | Bearer token, or a holder-of-key token with a symmetric proof key (from both sides' entropy, PSHA1) or the requestor's RSA public key. Default `bearer`. One of `bearer`, `symmetric`, `asymmetric`. |
-| `--proof-key` | string | With key_type asymmetric: the requestor's RSA private key (PEM); default a new one. May be a file path (CLI or profile only). Over MCP it must be passed in the call, never taken from a profile or the environment. |
+| `--proof-key` | string | With key_type asymmetric: the requestor's RSA private key (PEM); default a new one. The request is signed with it to prove possession. May be a file path (CLI or profile only). Over MCP it must be passed in the call, never taken from a profile or the environment. |
+| `--proof-cert` | string | With key_type asymmetric: a certificate for proof_key to send with the signed request (PEM); default a self-signed one. At AD FS's certificatemixed endpoint it is also the credential, so it must be one AD FS maps to a user. May be a file path (CLI or profile only). |
+| `--signature-algorithm` | string | With key_type asymmetric: how the request is signed; AD FS takes rsa-sha1 only (WS-SecurityPolicy algorithm suite Basic256). Default `rsa-sha256`. One of `rsa-sha256`, `rsa-sha1`. |
 | `--username` | string | UsernameToken user (e.g. user@domain for AD FS usernamemixed). |
 | `--password` | string | UsernameToken password (prefer env IDPDBG_PASSWORD or a profile); only sent over https. Secret: falls back to `IDPDBG_PASSWORD`, redacted in traces. |
 | `--version` | string | WS-Trust version. Default `1.3`. One of `1.3`, `2005`. |

@@ -14,6 +14,15 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Added
+- `wstrust issue` with `key_type` asymmetric proves possession of the proof
+  key: the request carries a certificate for it and is signed with it
+  (Timestamp and To), and UseKey is that certificate, as WIF-based STSs
+  require. New parameters: `proof_cert` (default a self-signed
+  certificate) and `signature_algorithm` (rsa-sha1 for AD FS, with a
+  warning). Tested against AD FS on Windows Server 2022 at its
+  certificatemixed endpoint; the fault hints say what AD FS needs.
+
 ## [0.56.0] - 2026-12-09
 
 ### Added

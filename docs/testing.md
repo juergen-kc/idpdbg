@@ -35,12 +35,21 @@ is in [development.md](development.md#interop-tests).
   metadata, tokens encrypted to the relying party (AES-256-CBC, which
   idpdbg warns about) and decrypted, and symmetric proof keys computed with
   PSHA1 and confirmed in the token; a wrong password gets
-  FailedAuthentication. Behaviour idpdbg recognises and explains there, as
-  AD FS's faults are generic and the reason is only in its event log:
+  FailedAuthentication. Asymmetric proof keys at certificatemixed, with
+  alice's AD CS certificate as the credential and proof key: SAML 2.0, SAML
+  1.1 and encrypted tokens whose holder-of-key confirmation is that
+  certificate. Behaviour idpdbg recognises and explains there, as AD FS's
+  faults are generic and the reason is only in its event log or WCF's
+  trace:
   - AD FS issues symmetric proof keys only for relying parties with an
     encryption certificate (ID4007).
-  - It wants an asymmetric proof key proven by a request signed with it
-    (ID3092), which idpdbg does not send: see the roadmap.
+  - An asymmetric proof key needs proof of possession (ID3092): the request
+    signed with it, over the Timestamp and the To header, and the
+    certificate itself in UseKey (AD FS cannot read a token reference or
+    match an RSAKeyValue there: ID3165, ID4065). usernamemixed accepts no
+    certificate at all, certificatemixed only an rsa-sha1 signature
+    (algorithm suite Basic256) and only from a certificate whose chain it
+    trusts (ID4070 for a self-signed one).
   - It supports only Issue: Validate, Renew and Cancel are refused
     (ID3141). The 2005 endpoint takes SOAP 1.2 only (HTTP 415 for 1.1).
 - Keycloak 26.8, in CI on every push (`interop_test.go`, realm in
@@ -227,9 +236,8 @@ Compared with the upstream debugger, this version leaves out:
 
 - SAML 1.1 browser profiles against a real IdP: Browser/POST and
   Browser/Artifact are tested against a mock Shibboleth-style IdP.
-- WS-Trust asymmetric proof keys, validate, renew and cancel against a real
-  STS: AD FS supports none of them as idpdbg sends them, so they are tested
-  against a mock STS (asymmetric keys, validation, renewal, cancellation).
+- WS-Trust validate, renew and cancel against a real STS: AD FS supports
+  none of them, so they are tested against a mock STS.
 - A browser calling the Digital Credentials API: requests from
   `vp dc_request` are answered by idpdbg's own wallet (`vp present` with
   `origin`) and checked with `vp dc_response`, and the mdoc handover is

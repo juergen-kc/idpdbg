@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/rsa"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -400,7 +401,7 @@ var trustVersions = map[string]trustVersion{
 
 // soapCall wraps body in a SOAP envelope with WS-Addressing and a
 // WS-Security UsernameToken, posts it, and returns the response root.
-func soapCall(c *Ctx, endpoint, action string, body *etree.Element) (*etree.Element, int, error) {
+func soapCall(c *Ctx, endpoint, action string, body *etree.Element, signer ...*proofSigner) (*etree.Element, int, error) {
 	u, err := url.Parse(endpoint)
 	if err != nil {
 		return nil, 0, err
@@ -443,6 +444,11 @@ func soapCall(c *Ctx, endpoint, action string, body *etree.Element) (*etree.Elem
 		pw.SetText(c.Str("password"))
 	}
 	env.CreateElement("s:Body").AddChild(body)
+	if len(signer) > 0 && signer[0] != nil {
+		if err := signer[0].sign(sec, ts, to); err != nil {
+			return nil, 0, fmt.Errorf("signing the request with the proof key: %w", err)
+		}
+	}
 	payload, _ := doc.WriteToBytes()
 	hdrs := map[string]string{"Content-Type": ctype}
 	if c.Str("soap") == "1.1" {
@@ -514,17 +520,24 @@ func runWSTrustIssue(c *Ctx) (M, error) {
 	epr.CreateElement("a:Address").SetText(c.Str("applies_to"))
 	rst.CreateElement("trust:TokenType").SetText(map[string]string{"saml2": tokenSAML2, "saml11": tokenSAML11}[c.Str("token_type")])
 	pre := M{}
-	entropy, proofKey, err := addPoPRequest(c, v, rst, c.Str("key_type"), pre)
+	entropy, ps, err := addPoPRequest(c, v, rst, c.Str("key_type"), pre)
 	if err != nil {
 		return nil, err
 	}
-	root, status, err := soapCall(c, c.Str("endpoint"), v.IssueAction, rst)
+	var proofKey *rsa.PrivateKey
+	if ps != nil {
+		proofKey = ps.key
+	}
+	root, status, err := soapCall(c, c.Str("endpoint"), v.IssueAction, rst, ps)
 	var cs Checks
 	out := M{"endpoint": c.Str("endpoint"), "status": status}
 	for k, val := range pre {
 		out[k] = val
 	}
 	defer func() { out["checks"] = cs }()
+	if ps != nil && ps.sha1 {
+		cs.add("request signature algorithm", "warn", "rsa-sha1, as the Basic256 algorithm suite (AD FS) requires: SHA-1 signatures are deprecated", "WS-SecurityPolicy 1.2 §6.1")
+	}
 	if err != nil {
 		cs.add("STS response", "fail", err.Error(), "WS-Trust 1.3 §4")
 		return out, nil
@@ -691,7 +704,9 @@ func init() {
 				{Name: "applies_to", Type: "string", Required: true, Desc: "Relying party identifier the token is for"},
 				{Name: "token_type", Type: "string", Enum: []string{"saml2", "saml11"}, Desc: "Requested token type", Default: "saml2"},
 				{Name: "key_type", Type: "string", Enum: []string{"bearer", "symmetric", "asymmetric"}, Default: "bearer", Desc: "Bearer token, or a holder-of-key token with a symmetric proof key (from both sides' entropy, PSHA1) or the requestor's RSA public key"},
-				{Name: "proof_key", Type: "string", Path: true, Explicit: true, Desc: "With key_type asymmetric: the requestor's RSA private key (PEM); default a new one"}}, trustAuth, stsTrust),
+				{Name: "proof_key", Type: "string", Path: true, Explicit: true, Desc: "With key_type asymmetric: the requestor's RSA private key (PEM); default a new one. The request is signed with it to prove possession"},
+				{Name: "proof_cert", Type: "string", Path: true, Desc: "With key_type asymmetric: a certificate for proof_key to send with the signed request (PEM); default a self-signed one. At AD FS's certificatemixed endpoint it is also the credential, so it must be one AD FS maps to a user"},
+				{Name: "signature_algorithm", Type: "string", Enum: []string{"rsa-sha256", "rsa-sha1"}, Default: "rsa-sha256", Desc: "With key_type asymmetric: how the request is signed; AD FS takes rsa-sha1 only (WS-SecurityPolicy algorithm suite Basic256)"}}, trustAuth, stsTrust),
 			Run: runWSTrustIssue,
 		},
 		&Op{

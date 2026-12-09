@@ -2,14 +2,17 @@ package main
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha1"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"html"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -354,7 +357,7 @@ func resignAssertion(t *testing.T, key *rsa.PrivateKey, cert *x509.Certificate, 
 // A WS-Trust STS with holder-of-key tokens, renew and cancel.
 func TestWSTrustPoPRenewCancel(t *testing.T) {
 	key, cert, certPEM, _ := selfSigned(t)
-	rpKey, _, _, rpKeyPEM := selfSigned(t)
+	rpKey, _, rpCertPEM, rpKeyPEM := selfSigned(t)
 	var mu sync.Mutex
 	cancelled := map[string]bool{}
 	var stsMode string // "", "binary", "wrong_key", "no_hok"
@@ -425,8 +428,15 @@ func TestWSTrustPoPRenewCancel(t *testing.T) {
 				keyInfo = `<ds:KeyInfo ` + ds + `><xenc:EncryptedKey xmlns:xenc="http://www.w3.org/2001/04/xmlenc#"><xenc:EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#rsa-oaep-mgf1p"/><xenc:CipherData><xenc:CipherValue>` +
 					base64.StdEncoding.EncodeToString(ct) + `</xenc:CipherValue></xenc:CipherData></xenc:EncryptedKey></ds:KeyInfo>`
 			case strings.HasSuffix(kt, "/PublicKey"):
-				m := first("Modulus")
-				keyInfo = `<ds:KeyInfo ` + ds + `><ds:KeyValue><ds:RSAKeyValue><ds:Modulus>` + text(m) + `</ds:Modulus><ds:Exponent>AQAB</ds:Exponent></ds:RSAKeyValue></ds:KeyValue></ds:KeyInfo>`
+				// As a WIF STS does: UseKey must name a token that signed
+				// the request, or the request fails (AD FS: ID3092).
+				pub, err := proofOfPossession(doc.Root())
+				if err != nil {
+					w.WriteHeader(500)
+					fmt.Fprint(w, env(`<s:Fault><s:Code><s:Value>s:Sender</s:Value><s:Subcode><s:Value xmlns:a="`+nsTrust13+`">a:InvalidRequest</s:Value></s:Subcode></s:Code><s:Reason><s:Text xml:lang="en-US">`+err.Error()+`</s:Text></s:Reason></s:Fault>`))
+					return
+				}
+				keyInfo = `<ds:KeyInfo ` + ds + `><ds:KeyValue><ds:RSAKeyValue><ds:Modulus>` + base64.StdEncoding.EncodeToString(pub.N.Bytes()) + `</ds:Modulus><ds:Exponent>AQAB</ds:Exponent></ds:RSAKeyValue></ds:KeyValue></ds:KeyInfo>`
 			}
 			if stsMode == "no_hok" {
 				keyInfo = ""
@@ -488,6 +498,18 @@ func TestWSTrustPoPRenewCancel(t *testing.T) {
 	res = run(t, "wstrust.issue", base(M{"key_type": "asymmetric"}), nil)
 	noFailures(t, res)
 	wantStatus(t, res, "token: confirmation key is the requestor's public key", "pass")
+	// With the requestor's own key and certificate.
+	res = run(t, "wstrust.issue", base(M{"key_type": "asymmetric", "proof_key": rpKeyPEM, "proof_cert": rpCertPEM}), nil)
+	noFailures(t, res)
+	if pr, _ := res["proof_request"].(M); !strings.Contains(str(pr["proof_of_possession"]), "proof_cert") {
+		t.Errorf("proof_request %v", res["proof_request"])
+	}
+	res = run(t, "wstrust.issue", base(M{"key_type": "asymmetric", "signature_algorithm": "rsa-sha1"}), nil)
+	wantStatus(t, res, "token: confirmation key is the requestor's public key", "pass")
+	wantStatus(t, res, "request signature algorithm", "warn")
+	if _, err := tryOp(t, "wstrust.issue", base(M{"key_type": "asymmetric", "proof_key": rpKeyPEM, "proof_cert": certPEM})); err == nil || !strings.Contains(err.Error(), "does not belong") {
+		t.Errorf("mismatched proof_cert: %v", err)
+	}
 
 	// Renew and cancel.
 	tok := saml2Assertion(t, key, cert, "urn:idpdbg")
@@ -519,12 +541,128 @@ func TestWSTrustFaultHints(t *testing.T) {
 		{unsupportedHint(invalid, "Validate"), "may not support Validate; AD FS supports only Issue"},
 		{unsupportedHint("s:Sender | a:FailedAuthentication", "Renew"), ""},
 		{popFaultHint(failed, "symmetric"), "encryption certificate"},
-		{popFaultHint(invalid, "asymmetric"), "proof of possession"},
+		{popFaultHint("s:Sender | a:InvalidSecurity | An error occurred when verifying security for the message.", "asymmetric"), "certificatemixed"},
+		{popFaultHint(invalid, "asymmetric"), ""},
+		{popFaultHint("s:Sender | a:FailedAuthentication | ID3242: The security token could not be authenticated or authorized.", "asymmetric"), "proof_cert"},
 		{popFaultHint(invalid, "bearer"), ""},
 		{popFaultHint(failed, "asymmetric"), ""},
 	} {
 		if (tc.want == "") != (tc.got == "") || !strings.Contains(tc.got, tc.want) {
 			t.Errorf("hint %q, want %q", tc.got, tc.want)
 		}
+	}
+}
+
+// proofOfPossession checks a WS-Trust request's asymmetric proof key the
+// way a WIF STS does: UseKey refers to a BinarySecurityToken in the
+// security header, and that token's key signed the Timestamp.
+func proofOfPossession(root *etree.Element) (*rsa.PublicKey, error) {
+	var uk, bsts, sigs, tss []*etree.Element
+	findAll(root, "UseKey", &uk)
+	findAll(root, "BinarySecurityToken", &bsts)
+	findAll(root, "Signature", &sigs)
+	findAll(root, "Timestamp", &tss)
+	if len(uk) != 1 || len(sigs) != 1 || len(tss) != 1 {
+		return nil, errors.New("ID3092: UseKey without a signed request")
+	}
+	// UseKey carries the certificate of the token in the header that
+	// signed the request.
+	var ukTok, sigRefs []*etree.Element
+	findAll(uk[0], "BinarySecurityToken", &ukTok)
+	if len(ukTok) != 1 {
+		return nil, errors.New("ID3165: UseKey cannot be read")
+	}
+	findAll(kid(sigs[0], "KeyInfo"), "Reference", &sigRefs)
+	if len(sigRefs) != 1 {
+		return nil, errors.New("ID3092: the signature names no token")
+	}
+	id := strings.TrimPrefix(sigRefs[0].SelectAttrValue("URI", ""), "#")
+	var cert *x509.Certificate
+	for _, b := range bsts {
+		if b.SelectAttrValue("Id", "") == id {
+			der, _ := base64.StdEncoding.DecodeString(strings.TrimSpace(b.Text()))
+			cert, _ = x509.ParseCertificate(der)
+		}
+	}
+	if cert == nil || strings.TrimSpace(ukTok[0].Text()) != base64.StdEncoding.EncodeToString(cert.Raw) {
+		return nil, errors.New("ID3092: UseKey is not the token that signed the request")
+	}
+	pub := cert.PublicKey.(*rsa.PublicKey)
+	sig := sigs[0]
+	si := kid(sig, "SignedInfo")
+	hash := crypto.SHA256
+	if kid(si, "SignatureMethod").SelectAttrValue("Algorithm", "") == "http://www.w3.org/2000/09/xmldsig#rsa-sha1" {
+		hash = crypto.SHA1
+	}
+	sum := func(b []byte) []byte { h := hash.New(); h.Write(b); return h.Sum(nil) }
+	canon := dsig.MakeC14N10ExclusiveCanonicalizerWithPrefixList("")
+	byID := map[string]*etree.Element{}
+	for _, el := range root.FindElements("//*") {
+		if id := el.SelectAttrValue("u:Id", ""); id != "" {
+			byID[id] = el
+		}
+	}
+	covered := map[string]bool{}
+	for _, ref := range si.SelectElements("Reference") {
+		id := strings.TrimPrefix(ref.SelectAttrValue("URI", ""), "#")
+		el := byID[id]
+		if el == nil {
+			return nil, fmt.Errorf("reference to unknown #%s", id)
+		}
+		c14n, err := canonicalInContext(canon, el)
+		if err != nil {
+			return nil, err
+		}
+		if text(kid(ref, "DigestValue")) != base64.StdEncoding.EncodeToString(sum(c14n)) {
+			return nil, fmt.Errorf("%s digest mismatch", el.Tag)
+		}
+		covered[el.Tag] = true
+	}
+	// WCF wants the Timestamp and, on a transport-secured message, the To
+	// header signed.
+	if !covered["Timestamp"] || !covered["To"] {
+		return nil, errors.New("the signature does not cover the Timestamp and To")
+	}
+	siC, err := canonicalInContext(canon, si)
+	if err != nil {
+		return nil, err
+	}
+	sv, _ := base64.StdEncoding.DecodeString(strings.TrimSpace(text(kid(sig, "SignatureValue"))))
+	if err := rsa.VerifyPKCS1v15(pub, hash, sum(siC), sv); err != nil {
+		return nil, fmt.Errorf("signature: %w", err)
+	}
+	return pub, nil
+}
+
+// TestWSTrustProofSignature checks the signature idpdbg puts on an
+// asymmetric-key request, and that changing what it covers breaks it.
+func TestWSTrustProofSignature(t *testing.T) {
+	var body []byte
+	sts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ = io.ReadAll(r.Body)
+		w.WriteHeader(500)
+	}))
+	defer sts.Close()
+	tryOp(t, "wstrust.issue", M{"endpoint": sts.URL, "applies_to": "urn:idpdbg", "username": "alice", "password": "pw", "key_type": "asymmetric"})
+	doc := etree.NewDocument()
+	if err := doc.ReadFromBytes(body); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := proofOfPossession(doc.Root()); err != nil {
+		t.Fatalf("idpdbg's request: %v\n%s", err, body)
+	}
+	var created []*etree.Element
+	findAll(doc.Root(), "Created", &created)
+	created[0].SetText("2000-01-01T00:00:00.000Z")
+	if _, err := proofOfPossession(doc.Root()); err == nil {
+		t.Error("a changed Timestamp still verifies")
+	}
+	doc = etree.NewDocument()
+	doc.ReadFromBytes(body)
+	var sigs []*etree.Element
+	findAll(doc.Root(), "Signature", &sigs)
+	sigs[0].Parent().RemoveChild(sigs[0])
+	if _, err := proofOfPossession(doc.Root()); err == nil {
+		t.Error("an unsigned request passes")
 	}
 }
