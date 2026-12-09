@@ -14,6 +14,11 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Added
+- The Keycloak interop tests sign in with each ML-DSA passkey they
+  register, so WebAuthn4j verifies ML-DSA assertions as well as
+  attestations, and refuses one with a broken signature.
+
 ## [0.55.0] - 2026-12-09
 
 ### Added

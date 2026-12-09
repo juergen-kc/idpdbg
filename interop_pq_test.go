@@ -13,7 +13,9 @@
 //
 // The realm's WebAuthn policy also takes ML-DSA passkeys (feature
 // webauthn-ml-dsa, verified by WebAuthn4j): the user bob registers one
-// from idpdbg's software authenticator for each ML-DSA parameter set.
+// from idpdbg's software authenticator for each ML-DSA parameter set and
+// signs in with it at the client idpdbg-pq-passkey, whose browser flow
+// (set up by the test) asks for the passkey after the password.
 package main
 
 import (
@@ -154,6 +156,7 @@ const (
 var (
 	jsStringRe = func(k string) *regexp.Regexp { return regexp.MustCompile(k + `\s*:\s*"([^"]*)"`) }
 	jsAlgsRe   = regexp.MustCompile(`signatureAlgorithms\s*:\s*\[([^\]]*)\]`)
+	pqAllowRe  = regexp.MustCompile(`name="authn_use_chk"\s+value="([^"]+)"`)
 )
 
 // kcPQPasskey signs bob in with his password, answers Keycloak's
@@ -169,29 +172,8 @@ func kcPQPasskey(t *testing.T, base string, alg int, tamper string) {
 	label := fmt.Sprintf("idpdbg-%d-%d", -alg, time.Now().UnixNano())
 	t.Cleanup(func() { admin.deleteCredentials(t, user, label) })
 
-	jar, _ := cookiejar.New(nil)
-	c := &http.Client{Jar: jar, Timeout: 30 * time.Second, CheckRedirect: func(r *http.Request, _ []*http.Request) error {
-		if strings.HasPrefix(r.URL.String(), pqCallback) {
-			return http.ErrUseLastResponse
-		}
-		return nil
-	}}
-	page := func(resp *http.Response, err error) (*http.Response, string) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-		b, _ := io.ReadAll(resp.Body)
-		return resp, string(b)
-	}
-	verifier := rand.Text()
-	sum := sha256.Sum256([]byte(verifier))
-	q := url.Values{"client_id": {"idpdbg-pq"}, "response_type": {"code"}, "scope": {"openid"}, "redirect_uri": {pqCallback},
-		"state": {rand.Text()}, "code_challenge": {b64url(sum[:])}, "code_challenge_method": {"S256"}}
-	resp, body := page(c.Get(realm + "/protocol/openid-connect/auth?" + q.Encode()))
-	action := formAction(t, resp, body, "")
-	resp, body = page(c.PostForm(action, url.Values{"username": {pqPasskeyUser}, "password": {pqPasskeyPass}}))
+	c, page := kcPQBrowser(t)
+	resp, body := kcPasswordSignIn(t, c, page, realm, "idpdbg-pq")
 
 	m := jsAlgsRe.FindStringSubmatch(body)
 	if m == nil {
@@ -262,6 +244,140 @@ func kcPQPasskey(t *testing.T, base string, alg int, tamper string) {
 	json.Unmarshal([]byte(str(stored["credentialData"])), &data)
 	if data["attestationStatementFormat"] != "packed" {
 		t.Errorf("stored attestation format %v", data["attestationStatementFormat"])
+	}
+
+	// Sign in with it: a tampered assertion first (Keycloak must refuse
+	// it), then the real one.
+	kcPQPasskeyFlow(t, admin)
+	credential := str(reg["credential"])
+	kcPQPasskeyLogin(t, realm, base, credential, "bad_signature")
+	kcPQPasskeyLogin(t, realm, base, credential, "")
+}
+
+// kcPQBrowser is an HTTP client with cookies that stops at the client's
+// callback, and a helper that reads a response.
+func kcPQBrowser(t *testing.T) (*http.Client, func(*http.Response, error) (*http.Response, string)) {
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar, Timeout: 30 * time.Second, CheckRedirect: func(r *http.Request, _ []*http.Request) error {
+		if strings.HasPrefix(r.URL.String(), pqCallback) {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}}
+	page := func(resp *http.Response, err error) (*http.Response, string) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp, string(b)
+	}
+	return c, page
+}
+
+// kcPasswordSignIn starts an authorization request for client and signs
+// bob in with his password; it returns the page that follows.
+func kcPasswordSignIn(t *testing.T, c *http.Client, page func(*http.Response, error) (*http.Response, string), realm, client string) (*http.Response, string) {
+	t.Helper()
+	sum := sha256.Sum256([]byte(rand.Text()))
+	q := url.Values{"client_id": {client}, "response_type": {"code"}, "scope": {"openid"}, "redirect_uri": {pqCallback},
+		"state": {rand.Text()}, "code_challenge": {b64url(sum[:])}, "code_challenge_method": {"S256"}}
+	resp, body := page(c.Get(realm + "/protocol/openid-connect/auth?" + q.Encode()))
+	return page(c.PostForm(formAction(t, resp, body, ""), url.Values{"username": {pqPasskeyUser}, "password": {pqPasskeyPass}}))
+}
+
+const pqPasskeyFlow = "idpdbg-pq-passkey"
+
+// kcPQPasskeyFlow makes the client idpdbg-pq-passkey sign in with a
+// password and then a passkey: a copy of the browser flow with its WebAuthn
+// step (disabled by default) as an alternative second factor.
+func kcPQPasskeyFlow(t *testing.T, admin kcPQAdminAPI) {
+	t.Helper()
+	flowID := func() string {
+		var flows []M
+		admin.do(t, "GET", "/authentication/flows", nil, &flows)
+		for _, f := range flows {
+			if f["alias"] == pqPasskeyFlow {
+				return str(f["id"])
+			}
+		}
+		return ""
+	}
+	id := flowID()
+	if id == "" {
+		admin.do(t, "POST", "/authentication/flows/browser/copy", M{"newName": pqPasskeyFlow}, nil)
+		id = flowID()
+	}
+	var execs []M
+	admin.do(t, "GET", "/authentication/flows/"+pqPasskeyFlow+"/executions", nil, &execs)
+	found := false
+	for _, e := range execs {
+		if e["providerId"] == "webauthn-authenticator" {
+			found = true
+			if e["requirement"] != "ALTERNATIVE" {
+				e["requirement"] = "ALTERNATIVE"
+				admin.do(t, "PUT", "/authentication/flows/"+pqPasskeyFlow+"/executions", e, nil)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("no WebAuthn step in the browser flow: %v", execs)
+	}
+	var clients []M
+	admin.do(t, "GET", "/clients?clientId="+pqPasskeyFlow, nil, &clients)
+	if len(clients) != 1 {
+		t.Fatalf("client %s: %v", pqPasskeyFlow, clients)
+	}
+	admin.do(t, "PUT", "/clients/"+str(clients[0]["id"]), M{"clientId": pqPasskeyFlow, "authenticationFlowBindingOverrides": M{"browser": id}}, nil)
+}
+
+// kcPQPasskeyLogin signs bob in at the client idpdbg-pq-passkey: password,
+// then an assertion of idpdbg's software authenticator answering Keycloak's
+// WebAuthn page, which WebAuthn4j verifies with the ML-DSA key registered.
+// With tamper the sign-in must fail.
+func kcPQPasskeyLogin(t *testing.T, realm, origin, credential, tamper string) {
+	t.Helper()
+	c, page := kcPQBrowser(t)
+	resp, body := kcPasswordSignIn(t, c, page, realm, pqPasskeyFlow)
+	m := jsStringRe("challenge").FindStringSubmatch(body)
+	if m == nil {
+		t.Fatalf("no WebAuthn sign-in page at %s (HTTP %d): %.500s", resp.Request.URL, resp.StatusCode, body)
+	}
+	rp := jsStringRe("rpId").FindStringSubmatch(body)
+	var allow []M
+	for _, id := range pqAllowRe.FindAllStringSubmatch(body, -1) {
+		allow = append(allow, M{"type": "public-key", "id": id[1]})
+	}
+	if rp == nil || len(allow) == 0 {
+		t.Fatalf("WebAuthn sign-in page without rpId or credentials: %.1500s", body)
+	}
+	opts, _ := json.Marshal(M{"challenge": m[1], "rpId": rp[1], "allowCredentials": allow})
+	args := M{"options": string(opts), "origin": origin, "credential": credential}
+	if tamper != "" {
+		args["tamper"] = tamper
+	}
+	l := kcRun(t, "webauthn.login", args, nil)
+	cred, _ := l["credential_response"].(M)
+	r, _ := cred["response"].(M)
+	if r == nil {
+		t.Fatalf("no assertion: %v", l)
+	}
+	resp, body = page(c.PostForm(formAction(t, resp, body, "webauth"), url.Values{
+		"clientDataJSON":    {str(r["clientDataJSON"])},
+		"authenticatorData": {str(r["authenticatorData"])},
+		"signature":         {str(r["signature"])},
+		"credentialId":      {str(cred["rawId"])},
+		"userHandle":        {str(r["userHandle"])},
+		"error":             {""},
+	}))
+	loc := resp.Header.Get("Location")
+	accepted := resp.StatusCode == http.StatusFound && strings.HasPrefix(loc, pqCallback) && strings.Contains(loc, "code=")
+	switch {
+	case tamper != "" && accepted:
+		t.Errorf("Keycloak accepted an assertion with %s", tamper)
+	case tamper == "" && !accepted:
+		t.Fatalf("passkey sign-in not accepted: HTTP %d %s: %.500s", resp.StatusCode, loc, body)
 	}
 }
 

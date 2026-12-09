@@ -71,7 +71,11 @@ is in [development.md](development.md#interop-tests).
   WebAuthn4j): the software authenticator registers an ML-DSA-44, -65 and
   -87 passkey through the `webauthn-register` required action, with packed
   self attestation so that Keycloak verifies an ML-DSA signature, and a
-  passkey with a broken attestation signature is refused.
+  passkey with a broken attestation signature is refused. Each passkey then
+  signs in at a client whose browser flow asks for it after the password
+  (a copy of the default flow with its WebAuthn step turned on), so
+  WebAuthn4j verifies an ML-DSA assertion too; an assertion with a broken
+  signature is refused.
 - Samba 4.22 as an AD domain controller (functional level 2016), in CI on
   every push (`interop_samba_test.go`, set up by `testdata/samba`). It covers:
   - kinit, keytabs, service tickets with PAC verification, and RC4 tickets
@@ -216,9 +220,6 @@ Compared with the upstream debugger, this version leaves out:
   `origin`) and checked with `vp dc_response`, and the mdoc handover is
   checked against the example in OpenID4VP 1.0 Appendix B.2.6.2, but no
   browser or third-party wallet takes part.
-- Signing in with an ML-DSA passkey at a real relying party: Keycloak's
-  default sign-in doesn't ask for a passkey, so ML-DSA assertions are
-  verified by idpdbg's own decoder only.
 - For the software authenticator, its TPM, Android Key and Apple attestation is tested against go-webauthn (which
   verifies TPM attestation in full, and rejects Android Key and Apple for
   not chaining to Google's and Apple's roots) and idpdbg's own decoder,
@@ -244,7 +245,7 @@ Compared with the upstream debugger, this version leaves out:
   beyond its common core (no custom functions, infix operators or
   categories). ALFA is tested by compiling policies and checking the
   decisions, not against another ALFA compiler.
-- Composite (hybrid) and SLH-DSA certificates.
+- SLH-DSA certificates.
 - Indirect CRLs against a real CA (none of the test servers issues them):
   they are tested against CRLs idpdbg's tests build, on which OpenSSL's
   `verify -extended_crl` reaches the same verdicts (good, revoked, and a

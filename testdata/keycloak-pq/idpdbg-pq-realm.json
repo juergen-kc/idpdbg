@@ -89,6 +89,21 @@
       }
     },
     {
+      "clientId": "idpdbg-pq-passkey",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "idpdbg-interop-secret",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://localhost:8765/callback"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      }
+    },
+    {
       "clientId": "idpdbg-pq-mldsa",
       "enabled": true,
       "publicClient": false,
