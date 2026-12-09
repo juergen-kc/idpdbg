@@ -530,7 +530,7 @@ func runWSTrustIssue(c *Ctx) (M, error) {
 		return out, nil
 	}
 	if f := soapFault(root); f != "" {
-		cs.add("STS response", "fail", "SOAP fault: "+f, "WS-Trust 1.3 §11")
+		cs.add("STS response", "fail", "SOAP fault: "+f+popFaultHint(f, c.Str("key_type")), "WS-Trust 1.3 §11")
 		return out, nil
 	}
 	cs.ok(status == 200, "STS response", fmt.Sprintf("HTTP %d", status), "WS-Trust 1.3 §4")
@@ -572,7 +572,7 @@ func runWSTrustValidate(c *Ctx) (M, error) {
 		return out, nil
 	}
 	if f := soapFault(root); f != "" {
-		cs.add("STS response", "fail", "SOAP fault: "+f, "WS-Trust 1.3 §11")
+		cs.add("STS response", "fail", "SOAP fault: "+f+unsupportedHint(f, "Validate"), "WS-Trust 1.3 §11")
 		return out, nil
 	}
 	var st []*etree.Element

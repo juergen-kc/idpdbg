@@ -509,3 +509,22 @@ func TestWSTrustPoPRenewCancel(t *testing.T) {
 		t.Error("a token that is not XML was sent")
 	}
 }
+
+// TestWSTrustFaultHints covers the explanations added to AD FS's generic
+// faults (seen against AD FS on Windows Server 2022).
+func TestWSTrustFaultHints(t *testing.T) {
+	const invalid = "s:Sender | a:InvalidRequest | ID3035: The request was not valid or is malformed."
+	const failed = "s:Sender | a:RequestFailed | ID3037: The specified request failed."
+	for _, tc := range []struct{ got, want string }{
+		{unsupportedHint(invalid, "Validate"), "may not support Validate; AD FS supports only Issue"},
+		{unsupportedHint("s:Sender | a:FailedAuthentication", "Renew"), ""},
+		{popFaultHint(failed, "symmetric"), "encryption certificate"},
+		{popFaultHint(invalid, "asymmetric"), "proof of possession"},
+		{popFaultHint(invalid, "bearer"), ""},
+		{popFaultHint(failed, "asymmetric"), ""},
+	} {
+		if (tc.want == "") != (tc.got == "") || !strings.Contains(tc.got, tc.want) {
+			t.Errorf("hint %q, want %q", tc.got, tc.want)
+		}
+	}
+}

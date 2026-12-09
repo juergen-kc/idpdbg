@@ -19,6 +19,13 @@ as the release notes, and refuses a tag without one.
   register, so WebAuthn4j verifies ML-DSA assertions as well as
   attestations, and refuses one with a broken signature.
 
+### Changed
+- `wstrust` explains AD FS's generic faults: symmetric proof keys need a
+  relying party with an encryption certificate, an asymmetric proof key
+  needs a request signed with it (which idpdbg does not send yet), and AD
+  FS supports Issue only, not Validate, Renew or Cancel. Found by testing
+  against AD FS on Windows Server 2022.
+
 ## [0.55.0] - 2026-12-09
 
 ### Added

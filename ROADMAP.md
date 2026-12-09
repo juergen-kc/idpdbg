@@ -53,6 +53,10 @@ Next, in this order:
 
 Legacy or niche: planned when someone needs them.
 
+- WS-Trust asymmetric proof keys that AD FS accepts: sign the request with
+  the proof key (an endorsing token in the WS-Security header), or
+  authenticate at certificatemixed with a certificate for that key
+
 - SLH-DSA certificates, once Go's standard library supports them
 
 Waiting on hardware or an account, not on code:

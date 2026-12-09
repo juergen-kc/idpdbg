@@ -28,6 +28,21 @@ is in [development.md](development.md#interop-tests).
     (here: the VM was suspended for days), the delta CRL expires and the KDC
     refuses PKINIT with KDC_ERR_CLIENT_NOT_TRUSTED; `pki crl` reports the
     certificate as undetermined and says why.
+- AD FS on the same Windows Server 2022 (by hand; idpdbg run on the domain
+  controller, against relying parties with and without an encryption
+  certificate): `wstrust issue` over WS-Trust 1.3 and 2005 usernamemixed,
+  bearer SAML 2.0 and SAML 1.1 tokens checked against the federation
+  metadata, tokens encrypted to the relying party (AES-256-CBC, which
+  idpdbg warns about) and decrypted, and symmetric proof keys computed with
+  PSHA1 and confirmed in the token; a wrong password gets
+  FailedAuthentication. Behaviour idpdbg recognises and explains there, as
+  AD FS's faults are generic and the reason is only in its event log:
+  - AD FS issues symmetric proof keys only for relying parties with an
+    encryption certificate (ID4007).
+  - It wants an asymmetric proof key proven by a request signed with it
+    (ID3092), which idpdbg does not send: see the roadmap.
+  - It supports only Issue: Validate, Renew and Cancel are refused
+    (ID3141). The 2005 endpoint takes SOAP 1.2 only (HTTP 415 for 1.1).
 - Keycloak 26.8, in CI on every push (`interop_test.go`, realm in
   `testdata/keycloak`). The OIDC side covers:
   - discovery, JWKS, and browser login with PKCE (client secret, or
@@ -212,9 +227,9 @@ Compared with the upstream debugger, this version leaves out:
 
 - SAML 1.1 browser profiles against a real IdP: Browser/POST and
   Browser/Artifact are tested against a mock Shibboleth-style IdP.
-- WS-Trust proof-of-possession keys, renew and cancel against a real STS:
-  they are tested against a mock STS (symmetric keys computed with PSHA1
-  and confirmed in the token, asymmetric keys, renewal, cancellation).
+- WS-Trust asymmetric proof keys, validate, renew and cancel against a real
+  STS: AD FS supports none of them as idpdbg sends them, so they are tested
+  against a mock STS (asymmetric keys, validation, renewal, cancellation).
 - A browser calling the Digital Credentials API: requests from
   `vp dc_request` are answered by idpdbg's own wallet (`vp present` with
   `origin`) and checked with `vp dc_response`, and the mdoc handover is

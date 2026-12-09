@@ -298,11 +298,7 @@ func trustSOAP(c *Ctx, cs *Checks, out M, v trustVersion, action string, rst *et
 		return nil
 	}
 	if f := soapFault(root); f != "" {
-		detail := "SOAP fault: " + f
-		if strings.Contains(f, "ActionNotSupported") || strings.Contains(f, "InvalidRequest") {
-			detail += " (the STS may not support " + action + ")"
-		}
-		cs.add("STS response", "fail", detail, trustRef+" §11")
+		cs.add("STS response", "fail", "SOAP fault: "+f+unsupportedHint(f, action), trustRef+" §11")
 		return nil
 	}
 	cs.ok(status == 200, "STS response", fmt.Sprintf("HTTP %d", status), ref)
@@ -384,4 +380,27 @@ func runWSTrustCancel(c *Ctx) (M, error) {
 		cs.ok(!strings.HasSuffix(str(vres["status_code"]), "/status/valid"), "a cancelled token no longer validates", str(vres["status_code"])+" "+str(vres["reason"]), trustRef+" §6")
 	}
 	return out, nil
+}
+
+// unsupportedHint explains a fault to Validate, Renew or Cancel: STSs
+// built on Windows Identity Foundation, AD FS among them, support only
+// Issue and answer the others with InvalidRequest (ID3141 in AD FS's log).
+func unsupportedHint(fault, action string) string {
+	if strings.Contains(fault, "ActionNotSupported") || strings.Contains(fault, "InvalidRequest") {
+		return " (the STS may not support " + action + "; AD FS supports only Issue)"
+	}
+	return ""
+}
+
+// popFaultHint explains a fault to a holder-of-key Issue request with what
+// AD FS requires, since its faults are generic (ID3035, ID3037) and the
+// reason is only in its event log.
+func popFaultHint(fault, keyType string) string {
+	switch {
+	case keyType == "symmetric" && strings.Contains(fault, "RequestFailed"):
+		return " (AD FS issues symmetric proof keys only for relying parties with an encryption certificate: ID4007 in its log)"
+	case keyType == "asymmetric" && strings.Contains(fault, "InvalidRequest"):
+		return " (the STS may require proof of possession of the key, a request signed with it, which idpdbg does not send: AD FS logs ID3092)"
+	}
+	return ""
 }
