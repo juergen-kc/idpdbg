@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-09
+
 ### Added
 - XML Signature with ML-DSA (draft-eastlake-rfc9231bis-xmlsec-uris-09
   §3.3.15): `saml decode`, `saml login`, `wsfed` and metadata checks verify
@@ -1228,7 +1230,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.53.0...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.54.0...HEAD
+[0.54.0]: https://github.com/juergen-kc/idpdbg/compare/v0.53.0...v0.54.0
 [0.53.0]: https://github.com/juergen-kc/idpdbg/compare/v0.52.0...v0.53.0
 [0.52.0]: https://github.com/juergen-kc/idpdbg/compare/v0.51.0...v0.52.0
 [0.51.0]: https://github.com/juergen-kc/idpdbg/compare/v0.50.0...v0.51.0
