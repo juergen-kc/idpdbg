@@ -144,6 +144,10 @@ func runFIDODevices(c *Ctx) (M, error) {
 		}
 	}
 	out["devices"], out["count"] = list, len(list)
+	if windowsWebAuthnInfo != nil {
+		// What works without administrator rights: the WebAuthn API.
+		out["windows_webauthn"] = windowsWebAuthnInfo()
+	}
 	return out, nil
 }
 

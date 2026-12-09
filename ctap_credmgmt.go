@@ -256,6 +256,9 @@ func (s *credMgmt) listAll(cs *Checks, filter string) ([]M, map[string][2]any, i
 }
 
 func runFIDOCredentials(c *Ctx) (M, error) {
+	if c.Str("device") == "windows" {
+		return runWindowsPasskeys(c)
+	}
 	var cs Checks
 	out := M{}
 	err := withFIDO(c, c.Str("device"), func(d *ctapDevice) error {
@@ -359,6 +362,8 @@ func runFIDOCredentialDelete(c *Ctx) (M, error) {
 
 func init() {
 	device := Param{Name: "device", Type: "string", Desc: "Which key: index or path from fido.devices (default: the only one on USB); nfc, or nfc:<part of the reader name>, for a key on an NFC reader"}
+	listDevice := device
+	listDevice.Desc += "; windows for the passkeys Windows itself keeps (Windows Hello, phones), which needs no administrator rights or PIN"
 	pin := Param{Name: "pin", Type: "string", Secret: true, Desc: "Security key PIN (prefer env IDPDBG_PIN or a profile; from a terminal idpdbg asks). Never retried: a wrong PIN costs one of the key's attempts"}
 	// Credential management has no relying party to bind a stored PIN to:
 	// listing shows every site's accounts, deleting cannot be undone. Over
@@ -370,7 +375,7 @@ func init() {
 		&Op{
 			Name:    "fido.credentials",
 			Summary: "List the passkeys (discoverable credentials) stored on a FIDO security key with CTAP 2.1 credential management: per relying party the credential ID, user handle and name, public key and credProtect level, plus how many are stored and how much room is left. Needs the key's PIN; needs no touch.",
-			Params: joinParams([]Param{device, callPIN}, []Param{
+			Params: joinParams([]Param{listDevice, callPIN}, []Param{
 				{Name: "rp_id", Type: "string", Desc: "Show only this relying party's passkeys"},
 			}),
 			Run: runFIDOCredentials,
@@ -387,4 +392,25 @@ func init() {
 			Run: runFIDOCredentialDelete,
 		},
 	)
+}
+
+// runWindowsPasskeys lists the passkeys Windows keeps (WebAuthn API
+// version 4 and later), which any user may do. A security key's own
+// passkeys are not among them: the API has no credential management for
+// security keys.
+func runWindowsPasskeys(c *Ctx) (M, error) {
+	if platformPasskeys == nil {
+		return nil, errors.New("device windows lists the passkeys Windows keeps, which exists only on Windows")
+	}
+	list, err := platformPasskeys(c.Str("rp_id"))
+	if err != nil {
+		return nil, err
+	}
+	var cs Checks
+	cs.add("passkeys Windows keeps", "info", fmt.Sprint(len(list)), "")
+	cs.add("security key passkeys", "info", "not listed: the Windows WebAuthn API cannot manage a security key's passkeys; run idpdbg as administrator and pass the key's device, or use Settings > Accounts > Sign-in options > Security key", "")
+	if list == nil {
+		list = []M{}
+	}
+	return M{"source": "Windows (WebAuthn API)", "passkeys": list, "count": len(list), "checks": cs}, nil
 }

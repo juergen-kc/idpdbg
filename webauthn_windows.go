@@ -319,3 +319,98 @@ func (w *windowsWebAuthn) GetAssertion(r platformGet) (*platformAssertion, error
 	return &platformAssertion{CredID: goBytes(res.Credential.ID, res.Credential.IDLen), AuthData: goBytes(res.AuthData, res.AuthDataLen),
 		Signature: goBytes(res.Sig, res.SigLen), UserHandle: goBytes(res.UserID, res.UserIDLen)}, nil
 }
+
+// ---- what a non-administrator can ask Windows ----
+
+var (
+	procIsUVPAA              = modWebAuthn.NewProc("WebAuthNIsUserVerifyingPlatformAuthenticatorAvailable")
+	procGetPlatformCredList  = modWebAuthn.NewProc("WebAuthNGetPlatformCredentialList")
+	procFreePlatformCredList = modWebAuthn.NewProc("WebAuthNFreePlatformCredentialList")
+	ntePlatformCredNotFound  = uintptr(0x80090011) // NTE_NOT_FOUND
+)
+
+type wanGetCredentialsOptions struct {
+	Version     uint32
+	RPID        *uint16
+	PrivateMode int32
+}
+
+// wanCredentialDetails is WEBAUTHN_CREDENTIAL_DETAILS up to version 3.
+type wanCredentialDetails struct {
+	Version           uint32
+	IDLen             uint32
+	ID                *byte
+	RP                *wanRPEntity
+	User              *wanUserEntity
+	Removable         int32
+	BackedUp          int32   // version 2
+	AuthenticatorName *uint16 // version 3
+}
+
+type wanCredentialDetailsList struct {
+	Count   uint32
+	Details **wanCredentialDetails
+}
+
+func init() {
+	windowsWebAuthnInfo = func() M {
+		out := M{"available": platformAPI != nil}
+		w, ok := platformAPI.(*windowsWebAuthn)
+		if !ok {
+			return out
+		}
+		out["api_version"] = w.version
+		if procIsUVPAA.Find() == nil {
+			var avail int32
+			if hr, _, _ := procIsUVPAA.Call(uintptr(unsafe.Pointer(&avail))); hr == 0 {
+				out["windows_hello"] = avail != 0
+			}
+		}
+		out["passkey_list"] = procGetPlatformCredList.Find() == nil
+		return out
+	}
+	platformPasskeys = func(rpID string) ([]M, error) {
+		if modWebAuthn.Load() != nil || procGetPlatformCredList.Find() != nil {
+			return nil, errors.New("this Windows cannot list its passkeys: WebAuthNGetPlatformCredentialList needs WebAuthn API version 4 (Windows 11 22H2) or later")
+		}
+		opts := &wanGetCredentialsOptions{Version: 1}
+		if rpID != "" {
+			opts.RPID = wstr(rpID)
+		}
+		var list *wanCredentialDetailsList
+		hr, _, _ := procGetPlatformCredList.Call(uintptr(unsafe.Pointer(opts)), uintptr(unsafe.Pointer(&list)))
+		runtime.KeepAlive(opts)
+		if hr == ntePlatformCredNotFound {
+			return nil, nil
+		}
+		if hr != 0 {
+			return nil, wanError(hr)
+		}
+		defer procFreePlatformCredList.Call(uintptr(unsafe.Pointer(list)))
+		var out []M
+		for _, d := range unsafe.Slice(list.Details, list.Count) {
+			e := M{"credential_id": b64url(goBytes(d.ID, d.IDLen)), "removable": d.Removable != 0}
+			if d.RP != nil {
+				e["rp_id"], e["rp_name"] = wanString(d.RP.ID), wanString(d.RP.Name)
+			}
+			if d.User != nil {
+				e["user_handle"], e["user_name"], e["user_display_name"] = b64url(goBytes(d.User.ID, d.User.IDLen)), wanString(d.User.Name), wanString(d.User.DisplayName)
+			}
+			if d.Version >= 2 {
+				e["backed_up"] = d.BackedUp != 0
+			}
+			if d.Version >= 3 && d.AuthenticatorName != nil {
+				e["authenticator"] = wanString(d.AuthenticatorName)
+			}
+			out = append(out, e)
+		}
+		return out, nil
+	}
+}
+
+func wanString(p *uint16) string {
+	if p == nil {
+		return ""
+	}
+	return windows.UTF16PtrToString(p)
+}

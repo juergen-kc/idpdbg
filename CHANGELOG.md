@@ -14,6 +14,17 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Added
+- `fido` commands on Windows. As administrator they talk to security keys
+  over USB HID like on Linux and macOS (until now Windows had no direct
+  USB support at all). Without administrator rights `fido devices` lists
+  the keys plugged in (found through SetupAPI, without opening them), says
+  that talking to them needs administrator rights, and reports the Windows
+  WebAuthn API: its version, whether Windows Hello is available and
+  whether Windows can list its passkeys. `fido credentials --device
+  windows` lists the passkeys Windows itself keeps (WebAuthn API version 4
+  and later); a security key's own passkeys are out of the API's reach.
+
 ## [0.54.0] - 2026-12-09
 
 ### Added

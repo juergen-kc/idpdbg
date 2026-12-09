@@ -12,6 +12,7 @@ import (
 	"crypto/x509/pkix"
 	stdasn1 "encoding/asn1"
 	"encoding/binary"
+	"errors"
 	"math/big"
 	"strings"
 	"sync"
@@ -669,5 +670,50 @@ func TestPasskeyPrivacyGuards(t *testing.T) {
 	chooseAccount(&Ctx{Args: M{}}, &cs, out, as, true)
 	if l := out["accounts"].([]M); len(l) != 2 || l[0]["user_name"] != nil {
 		t.Errorf("private account list leaks names: %v", l)
+	}
+}
+
+// TestFIDOWindowsWithoutAdmin covers what Windows offers without
+// administrator rights: the WebAuthn API's capabilities next to the key
+// list, and the passkeys Windows keeps.
+func TestFIDOWindowsWithoutAdmin(t *testing.T) {
+	info, list := windowsWebAuthnInfo, platformPasskeys
+	enum, open, why := hidEnumerate, hidOpen, hidUnavailable
+	t.Cleanup(func() {
+		windowsWebAuthnInfo, platformPasskeys = info, list
+		hidEnumerate, hidOpen, hidUnavailable = enum, open, why
+	})
+	hidUnavailable = ""
+	hidEnumerate = func() ([]hidInfo, error) {
+		return []hidInfo{{Path: `\\?\hid#vid_1050&pid_0407&mi_01`, VendorID: 0x1050, ProductID: 0x0407, Product: "YubiKey OTP+FIDO+CCID"}}, nil
+	}
+	hidOpen = func(string) (hidDevice, error) {
+		return nil, errors.New("Windows lets only administrators talk to FIDO security keys directly")
+	}
+	windowsWebAuthnInfo = func() M { return M{"available": true, "api_version": uint32(9)} }
+	var asked string
+	platformPasskeys = func(rp string) ([]M, error) {
+		asked = rp
+		return []M{{"rp_id": "example.com", "user_name": "alice", "credential_id": "AAEC"}}, nil
+	}
+
+	res := run(t, "fido.devices", M{"nfc": false}, nil)
+	devs := res["devices"].([]M)
+	if len(devs) != 1 || devs[0]["vendor_id"] != "0x1050" || !strings.Contains(str(devs[0]["error"]), "administrators") {
+		t.Errorf("devices %v", devs)
+	}
+	if w, _ := res["windows_webauthn"].(M); w["api_version"] != uint32(9) {
+		t.Errorf("windows_webauthn %v", res["windows_webauthn"])
+	}
+
+	res = run(t, "fido.credentials", M{"device": "windows", "rp_id": "example.com"}, nil)
+	if asked != "example.com" || res["count"] != 1 || res["passkeys"].([]M)[0]["user_name"] != "alice" {
+		t.Errorf("passkeys %v (asked for %q)", res, asked)
+	}
+	wantStatus(t, res, "security key passkeys", "info")
+
+	platformPasskeys = nil
+	if _, err := tryOp(t, "fido.credentials", M{"device": "windows"}); err == nil || !strings.Contains(err.Error(), "only on Windows") {
+		t.Errorf("elsewhere: %v", err)
 	}
 }

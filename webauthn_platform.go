@@ -22,6 +22,13 @@ type platformAuthenticator interface {
 
 var platformAPI platformAuthenticator
 
+// On Windows: what the WebAuthn API offers (windowsWebAuthnInfo), and the
+// passkeys Windows itself keeps (platformPasskeys). Nil elsewhere.
+var (
+	windowsWebAuthnInfo func() M
+	platformPasskeys    func(rpID string) ([]M, error)
+)
+
 type platformCreate struct {
 	RPID, RPName              string
 	UserID                    []byte

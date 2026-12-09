@@ -54,8 +54,6 @@ Next, in this order:
 Legacy or niche: planned when someone needs them.
 
 - SLH-DSA certificates, once Go's standard library supports them
-- On Windows, the `fido` commands without administrator rights (Windows'
-  WebAuthn API has no credential management for security keys)
 
 Waiting on hardware or an account, not on code:
 

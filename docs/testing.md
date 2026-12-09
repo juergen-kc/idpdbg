@@ -158,6 +158,13 @@ PKINIT, although RFC 8062 says it should with Diffie-Hellman too.
   Windows WebAuthn API. Parallels' virtual USB hub can fail to start in the
   guest (CM_PROB_FAILED_START), hiding passed-through keys;
   `pnputil /restart-device "USB\VID_203A&PID_FFFE\PW3.0"` brings it back.
+- Windows 11 26H2 on ARM64 (by hand, Parallels, YubiKey 5.1 passed
+  through): as administrator, `fido devices` and `fido info` talk to the
+  key over USB HID (getInfo, PIN attempts); as a standard user (medium
+  integrity, limited token) `fido devices` lists the key without opening
+  it, says that talking to it needs administrator rights, and reports the
+  WebAuthn API (version 9); `fido credentials --device windows` lists the
+  passkeys Windows keeps.
 - OpenSSL 4.1 (by hand): idpdbg decodes and verifies OpenSSL's ML-DSA root,
   leaf and CSR (kept in `testdata/pq` and tested), and OpenSSL verifies an
   ML-DSA chain from `pki ca`. As a TLS server OpenSSL refuses idpdbg's
@@ -216,9 +223,9 @@ Compared with the upstream debugger, this version leaves out:
   verifies TPM attestation in full, and rejects Android Key and Apple for
   not chaining to Google's and Apple's roots) and idpdbg's own decoder,
   not against a relying party that trusts its CA for those two.
-- On security keys: setting or changing the PIN, Bluetooth, and on Windows
-  the `fido` commands without administrator rights. Credential management
-  and NFC are tested against emulated keys only.
+- On security keys: setting or changing the PIN, and Bluetooth. Credential
+  management and NFC are tested against emulated keys only; Windows'
+  passkey list only while it was empty.
 - On smart cards: OpenPGP key generation and import, changing PIV PINs,
   PUKs or management keys, and secure messaging. OpenPGP PINs hashed with
   a KDF (GnuPG's kdf-setup) are tested against the emulated card, with the
