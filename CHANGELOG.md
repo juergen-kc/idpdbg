@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-09
+
 ### Added
 - `pki ca` and `pki issue` make composite ML-DSA keys and certificates
   (RFC 10073), for the 15 algorithms Go has the classical half of: key
@@ -1212,7 +1214,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.52.0...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.53.0...HEAD
+[0.53.0]: https://github.com/juergen-kc/idpdbg/compare/v0.52.0...v0.53.0
 [0.52.0]: https://github.com/juergen-kc/idpdbg/compare/v0.51.0...v0.52.0
 [0.51.0]: https://github.com/juergen-kc/idpdbg/compare/v0.50.0...v0.51.0
 [0.50.0]: https://github.com/juergen-kc/idpdbg/compare/v0.49.0...v0.50.0
