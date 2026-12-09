@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.58.0] - 2026-12-09
+
 ### Added
 - `ssf stream` with action get and no `stream_id` checks that the
   transmitter answers with a list of streams, empty if there are none (SSF
@@ -1290,7 +1292,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.57.0...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.58.0...HEAD
+[0.58.0]: https://github.com/juergen-kc/idpdbg/compare/v0.57.0...v0.58.0
 [0.57.0]: https://github.com/juergen-kc/idpdbg/compare/v0.56.0...v0.57.0
 [0.56.0]: https://github.com/juergen-kc/idpdbg/compare/v0.55.0...v0.56.0
 [0.55.0]: https://github.com/juergen-kc/idpdbg/compare/v0.54.0...v0.55.0
