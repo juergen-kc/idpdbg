@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.56.0] - 2026-12-09
+
 ### Added
 - The Keycloak interop tests sign in with each ML-DSA passkey they
   register, so WebAuthn4j verifies ML-DSA assertions as well as
@@ -1255,7 +1257,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.55.0...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.56.0...HEAD
+[0.56.0]: https://github.com/juergen-kc/idpdbg/compare/v0.55.0...v0.56.0
 [0.55.0]: https://github.com/juergen-kc/idpdbg/compare/v0.54.0...v0.55.0
 [0.54.0]: https://github.com/juergen-kc/idpdbg/compare/v0.53.0...v0.54.0
 [0.53.0]: https://github.com/juergen-kc/idpdbg/compare/v0.52.0...v0.53.0
