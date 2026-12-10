@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.62.0] - 2026-12-10
+
 ### Added
 - `tls probe --matrix` lists every TLS 1.3 key exchange group and
   handshake signature algorithm a server accepts, one handshake each: the
@@ -1363,7 +1365,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.61.0...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.62.0...HEAD
+[0.62.0]: https://github.com/juergen-kc/idpdbg/compare/v0.61.0...v0.62.0
 [0.61.0]: https://github.com/juergen-kc/idpdbg/compare/v0.60.0...v0.61.0
 [0.60.0]: https://github.com/juergen-kc/idpdbg/compare/v0.59.0...v0.60.0
 [0.59.0]: https://github.com/juergen-kc/idpdbg/compare/v0.58.0...v0.59.0
