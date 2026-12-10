@@ -21,6 +21,8 @@ import (
 var (
 	radiusUDP    = smbEnv("IDPDBG_RADIUS_SERVER", "radius://127.0.0.1:11812")
 	radiusRadSec = smbEnv("IDPDBG_RADSEC_SERVER", "radsec://localhost:12083")
+	radiusAcct   = smbEnv("IDPDBG_RADIUS_ACCT_SERVER", "radius://127.0.0.1:11813")
+	radiusCoA    = smbEnv("IDPDBG_RADIUS_COA_SERVER", "radius://127.0.0.1:13799")
 	radiusDir    = smbEnv("IDPDBG_RADIUS_DIR", "testdata/freeradius/run")
 )
 
@@ -149,4 +151,52 @@ func TestRADIUSEAPInterop(t *testing.T) {
 		noFailures(t, res)
 		wantStatus(t, res, "MPPE keys match the MSK", "pass")
 	})
+}
+
+func TestRADIUSAccountingInterop(t *testing.T) {
+	acct := func(extra M) M {
+		return merge(M{"server": radiusAcct, "shared_secret": "testing123", "username": "alice", "timeout": 5}, extra)
+	}
+	start := run(t, "radius.accounting", acct(M{"attributes": `{"Calling-Station-Id":"00-11-22-33-44-55","Framed-IP-Address":"10.0.0.5"}`}), nil)
+	noFailures(t, start)
+	for _, n := range []string{"Accounting-Response", "response authenticator"} {
+		wantStatus(t, start, n, "pass")
+	}
+	sid := str(start["session_id"])
+	noFailures(t, run(t, "radius.accounting", acct(M{"status_type": "interim-update", "session_id": sid, "session_time": 60, "input_octets": 1000}), nil))
+	noFailures(t, run(t, "radius.accounting", acct(M{"status_type": "stop", "session_id": sid, "session_time": 120, "input_octets": 5<<32 + 7, "output_octets": 99, "terminate_cause": "Session-Timeout"}), nil))
+	noFailures(t, run(t, "radius.accounting", acct(M{"status_type": "interim-update", "session_id": sid, "message_authenticator": false}), nil))
+	t.Run("wrong shared secret", func(t *testing.T) {
+		wantStatus(t, run(t, "radius.accounting", acct(M{"shared_secret": "other", "timeout": 3, "retries": 0}), nil), "server answered", "fail")
+	})
+	t.Run("RadSec", func(t *testing.T) {
+		res := run(t, "radius.accounting", acct(M{"server": radiusRadSec, "shared_secret": "", "ca_cert": radiusFile(t, "ca.pem"),
+			"mtls_cert": radiusFile(t, "client.pem"), "mtls_key": radiusFile(t, "client.key")}), nil)
+		noFailures(t, res)
+		wantStatus(t, res, "transport", "pass")
+	})
+}
+
+func TestRADIUSDynamicAuthorizationInterop(t *testing.T) {
+	// testdata/freeradius/raddb/sites-enabled/coa: sessions of alice, or
+	// with Acct-Session-Id S1, exist.
+	for _, op := range []string{"radius.coa", "radius.disconnect"} {
+		t.Run(op, func(t *testing.T) {
+			args := func(extra M) M {
+				return merge(M{"server": radiusCoA, "shared_secret": "testing123", "timeout": 5}, extra)
+			}
+			for _, ok := range []M{{"username": "alice", "attributes": `{"Session-Timeout":600}`}, {"session_id": "S1"}, {"username": "alice", "message_authenticator": false}} {
+				res := run(t, op, args(ok), nil)
+				noFailures(t, res)
+				wantStatus(t, res, "result", "pass")
+				wantStatus(t, res, "response authenticator", "pass")
+			}
+			nak := run(t, op, args(M{"username": "bob"}), nil)
+			wantStatus(t, nak, "result", "fail")
+			if c := checkOf(nak, "result"); !strings.Contains(c.Detail, "Session-Context-Not-Found (503)") {
+				t.Errorf("NAK: %s", c.Detail)
+			}
+			wantStatus(t, run(t, op, args(M{"username": "alice", "shared_secret": "other", "timeout": 3, "retries": 0}), nil), "server answered", "fail")
+		})
+	}
 }

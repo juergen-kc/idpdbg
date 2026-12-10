@@ -4,7 +4,8 @@
 #   scripts/freeradius.sh          build, start (replacing an earlier copy) and wait
 #   scripts/freeradius.sh stop     remove the container
 #
-# RADIUS over UDP on localhost port 11812 (shared secret testing123), RadSec
+# RADIUS over UDP on localhost port 11812 (shared secret testing123),
+# accounting on 11813 and dynamic authorization (CoA) on 13799, RadSec
 # on localhost port 12083 with certificates from idpdbg's test CA in
 # testdata/freeradius/run (ca.pem, and client.pem and client.key for the
 # client). The users are in testdata/freeradius/raddb. Then:
@@ -36,7 +37,7 @@ chmod 0644 "$RUN"/*.key # a throwaway test key, readable by the container's radi
 
 docker build -q -t "$IMAGE" testdata/freeradius >/dev/null
 docker run -d --name "$NAME" -v "$RUN:/etc/raddb/certs/idpdbg:ro" \
-  -p 127.0.0.1:11812:1812/udp -p 127.0.0.1:12083:2083/tcp "$IMAGE" >/dev/null
+  -p 127.0.0.1:11812:1812/udp -p 127.0.0.1:11813:1813/udp -p 127.0.0.1:13799:3799/udp -p 127.0.0.1:12083:2083/tcp "$IMAGE" >/dev/null
 
 i=0
 until docker logs "$NAME" 2>&1 | grep -q "Ready to process requests"; do

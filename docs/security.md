@@ -125,10 +125,14 @@ explicitly is always used as given.
   before they run.
 - A RADIUS shared secret or password from a profile or the environment
   only goes to the profile's `server` (a bare host there means RADIUS over
-  UDP on port 1812) or one in IDPDBG_ALLOWED_HOSTS. The address is checked
-  where idpdbg dials it, so a bare host or another port in an MCP call is
-  refused too. `radius.access` and `radius.eap` are marked as changing
-  data: a sign-in attempt can lock an account or start an MFA push.
+  UDP on that host's ports 1812, 1813 and 3799, for authentication,
+  accounting and dynamic authorization) or one in IDPDBG_ALLOWED_HOSTS.
+  The address is checked where idpdbg dials it, so a bare host or another
+  port in an MCP call is refused too. `radius.access` and `radius.eap` are
+  not advertised as read-only: a sign-in attempt can lock an account or
+  start an MFA push. Nor are `radius.accounting`, which writes records, and
+  `radius.disconnect`, which ends a user's session; `radius.coa`, which
+  changes a session's authorization, is marked as changing data.
 - `radius.eap` checks the EAP server's certificate as a supplicant
   should: against `ca_cert` alone when it is given (without it, against
   the system's public CAs, with a warning) and, with `server_name`, its

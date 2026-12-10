@@ -1,0 +1,26 @@
+# Dynamic authorization (RFC 5176) on port 3799, as a NAS would take it:
+# FreeRADIUS answers CoA- and Disconnect-Requests itself. Sessions of alice,
+# or with Acct-Session-Id S1, exist; any other is not found.
+listen {
+	type = coa
+	ipaddr = *
+	port = 3799
+	virtual_server = coa
+}
+
+server coa {
+	recv-coa {
+		if ((&User-Name && &User-Name == "alice") || (&Acct-Session-Id && &Acct-Session-Id == "S1")) {
+			ok
+		}
+		else {
+			update reply {
+				Error-Cause := Session-Context-Not-Found
+			}
+			reject
+		}
+	}
+	send-coa {
+		ok
+	}
+}

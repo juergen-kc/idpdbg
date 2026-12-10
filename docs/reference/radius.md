@@ -58,6 +58,79 @@ MCP tool: `radius_eap`. Has side effects (not read-only).
 
 Plus the [common parameters](README.md#common-parameters).
 
+## radius accounting
+
+Send a RADIUS Accounting-Request (RFC 2866) as a NAS would: Start, Interim-Update or Stop of a session, or Accounting-On/Off, over UDP or RadSec, and check the Accounting-Response and its authenticators. Returns the session_id to use for the session's later records.
+
+MCP tool: `radius_accounting`. Has side effects (not read-only).
+
+| Parameter | Type | Description |
+|---|---|---|
+| `--server` | string | radius://host[:port] (UDP, default port 1813) or radsec://host[:port] (RADIUS over TLS, RFC 6614, default port 2083). **Required.** |
+| `--shared-secret` | string | The RADIUS shared secret (env IDPDBG_SHARED_SECRET or a profile); for radsec default "radsec". Secret: falls back to `IDPDBG_SHARED_SECRET`, redacted in traces. |
+| `--status-type` | string | Acct-Status-Type. Default `start`. One of `start`, `interim-update`, `stop`, `accounting-on`, `accounting-off`. |
+| `--username` | string | User-Name (required for start, interim-update and stop). |
+| `--session-id` | string | Acct-Session-Id; a new one for start by default, the start's for interim-update and stop. |
+| `--session-time` | int | Acct-Session-Time in seconds (interim-update, stop). |
+| `--input-octets` | int | Octets received from the user (interim-update, stop). |
+| `--output-octets` | int | Octets sent to the user (interim-update, stop). |
+| `--input-packets` | int | Packets received from the user. |
+| `--output-packets` | int | Packets sent to the user. |
+| `--terminate-cause` | string | Acct-Terminate-Cause for stop, e.g. User-Request, Idle-Timeout, Session-Timeout, Admin-Reset. Default `User-Request`. |
+| `--attributes` | json | More attributes by name, e.g. {"Calling-Station-Id":"00-11-22-33-44-55","Framed-IP-Address":"10.0.0.5"}. |
+| `--nas-identifier` | string | NAS-Identifier to send. Default `idpdbg`. |
+| `--nas-ip-address` | string | NAS-IP-Address to send. |
+| `--message-authenticator` | bool | Send Message-Authenticator. Default `true`. |
+| `--mtls-cert` | string | Client certificate for RadSec (PEM inline or a path). May be a file path (CLI or profile only). |
+| `--mtls-key` | string | Its private key. May be a file path (CLI or profile only). |
+| `--retries` | int | Retransmissions over UDP, 3 seconds apart. Default `2`. |
+
+Plus the [common parameters](README.md#common-parameters).
+
+## radius coa
+
+Send a NAS a CoA-Request (RFC 5176) for a session, as a RADIUS server does to change a user's authorization mid-session (VLAN, filter, session timeout), and check the CoA-ACK or the CoA-NAK and its Error-Cause.
+
+MCP tool: `radius_coa`. **Changes data at the remote system.**
+
+| Parameter | Type | Description |
+|---|---|---|
+| `--server` | string | radius://host[:port] (UDP, default port 3799) or radsec://host[:port] (RADIUS over TLS, RFC 6614, default port 2083). **Required.** |
+| `--shared-secret` | string | The RADIUS shared secret (env IDPDBG_SHARED_SECRET or a profile); for radsec default "radsec". Secret: falls back to `IDPDBG_SHARED_SECRET`, redacted in traces. |
+| `--username` | string | User-Name of the session. |
+| `--session-id` | string | Acct-Session-Id of the session. |
+| `--attributes` | json | More attributes by name: other session identification (e.g. {"Calling-Station-Id":"00-11-22-33-44-55","Framed-IP-Address":"10.0.0.5"}) and the new authorization (e.g. {"Session-Timeout":600,"Filter-Id":"guest"}). |
+| `--nas-identifier` | string | NAS-Identifier of the NAS (some NASes check it). |
+| `--nas-ip-address` | string | NAS-IP-Address of the NAS. |
+| `--message-authenticator` | bool | Send Message-Authenticator. Default `true`. |
+| `--mtls-cert` | string | Client certificate for RadSec (PEM inline or a path). May be a file path (CLI or profile only). |
+| `--mtls-key` | string | Its private key. May be a file path (CLI or profile only). |
+| `--retries` | int | Retransmissions over UDP, 3 seconds apart. Default `2`. |
+
+Plus the [common parameters](README.md#common-parameters).
+
+## radius disconnect
+
+Send a NAS a Disconnect-Request (RFC 5176) to end a session, and check the Disconnect-ACK or the Disconnect-NAK and its Error-Cause.
+
+MCP tool: `radius_disconnect`. Has side effects (not read-only).
+
+| Parameter | Type | Description |
+|---|---|---|
+| `--server` | string | radius://host[:port] (UDP, default port 3799) or radsec://host[:port] (RADIUS over TLS, RFC 6614, default port 2083). **Required.** |
+| `--shared-secret` | string | The RADIUS shared secret (env IDPDBG_SHARED_SECRET or a profile); for radsec default "radsec". Secret: falls back to `IDPDBG_SHARED_SECRET`, redacted in traces. |
+| `--username` | string | User-Name of the session. |
+| `--session-id` | string | Acct-Session-Id of the session. |
+| `--attributes` | json | More attributes by name: other session identification (e.g. {"Calling-Station-Id":"00-11-22-33-44-55","Framed-IP-Address":"10.0.0.5"}). |
+| `--nas-identifier` | string | NAS-Identifier of the NAS (some NASes check it). |
+| `--nas-ip-address` | string | NAS-IP-Address of the NAS. |
+| `--message-authenticator` | bool | Send Message-Authenticator. Default `true`. |
+| `--mtls-cert` | string | Client certificate for RadSec (PEM inline or a path). May be a file path (CLI or profile only). |
+| `--mtls-key` | string | Its private key. May be a file path (CLI or profile only). |
+| `--retries` | int | Retransmissions over UDP, 3 seconds apart. Default `2`. |
+
+Plus the [common parameters](README.md#common-parameters).
+
 ## radius status
 
 Ask a RADIUS server whether it is up with Status-Server (RFC 5997), over UDP or RadSec, checking the shared secret through the response's authenticators.

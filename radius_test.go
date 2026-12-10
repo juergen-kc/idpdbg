@@ -155,11 +155,18 @@ func (m *mockRadius) handle(pkt []byte) []byte {
 	m.seen = append(m.seen, req)
 	secret, legacy, late, eap := m.secret, m.legacy, m.late, m.eap
 	m.mu.Unlock()
-	present, valid := verifyMessageAuthenticator(pkt, secret, nil)
+	var maAuth []byte
+	if signedRequest(req.Code) {
+		if !verifyRequestAuthenticator(pkt, secret) {
+			return nil // a wrong shared secret: dropped
+		}
+		maAuth = make([]byte, 16)
+	}
+	present, valid := verifyMessageAuthenticator(pkt, secret, maAuth)
 	if present && !valid {
 		return nil // a wrong shared secret: dropped
 	}
-	if !present && !legacy {
+	if !present && !legacy && !signedRequest(req.Code) {
 		return nil // the BlastRADIUS fix: no Message-Authenticator, no answer
 	}
 	var code byte = radAccessReject
@@ -170,6 +177,15 @@ func (m *mockRadius) handle(pkt []byte) []byte {
 		code, attrs = eap.handle(req, secret)
 	case req.Code == radStatusServer:
 		code = radAccessAccept
+	case req.Code == radAccountingRequest:
+		code = radAccountingResponse
+	case req.Code == radCoARequest || req.Code == radDisconnectRequest:
+		// Sessions: alice's, with Acct-Session-Id S1.
+		code = req.Code + 1
+		if user != "alice" && string(req.get(attrAcctSessionID)) != "S1" {
+			code++
+			attrs = append(attrs, radAttr{Type: attrErrorCause, Value: []byte{0, 0, 1, 247}}) // 503
+		}
 	case req.get(attrUserPassword) != nil:
 		pw := string(revealPassword(req.get(attrUserPassword), secret, req.Auth[:]))
 		switch {

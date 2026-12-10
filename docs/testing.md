@@ -170,6 +170,17 @@ PKINIT, although RFC 8062 says it should with Diffie-Hellman too.
   (Go's TLS server behind the mock RADIUS server) covers the same methods
   on every platform, plus a client certificate from another CA, an
   untrusted server certificate, and MPPE keys that differ from the MSK.
+
+  Accounting against the same server: a session's Start, Interim-Update
+  and Stop, with a byte count over 4 GiB sent as gigawords, with and
+  without Message-Authenticator, over UDP and RadSec; and CoA and
+  Disconnect requests to its dynamic authorization listener, which acts as
+  a NAS: acknowledged for a session it knows by User-Name or
+  Acct-Session-Id, and refused with a NAK carrying Error-Cause 503 for one
+  it does not. FreeRADIUS accepts the request authenticators and the
+  Message-Authenticator computed with the authenticator zeroed (RFC 2866,
+  RFC 5176). The mock server covers the same, and the decoding of signed
+  requests.
 - SSFgo 0.4.2's conformance transmitter, an independent SSF 1.0 and CAEP
   implementation, in CI on every push (`interop_ssf_test.go`, set up by
   `scripts/ssf.sh`, pinned in `testdata/ssf`). It covers discovery of an

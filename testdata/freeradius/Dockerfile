@@ -4,5 +4,6 @@ COPY raddb/clients.conf /etc/raddb/clients.conf
 COPY raddb/mods-config/files/authorize /etc/raddb/mods-config/files/authorize
 COPY raddb/sites-enabled/radsec /etc/raddb/sites-enabled/radsec
 COPY raddb/mods-enabled/eap /etc/raddb/mods-enabled/eap
+COPY raddb/sites-enabled/coa /etc/raddb/sites-enabled/coa
 # In the foreground with every request in the log; threaded, as RadSec needs.
 CMD ["radiusd", "-fxx", "-l", "stdout"]

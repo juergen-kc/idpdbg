@@ -25,7 +25,7 @@ Every operation runs as `idpdbg <group> <operation> [--param value ...]` and as 
 | [webauthn](webauthn.md) — WebAuthn and passkeys | [`decode`](webauthn.md#webauthn-decode), [`register`](webauthn.md#webauthn-register), [`login`](webauthn.md#webauthn-login) |
 | [fido](fido.md) — FIDO security keys | [`credentials`](fido.md#fido-credentials), [`credential_delete`](fido.md#fido-credential_delete), [`devices`](fido.md#fido-devices), [`info`](fido.md#fido-info), [`metadata`](fido.md#fido-metadata) |
 | [card](card.md) — Smart cards, PIV and OpenPGP tokens | [`read`](card.md#card-read), [`apdu`](card.md#card-apdu), [`piv`](card.md#card-piv), [`openpgp`](card.md#card-openpgp), [`openpgp_sign`](card.md#card-openpgp_sign), [`openpgp_decrypt`](card.md#card-openpgp_decrypt), [`piv_generate`](card.md#card-piv_generate), [`piv_import`](card.md#card-piv_import) |
-| [radius](radius.md) — RADIUS | [`access`](radius.md#radius-access), [`eap`](radius.md#radius-eap), [`status`](radius.md#radius-status), [`decode`](radius.md#radius-decode) |
+| [radius](radius.md) — RADIUS | [`access`](radius.md#radius-access), [`eap`](radius.md#radius-eap), [`accounting`](radius.md#radius-accounting), [`coa`](radius.md#radius-coa), [`disconnect`](radius.md#radius-disconnect), [`status`](radius.md#radius-status), [`decode`](radius.md#radius-decode) |
 | [oath](oath.md) — OATH one-time passwords | [`code`](oath.md#oath-code) |
 | [yubico](yubico.md) — Yubico OTP | [`otp`](yubico.md#yubico-otp) |
 | [spiffe](spiffe.md) — SPIFFE workload identity | [`id`](spiffe.md#spiffe-id), [`svid`](spiffe.md#spiffe-svid), [`bundle`](spiffe.md#spiffe-bundle), [`fetch`](spiffe.md#spiffe-fetch) |
@@ -103,6 +103,7 @@ They change state at the remote system (or, for the `card` writes, on the card) 
 - [`fido credential_delete`](fido.md#fido-credential_delete) (`fido_credential_delete`)
 - [`card piv_generate`](card.md#card-piv_generate) (`card_piv_generate`)
 - [`card piv_import`](card.md#card-piv_import) (`card_piv_import`)
+- [`radius coa`](radius.md#radius-coa) (`radius_coa`)
 - [`spire mint`](spire.md#spire-mint) (`spire_mint`)
 - [`spire entry_create`](spire.md#spire-entry_create) (`spire_entry_create`)
 - [`spire entry_delete`](spire.md#spire-entry_delete) (`spire_entry_delete`)
@@ -137,6 +138,8 @@ They destroy nothing, but are not read-only either: they end a session, use up a
 - [`saml idp_logout`](saml.md#saml-idp_logout) (`saml_idp_logout`)
 - [`radius access`](radius.md#radius-access) (`radius_access`)
 - [`radius eap`](radius.md#radius-eap) (`radius_eap`)
+- [`radius accounting`](radius.md#radius-accounting) (`radius_accounting`)
+- [`radius disconnect`](radius.md#radius-disconnect) (`radius_disconnect`)
 - [`ssf transmit`](ssf.md#ssf-transmit) (`ssf_transmit`)
 - [`gnap grant`](gnap.md#gnap-grant) (`gnap_grant`)
 

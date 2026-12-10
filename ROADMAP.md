@@ -53,12 +53,11 @@ Next, in this order:
 
 Done: Access-Requests with PAP, CHAP and MS-CHAPv2 over UDP and RadSec,
 Access-Challenge, Status-Server, packet decoding, the BlastRADIUS checks,
-and EAP (EAP-TLS, PEAP with MS-CHAPv2, EAP-TTLS with PAP or MS-CHAPv2,
-over TLS 1.2 and 1.3), tested against FreeRADIUS in CI. Next, in this
-order:
+EAP (EAP-TLS, PEAP with MS-CHAPv2, EAP-TTLS with PAP or MS-CHAPv2,
+over TLS 1.2 and 1.3), accounting (Start, Interim-Update, Stop) and
+Dynamic Authorization (CoA and Disconnect, RFC 5176), tested against
+FreeRADIUS in CI. Next:
 
-- Accounting (Start, Interim-Update, Stop) and Dynamic Authorization
-  (CoA and Disconnect, RFC 5176)
 - TEAP (RFC 7170) and EAP-FAST, and PEAP's crypto binding, once there is
   a server in CI that needs them
 

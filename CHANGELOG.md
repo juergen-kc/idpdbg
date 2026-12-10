@@ -14,6 +14,25 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Added
+- `radius accounting` sends an Accounting-Request as a NAS would: the
+  Start, Interim-Update or Stop of a session (with its time, byte and
+  packet counts, gigawords above 4 GiB, and the terminate cause), or
+  Accounting-On/Off, over UDP (port 1813) or RadSec. It returns the
+  session's Acct-Session-Id for its later records and checks the
+  Accounting-Response and its authenticators.
+- `radius coa` and `radius disconnect` send a NAS a CoA-Request or
+  Disconnect-Request (RFC 5176, port 3799) for a session named by
+  `username`, `session_id` or attributes such as Calling-Station-Id, with
+  the new authorization in `attributes` for CoA. They check the ACK or
+  NAK and explain the NAK's Error-Cause.
+- `radius decode` verifies the authenticators of Accounting-, CoA- and
+  Disconnect-Requests and of their responses.
+
+### Changed
+- A profile's bare RADIUS `server` also covers that host's accounting
+  (1813) and dynamic authorization (3799) ports for stored secrets.
+
 ## [0.60.0] - 2026-12-10
 
 ### Added

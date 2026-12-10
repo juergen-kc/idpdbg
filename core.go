@@ -534,7 +534,9 @@ func guardStoredSecrets(op *Op, args, raw, prof M, stored map[string]string, cli
 			allowed[o] = true
 		}
 		// A profile's SPIRE server is host[:port], with or without a scheme;
-		// so is a RADIUS server, where no scheme means RADIUS over UDP.
+		// so is a RADIUS server, where no scheme means RADIUS over UDP. A
+		// bare RADIUS host is that server's authentication, accounting and
+		// dynamic authorization ports, which the radius operations default to.
 		if k == "server" {
 			if o, _ := spireOrigin(str(v)); o != "" {
 				allowed[o] = true
@@ -542,6 +544,11 @@ func guardStoredSecrets(op *Op, args, raw, prof M, stored map[string]string, cli
 			if s := strings.TrimSpace(str(v)); s != "" && !strings.Contains(s, "://") {
 				if o := targetOrigin("radius://" + s); o != "" {
 					allowed[o] = true
+				}
+				if u, err := url.Parse("radius://" + s); err == nil && u.Hostname() != "" && u.Port() == "" {
+					for _, port := range []string{"1813", "3799"} {
+						allowed["radius://"+strings.ToLower(u.Hostname())+":"+port] = true
+					}
 				}
 			}
 		}

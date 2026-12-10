@@ -33,7 +33,12 @@ type radiusServer struct {
 	radsec bool
 }
 
-func parseRadiusServer(s string) (radiusServer, error) {
+func parseRadiusServer(s string) (radiusServer, error) { return parseRadiusServerPort(s, "1812") }
+
+// parseRadiusServerPort parses a server whose UDP port defaults to udpPort:
+// 1812 for authentication, 1813 for accounting, 3799 for dynamic
+// authorization. RadSec carries them all on 2083.
+func parseRadiusServerPort(s, udpPort string) (radiusServer, error) {
 	s = strings.TrimSpace(s)
 	if !strings.Contains(s, "://") {
 		s = "radius://" + s
@@ -52,7 +57,7 @@ func parseRadiusServer(s string) (radiusServer, error) {
 	}
 	port := u.Port()
 	if port == "" {
-		port = map[bool]string{false: "1812", true: "2083"}[rs.radsec]
+		port = map[bool]string{false: udpPort, true: "2083"}[rs.radsec]
 	}
 	rs.addr = net.JoinHostPort(u.Hostname(), port)
 	return rs, nil
@@ -242,6 +247,8 @@ func responseChecks(cs *Checks, resp []byte, req *radPacket, secret []byte, srv 
 			false: "it is not first; the BlastRADIUS mitigations ask servers to put it first so that clients can check it before anything else"}[first], blastRADIUS)
 	case srv.radsec:
 		cs.add("response Message-Authenticator", "info", "absent; over RadSec TLS protects the response", blastRADIUS)
+	case signedRequest(req.Code):
+		cs.add("response Message-Authenticator", "info", "absent; the response authenticator protects it, and BlastRADIUS concerns Access-Requests", blastRADIUS)
 	default:
 		cs.add("response Message-Authenticator", "fail", "absent: an attacker on the path can forge an Access-Accept from a Reject by an MD5 collision. Update the server (e.g. FreeRADIUS 3.2.5 or later) so it signs every response", blastRADIUS)
 	}
@@ -294,8 +301,9 @@ func requestBase(c *Ctx, code byte, withMA bool) (*radPacket, error) {
 var radOwnAttrs = map[byte]bool{attrUserName: true, attrUserPassword: true, attrCHAPPassword: true, attrState: true,
 	attrCHAPChallenge: true, attrEAPMessage: true, attrMessageAuthenticator: true, attrProxyState: true}
 
-// addAttributes adds the attributes a person passed by name.
-func addAttributes(c *Ctx, p *radPacket) error {
+// addAttributes adds the attributes a person passed by name; own are more
+// attributes the operation sets from its parameters.
+func addAttributes(c *Ctx, p *radPacket, own ...byte) error {
 	if !c.Has("attributes") {
 		return nil
 	}
@@ -314,7 +322,7 @@ func addAttributes(c *Ctx, p *radPacket) error {
 		if !ok {
 			return fmt.Errorf("attributes: unknown attribute %q", name)
 		}
-		if vendor == 0 && radOwnAttrs[t] {
+		if vendor == 0 && (radOwnAttrs[t] || bytes.IndexByte(own, t) >= 0) {
 			return fmt.Errorf("attributes: %s is set by idpdbg itself (use the parameters)", name)
 		}
 		vals, isList := v.([]any)
@@ -606,8 +614,13 @@ func runRadiusDecode(c *Ctx) (M, error) {
 		cs.add("authenticators", "info", "pass shared_secret to verify them", radiusRef+" §3")
 		return out, nil
 	}
-	isResponse := p.Code == radAccessAccept || p.Code == radAccessReject || p.Code == radAccessChallenge || p.Code == radAccountingResponse
+	isResponse := p.Code == radAccessAccept || p.Code == radAccessReject || p.Code == radAccessChallenge || p.Code == radAccountingResponse ||
+		signedResponse(p.Code)
 	var reqAuth []byte
+	if signedRequest(p.Code) {
+		reqAuth = make([]byte, 16) // Message-Authenticator is computed with a zero authenticator
+		cs.ok(verifyRequestAuthenticator(b[:n], secret), "request authenticator", "MD5 over the request and the shared secret; a mismatch means a different shared secret or an altered packet", map[bool]string{true: acctRef + " §3", false: dynRef + " §2.3"}[p.Code == radAccountingRequest])
+	}
 	if isResponse {
 		ra := strings.TrimPrefix(c.Str("request_authenticator"), "0x")
 		if ra == "" {
@@ -620,7 +633,7 @@ func runRadiusDecode(c *Ctx) (M, error) {
 	}
 	if present, valid := verifyMessageAuthenticator(b[:n], secret, reqAuth); present && (!isResponse || reqAuth != nil) {
 		cs.ok(valid, "Message-Authenticator", "a mismatch means a different shared secret or an altered packet", radiusMARef)
-	} else if !present && (p.Code == radAccessRequest || isResponse) {
+	} else if !present && (p.Code == radAccessRequest || isResponse && !signedResponse(p.Code)) {
 		cs.add("Message-Authenticator", "warn", "absent", blastRADIUS)
 	}
 	if hidden := p.get(attrUserPassword); hidden != nil && p.Code == radAccessRequest {
