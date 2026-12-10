@@ -33,6 +33,13 @@ as the release notes, and refuses a tag without one.
   codes and the inner result are reported. Tested against FreeRADIUS
   3.2 in CI, which runs TEAP over TLS 1.2 only.
 
+### Security
+- Built with Go 1.27.5 and golang.org/x/net v0.64.0, which fix
+  vulnerabilities in net/http's HTTP/2 server, encoding/json and
+  mime/multipart (GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049,
+  GO-2026-7051, GO-2026-7052). idpdbg's local callback servers (OIDC and
+  SAML sign-in, logout, SSF) reach the affected code.
+
 ## [0.62.0] - 2026-12-10
 
 ### Added

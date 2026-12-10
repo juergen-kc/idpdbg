@@ -1,6 +1,6 @@
 module github.com/juergen-kc/idpdbg
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/beevik/etree v1.8.1
@@ -15,8 +15,8 @@ require (
 	github.com/russellhaering/goxmldsig v1.6.1
 	github.com/spiffe/go-spiffe/v2 v2.10.0
 	github.com/spiffe/spire-api-sdk v1.16.0
-	golang.org/x/crypto v0.59.0
-	golang.org/x/net v0.63.0
+	golang.org/x/crypto v0.60.0
+	golang.org/x/net v0.64.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/term v0.48.0
 	google.golang.org/grpc v1.85.0
