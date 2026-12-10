@@ -14,6 +14,17 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Fixed
+- The lifetime check on TLS server certificates in `pki decode`,
+  `pki verify` and `tls probe` follows the
+  CA/Browser Forum's schedule (Baseline Requirements §6.3.2, ballot
+  SC-081) instead of a fixed 398 days: at most 200 days for certificates
+  issued from 2026-03-15, 100 days from 2027-03-15 and 47 days from
+  2029-03-15, chosen by the certificate's notBefore. Days are counted as
+  the Baseline Requirements count them, notBefore through notAfter
+  inclusive. A certificate that was within the limit when it was issued,
+  but longer than a renewal issued today may be, gets an info check.
+
 ## [0.63.0] - 2026-12-10
 
 ### Added

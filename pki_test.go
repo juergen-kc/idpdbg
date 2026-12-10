@@ -218,3 +218,54 @@ func TestCertChecksSANOnlyForTLSServers(t *testing.T) {
 		t.Error("a client certificate without a SAN failed")
 	}
 }
+
+func TestBRLifetime(t *testing.T) {
+	day := 24 * time.Hour
+	at := func(s string) time.Time { v, _ := time.Parse("2006-01-02", s); return v }
+	for _, c := range []struct {
+		date string
+		want int
+	}{{"2025-06-01", 398}, {"2026-03-14", 398}, {"2026-03-15", 200}, {"2027-03-14", 200}, {"2027-03-15", 100}, {"2029-03-15", 47}, {"2040-01-01", 47}} {
+		if got := brValidityLimit(at(c.date)); got != c.want {
+			t.Errorf("%s: %d days, want %d", c.date, got, c.want)
+		}
+	}
+	// notBefore through notAfter inclusive: 90 days less a second is 90
+	// days; exactly 90 days apart is 91 (BR §6.3.2).
+	nb := at("2026-06-01")
+	for d, want := range map[time.Duration]int{90*day - time.Second: 90, 90 * day: 91, 200*day - time.Second: 200} {
+		if got := brValidityDays(&x509.Certificate{NotBefore: nb, NotAfter: nb.Add(d)}); got != want {
+			t.Errorf("%v: %d days, want %d", d, got, want)
+		}
+	}
+	now := at("2026-12-10")
+	check := func(issued string, d time.Duration) *Check {
+		var cs Checks
+		nb := at(issued)
+		lifetimeChecks(&cs, &x509.Certificate{NotBefore: nb, NotAfter: nb.Add(d - time.Second)}, "leaf", now)
+		for i := range cs {
+			return &cs[i]
+		}
+		return nil
+	}
+	for _, c := range []struct {
+		issued string
+		days   int
+		status string
+		detail string
+	}{
+		{"2025-12-01", 398, "info", "at most 200"}, // allowed then, not for a renewal today
+		{"2025-12-01", 399, "warn", "at most 398"},
+		{"2026-06-01", 365, "warn", "at most 200"}, // a one-year certificate after 2026-03-15
+		{"2026-06-01", 200, "", ""},
+		{"2026-06-01", 90, "", ""},
+	} {
+		got := check(c.issued, time.Duration(c.days)*day)
+		switch {
+		case c.status == "" && got != nil:
+			t.Errorf("%s, %d days: unexpected %+v", c.issued, c.days, got)
+		case c.status != "" && (got == nil || got.Status != c.status || !strings.Contains(got.Detail, c.detail)):
+			t.Errorf("%s, %d days: got %+v, want %s with %q", c.issued, c.days, got, c.status, c.detail)
+		}
+	}
+}

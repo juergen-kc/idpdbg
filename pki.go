@@ -215,14 +215,62 @@ func certChecks(cs *Checks, c *x509.Certificate, role string) {
 		if c.BasicConstraintsValid && c.IsCA {
 			cs.add(who+": not a CA", "warn", "an end-entity certificate with CA:TRUE", "RFC 5280 §4.2.1.9")
 		}
-		if contains(stringsOf(c.ExtKeyUsage), "serverAuth") && c.NotAfter.Sub(c.NotBefore) > 398*24*time.Hour {
-			cs.add(who+": lifetime", "warn", fmt.Sprintf("%d days; publicly trusted TLS certificates may not exceed 398", int(c.NotAfter.Sub(c.NotBefore).Hours()/24)), "CA/B Forum BR §6.3.2")
+		if contains(stringsOf(c.ExtKeyUsage), "serverAuth") {
+			lifetimeChecks(cs, c, who, time.Now())
 		}
 	} else {
 		cs.ok(c.BasicConstraintsValid && c.IsCA, who+": basicConstraints CA:TRUE", "", "RFC 5280 §4.2.1.9")
 		if c.KeyUsage != 0 {
 			cs.ok(c.KeyUsage&x509.KeyUsageCertSign != 0, who+": keyUsage includes keyCertSign", "", "RFC 5280 §4.2.1.3")
 		}
+	}
+}
+
+// brValidityLimits is the CA/Browser Forum's maximum validity of a TLS
+// server certificate by the date it is issued (Baseline Requirements
+// §6.3.2, ballot SC-081).
+var brValidityLimits = []struct {
+	from time.Time
+	days int
+}{
+	{time.Date(2029, 3, 15, 0, 0, 0, 0, time.UTC), 47},
+	{time.Date(2027, 3, 15, 0, 0, 0, 0, time.UTC), 100},
+	{time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC), 200},
+	{time.Time{}, 398},
+}
+
+// brValidityLimit is the longest validity, in days, of a TLS server
+// certificate issued at t.
+func brValidityLimit(t time.Time) int {
+	for _, l := range brValidityLimits {
+		if !t.Before(l.from) {
+			return l.days
+		}
+	}
+	return 398
+}
+
+// brValidityDays counts a certificate's validity as the Baseline
+// Requirements do: notBefore through notAfter inclusive (RFC 5280
+// §4.1.2.5), in days of 86,400 seconds, any remainder counting as another
+// day.
+func brValidityDays(c *x509.Certificate) int {
+	d := c.NotAfter.Sub(c.NotBefore) + time.Second
+	return int((d + 24*time.Hour - 1) / (24 * time.Hour))
+}
+
+// lifetimeChecks judges a TLS server certificate's validity against the
+// limit in force when it was issued (notBefore is within 48 hours of
+// signing, BR §7.1.2.7), and says when a renewal today could not be as long.
+func lifetimeChecks(cs *Checks, c *x509.Certificate, who string, now time.Time) {
+	days, limit := brValidityDays(c), brValidityLimit(c.NotBefore)
+	issued := c.NotBefore.UTC().Format("2006-01-02")
+	if days > limit {
+		cs.add(who+": lifetime", "warn", fmt.Sprintf("%d days; publicly trusted TLS certificates issued on %s may be valid for at most %d (a private CA is not bound by this)", days, issued, limit), "CA/B Forum BR §6.3.2")
+		return
+	}
+	if next := brValidityLimit(now); days > next && now.After(c.NotBefore) {
+		cs.add(who+": lifetime", "info", fmt.Sprintf("%d days, within the %d allowed when it was issued (%s); a publicly trusted renewal issued today may be valid for at most %d", days, limit, issued, next), "CA/B Forum BR §6.3.2")
 	}
 }
 
