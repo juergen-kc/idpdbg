@@ -65,6 +65,7 @@ type mockRadius struct {
 	tcp          net.Listener
 	mu           sync.Mutex
 	seen         []*radPacket
+	eap          *mockEAP // answers requests with EAP-Message
 }
 
 func (m *mockRadius) setSecret(s string) {
@@ -152,7 +153,7 @@ func (m *mockRadius) handle(pkt []byte) []byte {
 	}
 	m.mu.Lock()
 	m.seen = append(m.seen, req)
-	secret, legacy, late := m.secret, m.legacy, m.late
+	secret, legacy, late, eap := m.secret, m.legacy, m.late, m.eap
 	m.mu.Unlock()
 	present, valid := verifyMessageAuthenticator(pkt, secret, nil)
 	if present && !valid {
@@ -165,6 +166,8 @@ func (m *mockRadius) handle(pkt []byte) []byte {
 	var attrs []radAttr
 	user := string(req.get(attrUserName))
 	switch {
+	case eap != nil && eapMessage(req) != nil:
+		code, attrs = eap.handle(req, secret)
 	case req.Code == radStatusServer:
 		code = radAccessAccept
 	case req.get(attrUserPassword) != nil:

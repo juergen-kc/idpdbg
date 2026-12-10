@@ -29,6 +29,35 @@ MCP tool: `radius_access`. Has side effects (not read-only).
 
 Plus the [common parameters](README.md#common-parameters).
 
+## radius eap
+
+Authenticate over RADIUS with EAP as a Wi-Fi or VPN client would (802.1X supplicant): EAP-TLS with a client certificate, PEAP with MS-CHAPv2, or EAP-TTLS with PAP or MS-CHAPv2. Checks the server's certificate as a supplicant does, before any credential is sent, the TLS version, the inner result, and that the MPPE keys the server gives the access point match the MSK derived from the TLS session.
+
+MCP tool: `radius_eap`. Has side effects (not read-only).
+
+| Parameter | Type | Description |
+|---|---|---|
+| `--server` | string | radius://host[:port] (UDP, default port 1812) or radsec://host[:port] (RADIUS over TLS, RFC 6614, default port 2083). **Required.** |
+| `--shared-secret` | string | The RADIUS shared secret (env IDPDBG_SHARED_SECRET or a profile); for radsec default "radsec". Secret: falls back to `IDPDBG_SHARED_SECRET`, redacted in traces. |
+| `--method` | string | EAP method. Default `peap`. One of `tls`, `peap`, `ttls`. |
+| `--username` | string | The user name (the inner identity for peap and ttls). **Required.** |
+| `--password` | string | Password for peap and ttls (env IDPDBG_PASSWORD or a profile). Secret: falls back to `IDPDBG_PASSWORD`, redacted in traces. |
+| `--inner` | string | Inner method: mschapv2 for peap; pap (default) or mschapv2 for ttls. One of `mschapv2`, `pap`. |
+| `--anonymous-identity` | string | Outer identity; default "anonymous" with the user's realm for peap and ttls, the user name for tls. |
+| `--server-name` | string | Name the server's certificate must carry (Windows' "Connect to these servers", Android's domain). |
+| `--eap-cert` | string | Client certificate for EAP-TLS (PEM inline or a path). May be a file path (CLI or profile only). |
+| `--eap-key` | string | Its private key. May be a file path (CLI or profile only). |
+| `--tls-version` | string | Only this TLS version (default: 1.2 or 1.3). One of `1.2`, `1.3`. |
+| `--fragment-size` | int | Largest TLS fragment per EAP packet. Default `1024`. |
+| `--attributes` | json | More attributes by name, e.g. {"Called-Station-Id":"00-11-22-33-44-55:corp","NAS-Port-Type":"Wireless-802.11"}. |
+| `--nas-identifier` | string | NAS-Identifier to send. Default `idpdbg`. |
+| `--nas-ip-address` | string | NAS-IP-Address to send. |
+| `--mtls-cert` | string | Client certificate for RadSec (PEM inline or a path). May be a file path (CLI or profile only). |
+| `--mtls-key` | string | Its private key. May be a file path (CLI or profile only). |
+| `--retries` | int | Retransmissions over UDP, 3 seconds apart. Default `2`. |
+
+Plus the [common parameters](README.md#common-parameters).
+
 ## radius status
 
 Ask a RADIUS server whether it is up with Status-Server (RFC 5997), over UDP or RadSec, checking the shared secret through the response's authenticators.

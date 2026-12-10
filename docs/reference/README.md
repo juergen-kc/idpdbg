@@ -25,7 +25,7 @@ Every operation runs as `idpdbg <group> <operation> [--param value ...]` and as 
 | [webauthn](webauthn.md) — WebAuthn and passkeys | [`decode`](webauthn.md#webauthn-decode), [`register`](webauthn.md#webauthn-register), [`login`](webauthn.md#webauthn-login) |
 | [fido](fido.md) — FIDO security keys | [`credentials`](fido.md#fido-credentials), [`credential_delete`](fido.md#fido-credential_delete), [`devices`](fido.md#fido-devices), [`info`](fido.md#fido-info), [`metadata`](fido.md#fido-metadata) |
 | [card](card.md) — Smart cards, PIV and OpenPGP tokens | [`read`](card.md#card-read), [`apdu`](card.md#card-apdu), [`piv`](card.md#card-piv), [`openpgp`](card.md#card-openpgp), [`openpgp_sign`](card.md#card-openpgp_sign), [`openpgp_decrypt`](card.md#card-openpgp_decrypt), [`piv_generate`](card.md#card-piv_generate), [`piv_import`](card.md#card-piv_import) |
-| [radius](radius.md) — RADIUS | [`access`](radius.md#radius-access), [`status`](radius.md#radius-status), [`decode`](radius.md#radius-decode) |
+| [radius](radius.md) — RADIUS | [`access`](radius.md#radius-access), [`eap`](radius.md#radius-eap), [`status`](radius.md#radius-status), [`decode`](radius.md#radius-decode) |
 | [oath](oath.md) — OATH one-time passwords | [`code`](oath.md#oath-code) |
 | [yubico](yubico.md) — Yubico OTP | [`otp`](yubico.md#yubico-otp) |
 | [spiffe](spiffe.md) — SPIFFE workload identity | [`id`](spiffe.md#spiffe-id), [`svid`](spiffe.md#spiffe-svid), [`bundle`](spiffe.md#spiffe-bundle), [`fetch`](spiffe.md#spiffe-fetch) |
@@ -136,6 +136,7 @@ They destroy nothing, but are not read-only either: they end a session, use up a
 - [`saml resolve_artifact`](saml.md#saml-resolve_artifact) (`saml_resolve_artifact`)
 - [`saml idp_logout`](saml.md#saml-idp_logout) (`saml_idp_logout`)
 - [`radius access`](radius.md#radius-access) (`radius_access`)
+- [`radius eap`](radius.md#radius-eap) (`radius_eap`)
 - [`ssf transmit`](ssf.md#ssf-transmit) (`ssf_transmit`)
 - [`gnap grant`](gnap.md#gnap-grant) (`gnap_grant`)
 

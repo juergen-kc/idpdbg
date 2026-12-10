@@ -14,6 +14,20 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Added
+- `radius eap` authenticates over RADIUS with EAP as a Wi-Fi or VPN client
+  (802.1X supplicant) would: EAP-TLS with a client certificate, PEAP with
+  MS-CHAPv2, or EAP-TTLS with PAP or MS-CHAPv2, over TLS 1.2 or 1.3, over
+  UDP or RadSec. It asks for its method with a Nak when the server proposes
+  another, fragments and reassembles TLS in both directions, and checks the
+  server's certificate against `ca_cert` and `server_name` before any
+  credential leaves. Checks cover the TLS version, the TLS 1.3 commitment
+  message (RFC 9190), MS-CHAPv2's authenticator response, TLS alerts, an
+  outer identity that gives away the user name, and whether the
+  MS-MPPE-Recv-Key and -Send-Key the access point receives equal the MSK
+  derived from the TLS session. The output lists every round trip. Tested
+  against FreeRADIUS 3.2.11 in CI.
+
 ## [0.59.0] - 2026-12-09
 
 ### Added

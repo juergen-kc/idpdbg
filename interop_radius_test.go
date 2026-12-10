@@ -95,3 +95,58 @@ func TestRADIUSInterop(t *testing.T) {
 		}
 	})
 }
+
+func TestRADIUSEAPInterop(t *testing.T) {
+	ca, cert, key := radiusFile(t, "ca.pem"), radiusFile(t, "client.pem"), radiusFile(t, "client.key")
+	base := func(extra M) M {
+		return merge(M{"server": radiusUDP, "shared_secret": "testing123", "username": "alice", "password": "wonderland",
+			"ca_cert": ca, "server_name": "localhost", "timeout": 5}, extra)
+	}
+	for _, v := range []string{"1.2", "1.3"} {
+		for _, c := range []M{{"method": "tls"}, {"method": "peap"}, {"method": "ttls", "inner": "pap"}, {"method": "ttls", "inner": "mschapv2"}} {
+			name := fmt.Sprint(c["method"], " TLS ", v)
+			if c["inner"] != nil {
+				name = fmt.Sprint(c["method"], "-", c["inner"], " TLS ", v)
+			}
+			t.Run(name, func(t *testing.T) {
+				args := base(merge(c, M{"tls_version": v}))
+				if c["method"] == "tls" {
+					args = merge(args, M{"eap_cert": cert, "eap_key": key})
+					delete(args, "password")
+				}
+				res := run(t, "radius.eap", args, nil)
+				noFailures(t, res)
+				for _, n := range []string{"access", "MPPE keys match the MSK", "server certificate chains", "server certificate name", "TLS handshake"} {
+					wantStatus(t, res, n, "pass")
+				}
+				// FreeRADIUS proposes MD5 first (default_eap_type).
+				wantStatus(t, res, "EAP method negotiation", "info")
+				if c["inner"] == "mschapv2" || c["method"] == "peap" {
+					wantStatus(t, res, "MS-CHAPv2 authenticator response", "pass")
+				}
+				if c["method"] == "tls" && v == "1.3" {
+					wantStatus(t, res, "TLS 1.3 commitment message", "pass")
+				}
+			})
+		}
+	}
+	t.Run("wrong password", func(t *testing.T) {
+		for _, m := range []string{"peap", "ttls"} {
+			wantStatus(t, run(t, "radius.eap", base(M{"method": m, "password": "nope"}), nil), "access", "fail")
+		}
+	})
+	t.Run("server name mismatch", func(t *testing.T) {
+		res := run(t, "radius.eap", base(M{"server_name": "radius.example"}), nil)
+		wantStatus(t, res, "server certificate name", "fail")
+		if strings.Contains(fmt.Sprint(res["exchange"]), "inner") {
+			t.Error("credentials sent to a server whose name did not match")
+		}
+	})
+	t.Run("RadSec with small fragments", func(t *testing.T) {
+		args := base(M{"server": radiusRadSec, "mtls_cert": cert, "mtls_key": key, "fragment_size": 200})
+		delete(args, "shared_secret") // RadSec's "radsec"
+		res := run(t, "radius.eap", args, nil)
+		noFailures(t, res)
+		wantStatus(t, res, "MPPE keys match the MSK", "pass")
+	})
+}

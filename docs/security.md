@@ -127,8 +127,15 @@ explicitly is always used as given.
   only goes to the profile's `server` (a bare host there means RADIUS over
   UDP on port 1812) or one in IDPDBG_ALLOWED_HOSTS. The address is checked
   where idpdbg dials it, so a bare host or another port in an MCP call is
-  refused too. `radius.access` is marked as changing data: a sign-in
-  attempt can lock an account or start an MFA push.
+  refused too. `radius.access` and `radius.eap` are marked as changing
+  data: a sign-in attempt can lock an account or start an MFA push.
+- `radius.eap` checks the EAP server's certificate as a supplicant
+  should: against `ca_cert` alone when it is given (without it, against
+  the system's public CAs, with a warning) and, with `server_name`, its
+  name. If either fails it stops before the inner
+  password or MS-CHAPv2 response is sent, so it can't be used to hand
+  credentials to an impostor server. An EAP-TLS key (`eap_key`) from a
+  profile is held to the profile's servers like the other private keys.
 - Over MCP an OpenPGP card is never a signing or decryption oracle:
   `card.openpgp_sign` and `card.openpgp_decrypt` refuse a caller's message
   or ciphertext and only use idpdbg's own test values, and the test

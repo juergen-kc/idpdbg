@@ -156,6 +156,20 @@ PKINIT, although RFC 8062 says it should with Diffie-Hellman too.
   has the BlastRADIUS fixes: it puts Message-Authenticator first in every
   response and drops idpdbg's probe without one. Access-Challenge, and a
   server without those fixes, are tested against a mock server.
+
+  EAP against the same server, over TLS 1.2 and 1.3: EAP-TLS with a client
+  certificate, PEAP with MS-CHAPv2, and EAP-TTLS with PAP and with
+  MS-CHAPv2, each after a Nak to FreeRADIUS's default of MD5, with the
+  server certificate checked against the CA and name, and the MS-MPPE keys
+  in the Access-Accept equal to the MSK idpdbg derives from the TLS session
+  (RFC 5216, RFC 5281, RFC 9190 and RFC 9427). Wrong passwords are
+  rejected; a server name that does not match stops the exchange before
+  the inner credentials; and PEAP runs over RadSec with 200-byte fragments.
+  FreeRADIUS sends PEAP's inner Identity request with an EAP header but
+  wants the answer without one, as Windows sends it. A mock EAP server
+  (Go's TLS server behind the mock RADIUS server) covers the same methods
+  on every platform, plus a client certificate from another CA, an
+  untrusted server certificate, and MPPE keys that differ from the MSK.
 - SSFgo 0.4.2's conformance transmitter, an independent SSF 1.0 and CAEP
   implementation, in CI on every push (`interop_ssf_test.go`, set up by
   `scripts/ssf.sh`, pinned in `testdata/ssf`). It covers discovery of an

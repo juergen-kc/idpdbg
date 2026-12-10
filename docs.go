@@ -34,7 +34,7 @@ var groups = []struct {
 	{"webauthn", "WebAuthn and passkeys", nil},
 	{"fido", "FIDO security keys", nil},
 	{"card", "Smart cards, PIV and OpenPGP tokens", []string{"read", "apdu", "piv", "openpgp"}},
-	{"radius", "RADIUS", []string{"access", "status", "decode"}},
+	{"radius", "RADIUS", []string{"access", "eap", "status", "decode"}},
 	{"oath", "OATH one-time passwords", nil},
 	{"yubico", "Yubico OTP", nil},
 	{"spiffe", "SPIFFE workload identity", nil},

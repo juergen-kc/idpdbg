@@ -464,7 +464,7 @@ func runRadiusAccess(c *Ctx) (M, error) {
 			d += ": " + msg
 		}
 		if p.get(attrEAPMessage) != nil {
-			d += " (an EAP exchange, which idpdbg does not continue yet)"
+			d += " (an EAP exchange: use radius eap)"
 		} else {
 			d += "; answer it by running again with state and the response (e.g. a one-time code) as password"
 		}
@@ -649,6 +649,25 @@ func init() {
 				{Name: "probe_blastradius", Type: "bool", Desc: "Also send a request without Message-Authenticator, for a made-up user, to see whether the server drops it"}},
 				nas...),
 			Run: runRadiusAccess,
+		},
+		&Op{
+			Name:        "radius.eap",
+			Summary:     "Authenticate over RADIUS with EAP as a Wi-Fi or VPN client would (802.1X supplicant): EAP-TLS with a client certificate, PEAP with MS-CHAPv2, or EAP-TTLS with PAP or MS-CHAPv2. Checks the server's certificate as a supplicant does, before any credential is sent, the TLS version, the inner result, and that the MPPE keys the server gives the access point match the MSK derived from the TLS session.",
+			SideEffects: true, // a sign-in attempt
+			Params: append([]Param{server, secret,
+				{Name: "method", Type: "string", Enum: []string{"tls", "peap", "ttls"}, Default: "peap", Desc: "EAP method"},
+				{Name: "username", Type: "string", Required: true, Desc: "The user name (the inner identity for peap and ttls)"},
+				{Name: "password", Type: "string", Secret: true, Desc: "Password for peap and ttls (env IDPDBG_PASSWORD or a profile)"},
+				{Name: "inner", Type: "string", Enum: []string{"mschapv2", "pap"}, Desc: "Inner method: mschapv2 for peap; pap (default) or mschapv2 for ttls"},
+				{Name: "anonymous_identity", Type: "string", Desc: "Outer identity; default \"anonymous\" with the user's realm for peap and ttls, the user name for tls"},
+				{Name: "server_name", Type: "string", Desc: "Name the server's certificate must carry (Windows' \"Connect to these servers\", Android's domain)"},
+				{Name: "eap_cert", Type: "string", Path: true, Desc: "Client certificate for EAP-TLS (PEM inline or a path)"},
+				{Name: "eap_key", Type: "string", Path: true, Desc: "Its private key"},
+				{Name: "tls_version", Type: "string", Enum: []string{"1.2", "1.3"}, Desc: "Only this TLS version (default: 1.2 or 1.3)"},
+				{Name: "fragment_size", Type: "int", Default: 1024, Desc: "Largest TLS fragment per EAP packet"},
+				{Name: "attributes", Type: "json", Desc: `More attributes by name, e.g. {"Called-Station-Id":"00-11-22-33-44-55:corp","NAS-Port-Type":"Wireless-802.11"}`}},
+				nas...),
+			Run: runRadiusEAP,
 		},
 		&Op{
 			Name:    "radius.status",
