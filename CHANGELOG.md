@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.63.0] - 2026-12-10
+
 ### Added
 - `radius eap --method teap`: TEAP (RFC 9930, which revises RFC 7170) as
   an 802.1X supplicant, with inner EAP-MSCHAPv2 (the default) or
@@ -1382,7 +1384,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.62.0...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.63.0...HEAD
+[0.63.0]: https://github.com/juergen-kc/idpdbg/compare/v0.62.0...v0.63.0
 [0.62.0]: https://github.com/juergen-kc/idpdbg/compare/v0.61.0...v0.62.0
 [0.61.0]: https://github.com/juergen-kc/idpdbg/compare/v0.60.0...v0.61.0
 [0.60.0]: https://github.com/juergen-kc/idpdbg/compare/v0.59.0...v0.60.0
