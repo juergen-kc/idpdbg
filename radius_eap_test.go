@@ -2,12 +2,15 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -413,4 +416,63 @@ func TestEAPCodec(t *testing.T) {
 	if k, err := mppeKey(mppeEncrypt(key, secret, auth, []byte{0x80, 1}), secret, auth); err != nil || !bytes.Equal(k, key) {
 		t.Errorf("MPPE round trip: %x, %v", k, err)
 	}
+}
+
+// A stored password only goes to an EAP server whose certificate name is
+// checked, and an MCP caller cannot pick the realm or the name.
+func TestRadiusEAPStoredCredential(t *testing.T) {
+	pki := run(t, "pki.ca", M{"levels": 1, "dns_names": "localhost", "usage": "both"}, nil)
+	cert, key, ca := str(pki["leaf"].(M)["chain_pem"]), str(pki["leaf"].(M)["key_pem"]), str(pki["root"].(M)["cert_pem"])
+	pair, _ := tls.X509KeyPair([]byte(cert), []byte(key))
+	m := newMockRadius(t, "testing123", false)
+	e := &mockEAP{cert: pair, frag: 1000, sessions: map[string]*eapSrv{}, closed: make(chan struct{})}
+	t.Cleanup(func() { close(e.closed) })
+	m.mu.Lock()
+	m.eap = e
+	m.mu.Unlock()
+	dir := filepath.ToSlash(t.TempDir())
+	if err := os.WriteFile(dir+"/ca.pem", []byte(ca), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("IDPDBG_CONFIG", dir+"/config.json")
+	t.Setenv("IDPDBG_ALLOWED_HOSTS", "")
+	t.Setenv("IDPDBG_PASSWORD", "")
+	t.Setenv("IDPDBG_SHARED_SECRET", "")
+	write := func(extra string) {
+		cfg := `{"profiles":{"wifi":{"server":"` + m.url() + `","shared_secret":"testing123","username":"alice","password":"wonderland","ca_cert":"` + dir + `/ca.pem"` + extra + `}}}`
+		if err := os.WriteFile(dir+"/config.json", []byte(cfg), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`,"server_name":"localhost"`)
+	res, err := runOp(context.Background(), findOp("radius.eap"), M{"profile": "wifi", "timeout": 2, "retries": 0}, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noFailures(t, res)
+	for _, n := range []string{"username", "anonymous_identity", "server_name"} {
+		_, err := runOp(context.Background(), findOp("radius.eap"), M{"profile": "wifi", n: "x@evil.example"}, false, nil)
+		if err == nil || !strings.Contains(err.Error(), "caller-supplied "+n) {
+			t.Errorf("%s from the caller: %v", n, err)
+		}
+	}
+	if _, err := runOp(context.Background(), findOp("radius.access"), M{"profile": "wifi", "username": "alice@evil.example"}, false, nil); err == nil {
+		t.Error("radius.access: a caller's realm with the stored password")
+	}
+	// Without server_name in the profile the password stays home.
+	write("")
+	res, err = runOp(context.Background(), findOp("radius.eap"), M{"profile": "wifi", "timeout": 2, "retries": 0}, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantStatus(t, res, "server certificate name", "fail")
+	if strings.Contains(fmt.Sprint(res["exchange"]), "inner") || checkOf(res, "access") != nil {
+		t.Errorf("the stored password went out: %v", res["exchange"])
+	}
+	// A password passed in the call is the caller's to send.
+	res, err = runOp(context.Background(), findOp("radius.eap"), M{"server": m.url(), "shared_secret": "testing123", "username": "alice", "password": "wonderland", "ca_cert": ca, "timeout": 2, "retries": 0}, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantStatus(t, res, "access", "pass")
 }

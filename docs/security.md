@@ -134,8 +134,12 @@ explicitly is always used as given.
   the system's public CAs, with a warning) and, with `server_name`, its
   name. If either fails it stops before the inner
   password or MS-CHAPv2 response is sent, so it can't be used to hand
-  credentials to an impostor server. An EAP-TLS key (`eap_key`) from a
-  profile is held to the profile's servers like the other private keys.
+  credentials to an impostor server. With a password or EAP-TLS key
+  (`eap_key`) from a profile, `server_name` must be set (in the profile),
+  and over MCP `username`, `anonymous_identity` and `server_name` must
+  come from the profile too: RADIUS proxies route by the realm in them
+  (eduroam does), so a caller's realm could otherwise send the stored
+  credential to another organisation's server.
 - Over MCP an OpenPGP card is never a signing or decryption oracle:
   `card.openpgp_sign` and `card.openpgp_decrypt` refuse a caller's message
   or ciphertext and only use idpdbg's own test values, and the test

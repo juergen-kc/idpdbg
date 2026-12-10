@@ -510,6 +510,17 @@ func guardStoredSecrets(op *Op, args, raw, prof M, stored map[string]string, cli
 		if _, explicit := raw["client_assertion_aud"]; explicit {
 			return nil, fmt.Errorf("refusing a caller-supplied client_assertion_aud while the stored credential %q is in use: set it in the profile instead", secret)
 		}
+		// RADIUS proxies route by the realm in the user name or outer
+		// identity, so a caller's realm could send a stored password to
+		// another organisation's server, and server_name decides which EAP
+		// server is trusted with it.
+		if op.group() == "radius" && (stored["password"] != "" || stored["eap_key"] != "") {
+			for _, n := range []string{"username", "anonymous_identity", "server_name"} {
+				if _, explicit := raw[n]; explicit {
+					return nil, fmt.Errorf("refusing a caller-supplied %s while the stored credential %q is in use: it decides where RADIUS proxies send the credential, or which server is trusted with it, so it can only come from the CLI or the profile", n, secret)
+				}
+			}
+		}
 		if _, explicit := raw["starttls"]; explicit && args["starttls"] != true {
 			return nil, fmt.Errorf("refusing starttls=false while the stored secret %q is in use: StartTLS can only be switched off from the CLI or in the profile", secret)
 		}

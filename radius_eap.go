@@ -508,6 +508,10 @@ func (r *eapRun) verifyServer(st tls.ConnectionState) error {
 		return err
 	}
 	name := r.c.Str("server_name")
+	if name == "" && r.storedCredential() {
+		r.cs.add("server certificate name", "fail", "not checked, and a stored credential is in use: idpdbg only sends a password or uses a key from a profile with a server whose certificate name it checks; set server_name in the profile", eapTLSRef+" §5.2")
+		return errors.New("server_name is required with a stored credential")
+	}
 	if name == "" {
 		r.cs.add("server certificate name", "warn", "not checked: without server_name (Windows' \"Connect to these servers\", Android's domain), any certificate from the CA is accepted", eapTLSRef+" §5.2")
 		return nil
@@ -517,6 +521,13 @@ func (r *eapRun) verifyServer(st tls.ConnectionState) error {
 		return err
 	}
 	return nil
+}
+
+// storedCredential reports whether the password or EAP-TLS key came from a
+// profile (or, over MCP, the environment) and is held to its servers.
+func (r *eapRun) storedCredential() bool {
+	g := r.c.guard
+	return g != nil && g.active && (!r.c.fromCall("password") || !r.c.fromCall("eap_key"))
 }
 
 func (r *eapRun) tlsConfig() (*tls.Config, error) {
