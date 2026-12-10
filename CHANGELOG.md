@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.60.0] - 2026-12-10
+
 ### Added
 - `radius eap` authenticates over RADIUS with EAP as a Wi-Fi or VPN client
   (802.1X supplicant) would: EAP-TLS with a client certificate, PEAP with
@@ -1321,7 +1323,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.59.0...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.60.0...HEAD
+[0.60.0]: https://github.com/juergen-kc/idpdbg/compare/v0.59.0...v0.60.0
 [0.59.0]: https://github.com/juergen-kc/idpdbg/compare/v0.58.0...v0.59.0
 [0.58.0]: https://github.com/juergen-kc/idpdbg/compare/v0.57.0...v0.58.0
 [0.57.0]: https://github.com/juergen-kc/idpdbg/compare/v0.56.0...v0.57.0
