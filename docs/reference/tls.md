@@ -6,7 +6,7 @@
 
 ## tls probe
 
-Connect to a TLS server (directly, or via LDAP or SMTP StartTLS) and report the negotiated version, cipher and ALPN, the certificate chain and whether it verifies for the host, OCSP stapling (the stapled response is validated; ocsp=true also queries the responder, crl=true checks the CRL), which TLS versions are accepted, and whether the server asks for a client certificate and from which CAs. Can present a client certificate for mutual TLS.
+Connect to a TLS server (directly, or via LDAP or SMTP StartTLS) and report the negotiated version, cipher and ALPN, the certificate chain and whether it verifies for the host, OCSP stapling (the stapled response is validated; ocsp=true also queries the responder, crl=true checks the CRL), which TLS versions are accepted, and whether the server asks for a client certificate and from which CAs. matrix=true lists every TLS 1.3 key exchange group and signature algorithm the server accepts. Can present a client certificate for mutual TLS.
 
 MCP tool: `tls_probe`.
 
@@ -23,5 +23,6 @@ MCP tool: `tls_probe`.
 | `--versions` | bool | Also test which TLS versions the server accepts (direct TLS only). Default `true`. |
 | `--ocsp` | bool | Also ask the leaf certificate's OCSP responder for its status (a stapled response is always checked). |
 | `--crl` | bool | Also download the leaf certificate's CRL and check it is not listed. |
+| `--matrix` | bool | Also list every TLS 1.3 key exchange group (ML-KEM and the hybrids included) and handshake signature algorithm (ML-DSA included) the server accepts, one handshake each (direct TLS only). |
 
 Plus the [common parameters](README.md#common-parameters).

@@ -81,8 +81,27 @@ func spkiKey(raw []byte) any {
 	case alg != nil:
 		return fmt.Errorf("unreadable composite key: %v", err)
 	}
-	return nil
+	var spki struct {
+		Algorithm pkix.AlgorithmIdentifier
+		Key       asn1.BitString
+	}
+	if rest, err := asn1.Unmarshal(raw, &spki); err != nil || len(rest) > 0 {
+		return nil
+	}
+	if k, ok := otherKeyOIDs[spki.Algorithm.Algorithm.String()]; ok {
+		return k
+	}
+	return otherKey{name: "unsupported key (" + spki.Algorithm.Algorithm.String() + ")"}
 }
+
+// otherKey is a key Go's x509 package does not parse, by name.
+type otherKey struct {
+	name      string
+	classical bool
+}
+
+// otherKeyOIDs are the ones idpdbg can at least name (RFC 8410).
+var otherKeyOIDs = map[string]otherKey{"1.3.101.110": {"X25519", true}, "1.3.101.111": {"X448", true}, "1.3.101.113": {"Ed448", true}}
 
 // signatureOf splits a certificate, CSR or CRL; alg is nil when it is not
 // signed with a composite algorithm.
@@ -109,6 +128,14 @@ func certSigAlg(c *x509.Certificate) string {
 	if c.SignatureAlgorithm == x509.UnknownSignatureAlgorithm {
 		if alg, _, _, _ := signatureOf(c.Raw); alg != nil {
 			return alg.rfc
+		}
+		var o signedObject
+		if _, err := asn1.Unmarshal(c.Raw, &o); err == nil {
+			if oid := o.Algorithm.Algorithm.String(); oid == "1.3.101.113" {
+				return "Ed448"
+			} else if oid != "" {
+				return "unknown (" + oid + ")"
+			}
 		}
 	}
 	return c.SignatureAlgorithm.String()

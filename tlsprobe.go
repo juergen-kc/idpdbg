@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto"
 	"crypto/tls"
 	"crypto/x509"
@@ -193,6 +194,30 @@ func runTLSProbe(c *Ctx) (M, error) {
 		out["checks"] = cs
 	}()
 
+	// The support matrix runs its own handshakes, so it works even when
+	// Go's handshake below fails (an ML-DSA chain, say).
+	matrix := func() {
+		if !c.Bool("matrix") {
+			return
+		}
+		if t.StartTLS != "none" {
+			cs.add("TLS 1.3 support matrix", "info", "not probed over StartTLS: probe the ldaps:// port, or run pqc assess with hosts", "")
+			return
+		}
+		addr := net.JoinHostPort(t.Host, t.Port)
+		m, err := runTLSMatrix(c, func(ctx context.Context) (net.Conn, error) { return (&net.Dialer{}).DialContext(ctx, "tcp", addr) },
+			sni, time.Duration(c.Int("timeout"))*time.Second)
+		if err != nil {
+			cs.add("TLS 1.3 support matrix", "warn", err.Error(), "")
+			return
+		}
+		out["tls13_support"] = m.Out
+		tlsMatrixChecks(&cs, m)
+	}
+
+	// Deferred so it runs after the connection below is closed: a server
+	// that handles one connection at a time would not answer otherwise.
+	defer matrix()
 	start := time.Now()
 	st, closeFn, herr := handshake(c, t, cfg)
 	if closeFn != nil {
@@ -212,7 +237,7 @@ func runTLSProbe(c *Ctx) (M, error) {
 	if !cs.ok(herr == nil, "handshake", detailOr(herr, "completed"), "RFC 8446 §4") {
 		if msg := herr.Error(); !req.Requested && (strings.Contains(msg, "EOF") || strings.Contains(msg, "protocol version") || strings.Contains(msg, "handshake failure")) {
 			cs.add("handshake failure cause", "info", "the server ended the handshake without saying why. Usually it only offers legacy TLS versions or cipher suites (TLS 1.0, RC4, 3DES, finite-field DHE) that this client no longer implements; cross-check with: openssl s_client -connect "+net.JoinHostPort(t.Host, t.Port)+" -tls1. "+
-				"Or its certificate chain is signed with ML-DSA: Go 1.27's TLS client (which idpdbg uses) offers ML-DSA for the handshake signature but, as a workaround for middleboxes, not in signature_algorithms_cert, and OpenSSL then refuses (golang/go#82536; Go 1.28 drops that extension). Cross-check with: openssl s_client -connect "+net.JoinHostPort(t.Host, t.Port)+" -tls1_3", "RFC 8996, RFC 8446 §4.2.3")
+				"Or its certificate chain is signed with ML-DSA: Go 1.27's TLS client (which idpdbg uses) offers ML-DSA for the handshake signature but, as a workaround for middleboxes, not in signature_algorithms_cert, and OpenSSL then refuses (golang/go#82536; Go 1.28 drops that extension). matrix=true reads such a server's certificates with idpdbg's own handshake; or cross-check with: openssl s_client -connect "+net.JoinHostPort(t.Host, t.Port)+" -tls1_3", "RFC 8996, RFC 8446 §4.2.3")
 		}
 		if len(st.PeerCertificates) == 0 {
 			return out, nil
@@ -370,7 +395,7 @@ func runTLSProbe(c *Ctx) (M, error) {
 func init() {
 	register(&Op{
 		Name:    "tls.probe",
-		Summary: "Connect to a TLS server (directly, or via LDAP or SMTP StartTLS) and report the negotiated version, cipher and ALPN, the certificate chain and whether it verifies for the host, OCSP stapling (the stapled response is validated; ocsp=true also queries the responder, crl=true checks the CRL), which TLS versions are accepted, and whether the server asks for a client certificate and from which CAs. Can present a client certificate for mutual TLS.",
+		Summary: "Connect to a TLS server (directly, or via LDAP or SMTP StartTLS) and report the negotiated version, cipher and ALPN, the certificate chain and whether it verifies for the host, OCSP stapling (the stapled response is validated; ocsp=true also queries the responder, crl=true checks the CRL), which TLS versions are accepted, and whether the server asks for a client certificate and from which CAs. matrix=true lists every TLS 1.3 key exchange group and signature algorithm the server accepts. Can present a client certificate for mutual TLS.",
 		Params: []Param{
 			{Name: "host", Type: "string", Required: true, Desc: "host, host:port, or a URL (https://, ldaps://, ldap://, smtp://)"},
 			{Name: "port", Type: "int", Desc: "Port when host has none", Default: 443},
@@ -383,6 +408,7 @@ func init() {
 			{Name: "versions", Type: "bool", Desc: "Also test which TLS versions the server accepts (direct TLS only)", Default: true},
 			{Name: "ocsp", Type: "bool", Desc: "Also ask the leaf certificate's OCSP responder for its status (a stapled response is always checked)"},
 			{Name: "crl", Type: "bool", Desc: "Also download the leaf certificate's CRL and check it is not listed"},
+			{Name: "matrix", Type: "bool", Desc: "Also list every TLS 1.3 key exchange group (ML-KEM and the hybrids included) and handshake signature algorithm (ML-DSA included) the server accepts, one handshake each (direct TLS only)"},
 		},
 		Run: runTLSProbe,
 	})

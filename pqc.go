@@ -133,6 +133,10 @@ func certQuantum(c *x509.Certificate) string {
 		return qsHybrid
 	case *rsa.PublicKey, *ecdsa.PublicKey, ed25519.PublicKey:
 		return qsClassical
+	case otherKey:
+		if k := certKey(c).(otherKey); k.classical {
+			return qsClassical
+		}
 	}
 	return qsUnknown
 }
@@ -191,6 +195,8 @@ type pqcTLSResult struct {
 	Leaf       string // the leaf's key and signature, for the summary check
 	Group      string
 	Chain      []*x509.Certificate
+	// What the TLS 1.3 support matrix found accepted (matrix=true).
+	MatrixGroups, MatrixSchemes []string
 }
 
 // pqcGroupsAll is what the first handshake offers: the hybrids first, as
@@ -225,18 +231,10 @@ func pqcHandshake(c *Ctx, ep pqcEndpoint, u *url.URL, groups []tls.CurveID) (tls
 	timeout := time.Duration(c.Int("timeout")) * time.Second
 	ctx, cancel := context.WithTimeout(c, timeout)
 	defer cancel()
-	addrs := []string{net.JoinHostPort(host, port)}
-	if !ep.caller && !c.Bool("allow_private_urls") && c.Rec != nil && c.Rec.serverNamed != nil && c.Rec.serverNamed(u) {
-		ips, err := publicIPs(ctx, host)
-		if err != nil {
-			return tls.ConnectionState{}, err
-		}
-		addrs = addrs[:0]
-		for _, ip := range ips {
-			addrs = append(addrs, net.JoinHostPort(ip.String(), port))
-		}
+	addrs, err := pqcAddrs(ctx, c, ep, u, port)
+	if err != nil {
+		return tls.ConnectionState{}, err
 	}
-	var err error
 	for _, addr := range addrs {
 		var raw net.Conn
 		if raw, err = (&net.Dialer{}).DialContext(ctx, "tcp", addr); err != nil {
@@ -251,6 +249,71 @@ func pqcHandshake(c *Ctx, ep pqcEndpoint, u *url.URL, groups []tls.CurveID) (tls
 		}
 	}
 	return tls.ConnectionState{}, err
+}
+
+// pqcAddrs is where an endpoint may be dialed: a server's endpoint only at
+// public addresses, as idpdbg's HTTP requests to it would be.
+func pqcAddrs(ctx context.Context, c *Ctx, ep pqcEndpoint, u *url.URL, port string) ([]string, error) {
+	addrs := []string{net.JoinHostPort(u.Hostname(), port)}
+	if !ep.caller && !c.Bool("allow_private_urls") && c.Rec != nil && c.Rec.serverNamed != nil && c.Rec.serverNamed(u) {
+		ips, err := publicIPs(ctx, u.Hostname())
+		if err != nil {
+			return nil, err
+		}
+		addrs = addrs[:0]
+		for _, ip := range ips {
+			addrs = append(addrs, net.JoinHostPort(ip.String(), port))
+		}
+	}
+	return addrs, nil
+}
+
+// pqcMatrix lists what the endpoint accepts in TLS 1.3 (matrix=true).
+func pqcMatrix(c *Ctx, cs *Checks, ep pqcEndpoint, u *url.URL, name string, r *pqcTLSResult) {
+	if u.Scheme == "ldap" {
+		r.Out["tls13_support_error"] = "not probed over StartTLS: pass the ldaps:// URL"
+		return
+	}
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"https": "443", "ldaps": "636"}[u.Scheme]
+	}
+	sni := ""
+	if net.ParseIP(u.Hostname()) == nil {
+		sni = u.Hostname()
+	}
+	dial := func(ctx context.Context) (net.Conn, error) {
+		addrs, err := pqcAddrs(ctx, c, ep, u, port)
+		if err != nil {
+			return nil, err
+		}
+		for _, addr := range addrs {
+			var conn net.Conn
+			if conn, err = (&net.Dialer{}).DialContext(ctx, "tcp", addr); err == nil {
+				return conn, nil
+			}
+		}
+		return nil, err
+	}
+	m, err := runTLSMatrix(c, dial, sni, time.Duration(c.Int("timeout"))*time.Second)
+	if err != nil {
+		r.Out["tls13_support_error"] = err.Error()
+		return
+	}
+	r.Out["tls13_support"] = m.Out
+	r.MatrixGroups, r.MatrixSchemes = m.Groups, m.Schemes
+	// What the matrix adds to the handshake above: an ML-DSA certificate
+	// served only to clients that ask for it, and which ML-KEM groups.
+	if len(m.PQSigs) > 0 && r.Certs != qsPQ {
+		var certs []string
+		for _, s := range m.PQSigs {
+			certs = append(certs, s+" ("+keyDescription(certKey(m.Certs[s]))+" key)")
+		}
+		cs.add(name+": ML-DSA certificate", "pass", "also signs with "+strings.Join(certs, ", ")+" for clients that offer ML-DSA", "draft-ietf-tls-mldsa")
+	}
+	if len(m.PQGroups) > 0 {
+		r.Out["post_quantum_groups"] = m.PQGroups
+	}
 }
 
 func pqcTLS(c *Ctx, cs *Checks, ep pqcEndpoint) pqcTLSResult {
@@ -286,6 +349,9 @@ func pqcTLS(c *Ctx, cs *Checks, ep pqcEndpoint) pqcTLSResult {
 		r.Err = true
 		r.Out["error"] = err.Error()
 		cs.add(name+": handshake", "warn", ep.Source+": "+err.Error(), "")
+		if c.Bool("matrix") {
+			pqcMatrix(c, cs, ep, u, name, &r)
+		}
 		return r
 	}
 	r.Out["version"] = tls.VersionName(st.Version)
@@ -334,6 +400,9 @@ func pqcTLS(c *Ctx, cs *Checks, ep pqcEndpoint) pqcTLSResult {
 	if len(st.PeerCertificates) > 0 {
 		leaf := st.PeerCertificates[0]
 		r.Leaf = keyDescription(certKey(leaf)) + " key, " + certSigAlg(leaf) + " signature"
+	}
+	if c.Bool("matrix") && st.Version >= tls.VersionTLS13 {
+		pqcMatrix(c, cs, ep, u, name, &r)
 	}
 	return r
 }
@@ -803,12 +872,13 @@ var pqcDeadlines = []M{
 func init() {
 	register(&Op{
 		Name:    "pqc.assess",
-		Summary: "Assess how ready an identity system is for post-quantum cryptography: TLS key exchange and certificates on every endpoint its metadata names, the signing and encryption algorithms it advertises, the keys in its JWKS and its SAML or WS-Federation metadata. Findings exposed today (key exchange and encryption that can be recorded now and decrypted later) are warnings; classical signatures are listed with the migration deadlines. cbom=true adds a CycloneDX cryptographic bill of materials.",
+		Summary: "Assess how ready an identity system is for post-quantum cryptography: TLS key exchange and certificates on every endpoint its metadata names, the signing and encryption algorithms it advertises, the keys in its JWKS and its SAML or WS-Federation metadata. Findings exposed today (key exchange and encryption that can be recorded now and decrypted later) are warnings; classical signatures are listed with the migration deadlines. matrix=true lists every TLS 1.3 group and signature algorithm each endpoint accepts. cbom=true adds a CycloneDX cryptographic bill of materials.",
 		Params: []Param{
 			{Name: "issuer", Type: "string", Desc: "OAuth 2.0 / OpenID Connect issuer (or its metadata URL)"},
 			{Name: "metadata", Type: "string", Path: true, Desc: "SAML or WS-Federation metadata: a URL, inline XML, or a path from the CLI or a profile"},
 			{Name: "hosts", Type: "list", Desc: "More endpoints to probe: https://, ldaps:// or ldap:// (StartTLS) URLs, or host[:port] for HTTPS"},
 			{Name: "cbom", Type: "bool", Desc: "Include a CycloneDX 1.7 cryptographic bill of materials (CBOM) of what was found"},
+			{Name: "matrix", Type: "bool", Desc: "On each TLS 1.3 endpoint, also list every key exchange group and handshake signature algorithm it accepts: about 28 handshakes per endpoint (https and ldaps)"},
 		},
 		Run: runPQCAssess,
 	})

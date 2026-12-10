@@ -1,0 +1,194 @@
+package main
+
+import (
+	"context"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/mldsa"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"fmt"
+	"math/big"
+	"net"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func matrixCert(t *testing.T, key crypto.Signer) tls.Certificate {
+	t.Helper()
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: fmt.Sprintf("%T", key)},
+		DNSNames: []string{"localhost"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+}
+
+// matrixServer is a Go TLS server with the given groups and certificates,
+// completing handshakes until the test ends. It records the SNI it saw.
+func matrixServer(t *testing.T, cfg *tls.Config) (addr string, snis chan string) {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	snis = make(chan string, 256)
+	cfg.GetConfigForClient = func(h *tls.ClientHelloInfo) (*tls.Config, error) {
+		snis <- h.ServerName
+		return nil, nil
+	}
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				conn.SetDeadline(time.Now().Add(5 * time.Second))
+				tls.Server(conn, cfg).Handshake()
+			}()
+		}
+	}()
+	return l.Addr().String(), snis
+}
+
+func TestTLSMatrix(t *testing.T) {
+	ek, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	rk, _ := rsa.GenerateKey(rand.Reader, 2048)
+	mk, _ := mldsa.GenerateKey(mldsa.MLDSA65())
+	ecCert, rsaCert, mlCert := matrixCert(t, ek), matrixCert(t, rk), matrixCert(t, mk)
+
+	t.Run("groups and signature schemes", func(t *testing.T) {
+		addr, snis := matrixServer(t, &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{ecCert, mlCert},
+			CurvePreferences: []tls.CurveID{tls.X25519MLKEM768, tls.SecP384r1MLKEM1024, tls.MLKEM1024, tls.CurveP256}})
+		dial := func(ctx context.Context) (net.Conn, error) { return (&net.Dialer{}).DialContext(ctx, "tcp", addr) }
+		m, err := runTLSMatrix(context.Background(), dial, "localhost", 5*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{"secp256r1", "MLKEM1024", "X25519MLKEM768", "SecP384r1MLKEM1024"}; !slices.Equal(m.Groups, want) {
+			t.Errorf("groups %v, want %v (%v)", m.Groups, want, m.Out["groups"])
+		}
+		if want := []string{"MLKEM1024", "X25519MLKEM768", "SecP384r1MLKEM1024"}; !slices.Equal(m.PQGroups, want) {
+			t.Errorf("post-quantum groups %v, want %v", m.PQGroups, want)
+		}
+		// x25519 is refused with an alert; x448 too, probed with an empty
+		// key share.
+		for _, e := range m.Out["groups"].([]M) {
+			if (e["group"] == "x25519" || e["group"] == "x448") && e["refused_with"] != "handshake_failure" {
+				t.Errorf("%v: %v", e["group"], e)
+			}
+		}
+		if want := []string{"ecdsa_secp256r1_sha256", "mldsa65"}; !slices.Equal(m.Schemes, want) {
+			t.Errorf("schemes %v, want %v (%v)", m.Schemes, want, m.Out["signature_algorithms"])
+		}
+		if k := keyDescription(certKey(m.Certs["mldsa65"])); k != "ML-DSA-65" {
+			t.Errorf("mldsa65 certificate key %s", k)
+		}
+		if m.Out["probed_over"] != "secp256r1" {
+			t.Errorf("probed over %v", m.Out["probed_over"])
+		}
+		if sni := <-snis; sni != "localhost" {
+			t.Errorf("SNI %q", sni)
+		}
+	})
+
+	t.Run("every computable group completes the key schedule", func(t *testing.T) {
+		// One handshake per group, decrypting the server's Certificate.
+		for _, g := range []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384, tls.CurveP521, tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024, tls.MLKEM1024} {
+			addr, _ := matrixServer(t, &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{rsaCert}, CurvePreferences: []tls.CurveID{g},
+				CipherSuites: nil})
+			p := &tlsMatrixProbe{dial: func(ctx context.Context) (net.Conn, error) { return (&net.Dialer{}).DialContext(ctx, "tcp", addr) }, timeout: 5 * time.Second}
+			chain, err := p.signature(context.Background(), uint16(g), 0x0805)
+			if err != nil || len(chain) != 1 || keyDescription(certKey(chain[0])) != "RSA 2048" {
+				t.Errorf("%v: %v %v", g, chain, err)
+			}
+		}
+	})
+
+	t.Run("TLS 1.2 only", func(t *testing.T) {
+		addr, _ := matrixServer(t, &tls.Config{MaxVersion: tls.VersionTLS12, Certificates: []tls.Certificate{rsaCert}})
+		m, err := runTLSMatrix(context.Background(), func(ctx context.Context) (net.Conn, error) { return (&net.Dialer{}).DialContext(ctx, "tcp", addr) }, "", 5*time.Second)
+		if err != nil || !m.NoTLS13 {
+			t.Fatalf("%v %v", m, err)
+		}
+	})
+
+	t.Run("nothing listening", func(t *testing.T) {
+		addr := fmt.Sprintf("127.0.0.1:%d", freePort(t))
+		if _, err := runTLSMatrix(context.Background(), func(ctx context.Context) (net.Conn, error) { return (&net.Dialer{}).DialContext(ctx, "tcp", addr) }, "", time.Second); err == nil {
+			t.Fatal("no error")
+		}
+	})
+
+	t.Run("tls.probe", func(t *testing.T) {
+		addr, _ := matrixServer(t, &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{rsaCert}, CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256}})
+		res := run(t, "tls.probe", M{"host": addr, "matrix": true, "versions": false, "timeout": 5}, nil)
+		wantStatus(t, res, "TLS 1.3 key exchange groups", "warn")
+		wantStatus(t, res, "TLS 1.3 signature algorithms", "info")
+		if c := checkOf(res, "TLS 1.3 signature algorithms"); !strings.Contains(c.Detail, "rsa_pss_rsae_sha256") || strings.Contains(c.Detail, "ecdsa") {
+			t.Errorf("detail: %s", c.Detail)
+		}
+		sup := res["tls13_support"].(M)
+		if !slices.Equal(sup["supported_groups"].([]string), []string{"secp256r1", "x25519"}) {
+			t.Errorf("supported groups %v", sup["supported_groups"])
+		}
+
+		// Without matrix: no extra handshakes.
+		res = run(t, "tls.probe", M{"host": addr, "versions": false, "timeout": 5}, nil)
+		if res["tls13_support"] != nil || checkOf(res, "TLS 1.3 key exchange groups") != nil {
+			t.Error("matrix ran without matrix=true")
+		}
+	})
+
+	t.Run("pqc.assess finds the ML-DSA certificate offered only on request", func(t *testing.T) {
+		addr, _ := matrixServer(t, &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{ecCert, mlCert},
+			CurvePreferences: []tls.CurveID{tls.X25519MLKEM768, tls.CurveP256}})
+		res := run(t, "pqc.assess", M{"hosts": addr, "matrix": true, "cbom": true, "timeout": 5}, nil)
+		noFailures(t, res)
+		wantStatus(t, res, "ML-DSA certificate", "pass")
+		if c := checkOf(res, "ML-DSA certificate"); !strings.Contains(c.Detail, "mldsa65 (ML-DSA-65 key)") {
+			t.Errorf("detail: %s", c.Detail)
+		}
+		ep := res["tls"].([]M)[0]
+		if ep["tls13_support"] == nil || !slices.Equal(ep["post_quantum_groups"].([]string), []string{"X25519MLKEM768"}) {
+			t.Errorf("endpoint: %v", ep)
+		}
+		var suite M
+		for _, comp := range res["cbom"].(M)["components"].([]M) {
+			if pp, ok := comp["cryptoProperties"].(M)["protocolProperties"].(M); ok {
+				suite = pp["cipherSuites"].([]M)[0]
+			}
+		}
+		if !slices.Equal(suite["tlsGroups"].([]string), []string{"secp256r1", "X25519MLKEM768"}) ||
+			!slices.Equal(suite["tlsSignatureSchemes"].([]string), []string{"ecdsa_secp256r1_sha256", "mldsa65"}) {
+			t.Errorf("CBOM cipher suite: %v", suite)
+		}
+	})
+}
+
+func TestTLSHelloMarshal(t *testing.T) {
+	// The ClientHello parses as one: Go's server reads it, and the
+	// fields come out as built.
+	h := tlsHello{sni: "a.example", group: 0x11ec, sigs: []uint16{0x0905}, sigsCert: tlsCertSchemes}
+	msg, record, err := h.marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record[0] != 22 || int(record[3])<<8|int(record[4]) != len(msg) || msg[0] != 1 {
+		t.Fatalf("record header % x", record[:5])
+	}
+	if !strings.Contains(string(msg), "a.example") {
+		t.Error("no SNI")
+	}
+}

@@ -65,6 +65,8 @@ func keyDescription(pub any) string {
 		return k.describe()
 	case compositeUnsupported:
 		return k.alg.rfc + " (composite; " + k.alg.missing + ")"
+	case otherKey:
+		return k.name
 	case error:
 		return k.Error()
 	}

@@ -71,6 +71,35 @@ chain verifies is `tls probe`'s job. Endpoints taken from a server's
 document are held to public addresses like every other server-supplied URL
 ([security model](../security.md)).
 
+## Everything a server accepts
+
+What a server negotiates with idpdbg is its preference, not everything it
+can do. `--matrix` asks each TLS 1.3 endpoint about every key exchange
+group and handshake signature algorithm, one handshake each (about 28 per
+endpoint):
+
+```bash
+idpdbg tls probe --host sts.example.com --matrix
+idpdbg pqc assess --metadata https://sts.example.com/FederationMetadata/2007-06/FederationMetadata.xml --matrix
+```
+
+- **Groups**: secp256r1/384r1/521r1, x25519, x448, ffdhe2048/3072/4096,
+  ML-KEM-512/768/1024 alone (draft-ietf-tls-mlkem), and the hybrids
+  SecP256r1MLKEM768, X25519MLKEM768 and SecP384r1MLKEM1024. Groups idpdbg
+  cannot compute (X448, ML-KEM-512, finite-field) are offered with an empty
+  key share: a server that supports one asks for it in a
+  HelloRetryRequest.
+- **Signature algorithms**: RSA-PSS, ECDSA, Ed25519, Ed448 and
+  ML-DSA-44/65/87, each offered alone for the handshake signature, with the
+  certificate the server sends for it (key type and size, and what the
+  certificate itself is signed with).
+
+A server with an ML-DSA certificate next to a classical one usually sends
+the classical one to clients that offer both. `pqc assess` reports that as
+a pass of its own: clients that ask for ML-DSA get it. `--cbom` then lists
+every accepted group and signature scheme in the TLS component's cipher
+suite. The matrix needs direct TLS: for LDAP, give the `ldaps://` URL.
+
 ## A cryptographic bill of materials
 
 `--cbom` adds a CycloneDX 1.7 CBOM: every algorithm, certificate, published

@@ -190,8 +190,14 @@ func pqcTLSAssets(host string, r pqcTLSResult) []pqcAsset {
 	props := M{"type": "tls", "version": v}
 	if cs := str(r.Out["cipher_suite"]); cs != "" {
 		suite := M{"name": cs}
-		if r.Group != "" {
+		switch {
+		case len(r.MatrixGroups) > 0:
+			suite["tlsGroups"] = r.MatrixGroups
+		case r.Group != "":
 			suite["tlsGroups"] = []string{r.Group}
+		}
+		if len(r.MatrixSchemes) > 0 {
+			suite["tlsSignatureSchemes"] = r.MatrixSchemes
 		}
 		props["cipherSuites"] = []M{suite}
 	}

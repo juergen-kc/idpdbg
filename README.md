@@ -15,7 +15,7 @@ against the specifications.
   to attach to a ticket.
 - **Tested against real servers.** Every push runs idpdbg against Keycloak,
   Samba AD, MIT Kerberos, a SCIM server, SPIRE, a Shared Signals
-  transmitter and FreeRADIUS; [details](docs/testing.md).
+  transmitter, FreeRADIUS and OpenSSL; [details](docs/testing.md).
 
 It covers OAuth 2.0 and OpenID Connect, JWT/JWE/SD-JWT, SAML 2.0, WS-Federation
 and WS-Trust, SCIM, LDAP, Kerberos and SPNEGO, PKI and TLS (post-quantum ML-DSA
@@ -138,7 +138,7 @@ What each group covers:
 | [`krb`](docs/reference/krb.md) | kinit, service tickets with PAC verification, keytabs, message decoding, S4U constrained delegation (classic and resource-based), FAST (armored by a TGT, a cross-realm TGT or anonymous PKINIT), SPAKE pre-authentication (RFC 9588), PKINIT with a key file or a PIV smart card, anonymous PKINIT; KDCs found through DNS SRV |
 | [`spnego`](docs/reference/spnego.md) | Negotiate sign-on to a web resource: offered schemes, NTLM fallback, mutual authentication |
 | [`pki`](docs/reference/pki.md) | Certificate, chain, CSR and CRL decoding, chain verification, a throwaway test CA, leaf issuance, OCSP and CRL revocation checks (CRLs over HTTP or LDAP, delta and indirect CRLs included); post-quantum ML-DSA and composite ML-DSA keys and signatures |
-| [`tls`](docs/reference/tls.md) | Versions, cipher, key exchange (post-quantum or not), ALPN, chain trust, OCSP stapling, client certificates, mutual TLS, LDAP and SMTP StartTLS |
+| [`tls`](docs/reference/tls.md) | Versions, cipher, key exchange (post-quantum or not), ALPN, chain trust, OCSP stapling, client certificates, mutual TLS, LDAP and SMTP StartTLS; every TLS 1.3 group and signature algorithm a server accepts, ML-KEM and ML-DSA included |
 | [`pqc`](docs/reference/pqc.md) | Post-quantum readiness of an identity provider: TLS key exchange and certificates on every endpoint, advertised signing and encryption algorithms, JWKS keys, SAML and WS-Federation metadata, sorted by what is exposed now; a CycloneDX CBOM |
 | [`webauthn`](docs/reference/webauthn.md) | Decode ceremonies; register and sign in against a relying party with a software authenticator (attestation none, packed, fido-u2f, tpm, android-key or apple; post-quantum ML-DSA keys) or a real security key (on Windows through the Windows WebAuthn API, no administrator rights needed); `--tamper` negative tests |
 | [`fido`](docs/reference/fido.md) | Security keys over USB or an NFC reader, CTAP2 authenticatorGetInfo, the passkeys a key stores (list and delete, CTAP 2.1 credential management), FIDO Metadata Service (MDS3) lookups; on Windows as administrator, or without: the keys plugged in, the WebAuthn API and the passkeys Windows keeps |

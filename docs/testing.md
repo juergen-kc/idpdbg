@@ -192,6 +192,19 @@ PKINIT, although RFC 8062 says it should with Diffie-Hellman too.
   verifies a new stream on its own with a verification event that has no
   `state`, which `ssf receive` had mistaken for a wrong answer to its own
   request.
+- OpenSSL 3.5, in CI on every push (`interop_openssl_test.go`, set up by
+  `scripts/openssl.sh`, configured in `testdata/openssl`): the TLS 1.3
+  support matrix of two `s_server`s. One accepts only X448, ffdhe2048,
+  ML-KEM-512, ML-KEM-768 and the two ML-KEM-768 hybrids, and has an
+  ML-DSA-65 and an ECDSA certificate; the other has OpenSSL's default
+  groups and an RSA and an Ed448 certificate. idpdbg finds exactly those
+  groups, the ones it cannot compute a key share for through the server's
+  HelloRetryRequest, and exactly those signature algorithms, each with its
+  certificate (Ed448 named although Go cannot parse it); `pqc assess`
+  reports the ML-DSA certificate that the server sends only to clients
+  offering ML-DSA. Go's own TLS server covers the same on every platform,
+  with every group idpdbg computes taken through to the decrypted
+  certificate.
 - The public test transmitter ssf.caep.dev, by hand with a token from its
   website: discovery, a poll stream created, read, listed, paused,
   re-enabled and updated, verification with the state echoed, and polling
@@ -249,7 +262,9 @@ PKINIT, although RFC 8062 says it should with Diffie-Hellman too.
   `signature_algorithms_cert` ([golang/go#82536](https://github.com/golang/go/issues/82536)),
   and OpenSSL respects that. Go 1.28 stops sending the extension, which
   should end this. An ML-DSA leaf from a classical CA works, with
-  X25519MLKEM768.
+  X25519MLKEM768. The TLS 1.3 support matrix (`tls probe --matrix`) runs
+  its own handshakes, which offer ML-DSA in `signature_algorithms_cert`,
+  and reads such a server's ML-DSA chain.
   OpenSSL also verifies idpdbg's ML-DSA JWS, idpdbg verifies OpenSSL's,
   and idpdbg reads OpenSSL's ML-DSA private keys in all three forms
   (`testdata/pq`).

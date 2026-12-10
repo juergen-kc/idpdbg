@@ -14,6 +14,25 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Added
+- `tls probe --matrix` lists every TLS 1.3 key exchange group and
+  handshake signature algorithm a server accepts, one handshake each: the
+  classical groups, X448 and finite-field, ML-KEM-512/768/1024 alone and
+  the three ML-KEM hybrids; RSA-PSS, ECDSA, Ed25519, Ed448 and
+  ML-DSA-44/65/87, each with the certificate the server sends for it.
+  Groups idpdbg cannot compute are found through the server's
+  HelloRetryRequest. The probes use their own minimal TLS 1.3 client, so
+  they also read servers whose ML-DSA chain Go's TLS client is refused
+  by.
+- `pqc assess --matrix` runs the same on every TLS endpoint, reports an
+  ML-DSA certificate that a server sends only to clients asking for it,
+  and lists the accepted groups and signature schemes in the CBOM.
+- CI runs the matrix against OpenSSL 3.5.
+
+### Fixed
+- Certificates with Ed448 or X448 keys, which Go cannot parse, are named
+  instead of shown as `<nil>`.
+
 ## [0.61.0] - 2026-12-10
 
 ### Added

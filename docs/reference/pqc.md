@@ -6,7 +6,7 @@
 
 ## pqc assess
 
-Assess how ready an identity system is for post-quantum cryptography: TLS key exchange and certificates on every endpoint its metadata names, the signing and encryption algorithms it advertises, the keys in its JWKS and its SAML or WS-Federation metadata. Findings exposed today (key exchange and encryption that can be recorded now and decrypted later) are warnings; classical signatures are listed with the migration deadlines. cbom=true adds a CycloneDX cryptographic bill of materials.
+Assess how ready an identity system is for post-quantum cryptography: TLS key exchange and certificates on every endpoint its metadata names, the signing and encryption algorithms it advertises, the keys in its JWKS and its SAML or WS-Federation metadata. Findings exposed today (key exchange and encryption that can be recorded now and decrypted later) are warnings; classical signatures are listed with the migration deadlines. matrix=true lists every TLS 1.3 group and signature algorithm each endpoint accepts. cbom=true adds a CycloneDX cryptographic bill of materials.
 
 MCP tool: `pqc_assess`.
 
@@ -16,5 +16,6 @@ MCP tool: `pqc_assess`.
 | `--metadata` | string | SAML or WS-Federation metadata: a URL, inline XML, or a path from the CLI or a profile. May be a file path (CLI or profile only). |
 | `--hosts` | list | More endpoints to probe: https://, ldaps:// or ldap:// (StartTLS) URLs, or host[:port] for HTTPS. |
 | `--cbom` | bool | Include a CycloneDX 1.7 cryptographic bill of materials (CBOM) of what was found. |
+| `--matrix` | bool | On each TLS 1.3 endpoint, also list every key exchange group and handshake signature algorithm it accepts: about 28 handshakes per endpoint (https and ldaps). |
 
 Plus the [common parameters](README.md#common-parameters).
