@@ -289,6 +289,11 @@ func requestBase(c *Ctx, code byte, withMA bool) (*radPacket, error) {
 	return p, nil
 }
 
+// radOwnAttrs are the attributes idpdbg sets from its parameters: the
+// identity, credentials, State, EAP and Message-Authenticator.
+var radOwnAttrs = map[byte]bool{attrUserName: true, attrUserPassword: true, attrCHAPPassword: true, attrState: true,
+	attrCHAPChallenge: true, attrEAPMessage: true, attrMessageAuthenticator: true, attrProxyState: true}
+
 // addAttributes adds the attributes a person passed by name.
 func addAttributes(c *Ctx, p *radPacket) error {
 	if !c.Has("attributes") {
@@ -308,6 +313,9 @@ func addAttributes(c *Ctx, p *radPacket) error {
 		t, vendor, def, ok := radAttrByName(name)
 		if !ok {
 			return fmt.Errorf("attributes: unknown attribute %q", name)
+		}
+		if vendor == 0 && radOwnAttrs[t] {
+			return fmt.Errorf("attributes: %s is set by idpdbg itself (use the parameters)", name)
 		}
 		vals, isList := v.([]any)
 		if !isList {

@@ -515,7 +515,7 @@ func guardStoredSecrets(op *Op, args, raw, prof M, stored map[string]string, cli
 		// another organisation's server, and server_name decides which EAP
 		// server is trusted with it.
 		if op.group() == "radius" && (stored["password"] != "" || stored["eap_key"] != "") {
-			for _, n := range []string{"username", "anonymous_identity", "server_name"} {
+			for _, n := range []string{"username", "anonymous_identity", "server_name", "attributes"} {
 				if _, explicit := raw[n]; explicit {
 					return nil, fmt.Errorf("refusing a caller-supplied %s while the stored credential %q is in use: it decides where RADIUS proxies send the credential, or which server is trusted with it, so it can only come from the CLI or the profile", n, secret)
 				}

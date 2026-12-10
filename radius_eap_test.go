@@ -450,8 +450,9 @@ func TestRadiusEAPStoredCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	noFailures(t, res)
-	for _, n := range []string{"username", "anonymous_identity", "server_name"} {
-		_, err := runOp(context.Background(), findOp("radius.eap"), M{"profile": "wifi", n: "x@evil.example"}, false, nil)
+	for n, v := range map[string]any{"username": "x@evil.example", "anonymous_identity": "x@evil.example", "server_name": "evil.example",
+		"attributes": map[string]any{"User-Name": "anonymous@evil.example"}} {
+		_, err := runOp(context.Background(), findOp("radius.eap"), M{"profile": "wifi", n: v}, false, nil)
 		if err == nil || !strings.Contains(err.Error(), "caller-supplied "+n) {
 			t.Errorf("%s from the caller: %v", n, err)
 		}

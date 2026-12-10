@@ -399,3 +399,13 @@ func TestRadiusStoredSecretGuard(t *testing.T) {
 		t.Errorf("profile server refused: %v", err)
 	}
 }
+
+func TestRadiusOwnAttributes(t *testing.T) {
+	for _, name := range []string{"User-Name", "State", "EAP-Message", "Message-Authenticator", "User-Password"} {
+		_, err := runOp(context.Background(), findOp("radius.access"), M{"server": "radius://127.0.0.1:1", "shared_secret": "s", "username": "alice", "password": "p",
+			"attributes": map[string]any{name: "x"}}, false, nil)
+		if err == nil || !strings.Contains(err.Error(), "set by idpdbg itself") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
