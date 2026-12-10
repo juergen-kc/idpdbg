@@ -174,10 +174,15 @@ func (m *mockEAP) handle(req *radPacket, secret []byte) (byte, []radAttr) {
 		}
 	}
 	if s.conn == nil {
+		// The first message goes in before the server starts: a server
+		// that found nothing to read would signal waiting at once, and the
+		// handshake would end before it began.
 		s.conn = &srvConn{in: make(chan []byte, 1), waiting: make(chan struct{}), closed: m.closed}
+		s.conn.in <- data
 		go m.serve(s)
+	} else {
+		s.conn.in <- data
 	}
-	s.conn.in <- data
 	select {
 	case <-s.conn.waiting:
 	case <-s.finished:
