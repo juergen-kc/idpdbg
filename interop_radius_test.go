@@ -105,10 +105,13 @@ func TestRADIUSEAPInterop(t *testing.T) {
 			"ca_cert": ca, "server_name": "localhost", "timeout": 5}, extra)
 	}
 	for _, v := range []string{"1.2", "1.3"} {
-		for _, c := range []M{{"method": "tls"}, {"method": "peap"}, {"method": "ttls", "inner": "pap"}, {"method": "ttls", "inner": "mschapv2"}} {
+		for _, c := range []M{{"method": "tls"}, {"method": "peap"}, {"method": "ttls", "inner": "pap"}, {"method": "ttls", "inner": "mschapv2"}, {"method": "teap"}} {
 			name := fmt.Sprint(c["method"], " TLS ", v)
 			if c["inner"] != nil {
 				name = fmt.Sprint(c["method"], "-", c["inner"], " TLS ", v)
+			}
+			if c["method"] == "teap" && v == "1.3" {
+				continue // FreeRADIUS 3.2 caps TEAP at TLS 1.2; see "TEAP over TLS 1.3" below
 			}
 			t.Run(name, func(t *testing.T) {
 				args := base(merge(c, M{"tls_version": v}))
@@ -123,8 +126,14 @@ func TestRADIUSEAPInterop(t *testing.T) {
 				}
 				// FreeRADIUS proposes MD5 first (default_eap_type).
 				wantStatus(t, res, "EAP method negotiation", "info")
-				if c["inner"] == "mschapv2" || c["method"] == "peap" {
+				if c["inner"] == "mschapv2" || c["method"] == "peap" || c["method"] == "teap" {
 					wantStatus(t, res, "MS-CHAPv2 authenticator response", "pass")
+				}
+				if c["method"] == "teap" {
+					wantStatus(t, res, "TEAP Crypto-Binding from the server", "pass")
+					if res["teap_result"] != "success" || res["teap_authority_id"] != "idpdbg-interop" {
+						t.Errorf("TEAP result %v, authority %v", res["teap_result"], res["teap_authority_id"])
+					}
 				}
 				if c["method"] == "tls" && v == "1.3" {
 					wantStatus(t, res, "TLS 1.3 commitment message", "pass")
@@ -133,8 +142,19 @@ func TestRADIUSEAPInterop(t *testing.T) {
 		}
 	}
 	t.Run("wrong password", func(t *testing.T) {
-		for _, m := range []string{"peap", "ttls"} {
+		for _, m := range []string{"peap", "ttls", "teap"} {
 			wantStatus(t, run(t, "radius.eap", base(M{"method": m, "password": "nope"}), nil), "access", "fail")
+		}
+	})
+	t.Run("TEAP over TLS 1.3", func(t *testing.T) {
+		// FreeRADIUS 3.2 forces TEAP to TLS 1.2; without tls_version idpdbg
+		// follows it there.
+		res := run(t, "radius.eap", base(M{"method": "teap"}), nil)
+		noFailures(t, res)
+		wantStatus(t, res, "MPPE keys match the MSK", "pass")
+		res = run(t, "radius.eap", base(M{"method": "teap", "tls_version": "1.3"}), nil)
+		if c := checkOf(res, "TLS handshake"); c == nil || c.Status != "fail" || !strings.Contains(c.Detail, "only over TLS 1.2") {
+			t.Errorf("TLS handshake check: %+v", c)
 		}
 	})
 	t.Run("server name mismatch", func(t *testing.T) {

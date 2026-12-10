@@ -59,7 +59,7 @@ var eapTypeNames = map[byte]string{1: "Identity", 2: "Notification", 3: "Nak", 4
 	13: "TLS", 17: "LEAP", 18: "SIM", 21: "TTLS", 23: "AKA", 25: "PEAP", 26: "MSCHAPv2", 33: "Extensions", 43: "FAST",
 	50: "AKA'", 52: "pwd", 55: "TEAP"}
 
-var eapMethods = map[string]byte{"tls": eapTypeTLS, "peap": eapTypePEAP, "ttls": eapTypeTTLS}
+var eapMethods = map[string]byte{"tls": eapTypeTLS, "peap": eapTypePEAP, "ttls": eapTypeTTLS, "teap": eapTypeTEAP}
 
 func eapTypeName(t byte) string {
 	if n, ok := eapTypeNames[t]; ok {
@@ -146,7 +146,7 @@ type eapSession struct {
 	respCs   Checks     // the checks of the latest response
 	final    *eapPacket // EAP-Success or EAP-Failure
 	eapType  byte
-	version  byte // PEAP and TTLS version bits
+	version  byte // PEAP, TTLS and TEAP version bits
 	frag     int
 }
 
@@ -227,7 +227,7 @@ func (s *eapSession) send(e *eapPacket, note string) (*eapPacket, error) {
 }
 
 func eapNote(e *eapPacket) string {
-	if (e.Type != eapTypeTLS && e.Type != eapTypePEAP && e.Type != eapTypeTTLS) || len(e.Data) == 0 {
+	if (e.Type != eapTypeTLS && e.Type != eapTypePEAP && e.Type != eapTypeTTLS && e.Type != eapTypeTEAP) || len(e.Data) == 0 {
 		return ""
 	}
 	f, n := e.Data[0], len(e.Data)-1
@@ -468,6 +468,8 @@ type eapRun struct {
 	innerFailure string
 	msk          []byte
 	mskRef       string
+	mschapNT     []byte   // the NT-Response MS-CHAPv2 sent, for its keys
+	teap         *teapRun // TEAP only
 }
 
 // verifyServer checks the server's certificate as a supplicant does: it
@@ -616,7 +618,7 @@ func (r *eapRun) mschapInner(e *eapPacket, reply func(byte, []byte) []byte) ([]b
 		}
 		authCh, peerCh := e.Data[5:21], randomBytes(16)
 		ntResp, authResp := msCHAPv2(r.user, r.pw, authCh, peerCh)
-		r.mschapAuth = authResp
+		r.mschapAuth, r.mschapNT = authResp, ntResp
 		d := []byte{2, msID, 0, 0, 49}
 		d = append(d, peerCh...)
 		d = append(d, make([]byte, 8)...)
@@ -744,13 +746,22 @@ func runRadiusEAP(c *Ctx) (M, error) {
 	}
 	switch {
 	case t == eapTypeTLS && r.inner != "":
-		return out, errors.New("inner is for peap and ttls; EAP-TLS authenticates with the client certificate")
+		return out, errors.New("inner is for peap, ttls and teap; EAP-TLS authenticates with the client certificate")
 	case t == eapTypePEAP && r.inner == "":
 		r.inner = "mschapv2"
 	case t == eapTypePEAP && r.inner != "mschapv2":
 		return out, errors.New("inner: PEAP supports mschapv2")
 	case t == eapTypeTTLS && r.inner == "":
 		r.inner = "pap"
+	case t == eapTypeTTLS && r.inner != "pap" && r.inner != "mschapv2":
+		return out, errors.New("inner: TTLS supports pap and mschapv2")
+	case t == eapTypeTEAP && r.inner == "":
+		r.inner = "mschapv2"
+	case t == eapTypeTEAP && r.inner != "mschapv2" && r.inner != "password":
+		return out, errors.New("inner: TEAP supports mschapv2 and password (Basic-Password-Auth)")
+	}
+	if t == eapTypeTEAP {
+		r.teap = &teapRun{}
 	}
 	if t != eapTypeTLS && r.pw == "" {
 		return out, errors.New("password is required (env IDPDBG_PASSWORD or a profile)")
@@ -838,6 +849,11 @@ func (r *eapRun) run(cfg *tls.Config) error {
 		r.out["version_offered"] = int(offered)
 		r.version = 0 // PEAPv0 and EAP-TTLSv0
 	}
+	if r.eapType == eapTypeTEAP {
+		if err := r.teapStartPacket(e.Data); err != nil {
+			return err
+		}
+	}
 	conn := &eapTLSConn{s: r.eapSession}
 	tc := tls.Client(conn, cfg)
 	if err := tc.Handshake(); err != nil {
@@ -845,6 +861,9 @@ func (r *eapRun) run(cfg *tls.Config) error {
 			d := "the server ended the exchange during the TLS handshake"
 			if r.eapType == eapTypeTLS {
 				d += ": it refused the client certificate, or no TLS version or cipher suite is common"
+			}
+			if r.eapType == eapTypeTEAP && cfg.MinVersion >= tls.VersionTLS13 {
+				d += "; some servers (FreeRADIUS 3.2) run TEAP only over TLS 1.2, as RFC 9930 does not define TEAP over TLS 1.3 in full"
 			}
 			r.cs.add("TLS handshake", "fail", d, eapTLSRef+" §2.1")
 			r.finish() // the Access-Reject, with its Reply-Message
@@ -868,9 +887,12 @@ func (r *eapRun) run(cfg *tls.Config) error {
 	if r.eapType == eapTypeTLS && st.Version < tls.VersionTLS13 {
 		r.cs.add("client certificate privacy", "info", "with TLS 1.2 the client certificate, and the identity in it, crosses the network in the clear; TLS 1.3 encrypts it", eapTLS13Ref+" §2.1.8")
 	}
-	msk, mskRef, err := eapMSK(st, r.eapType)
-	if err != nil {
-		r.cs.add("MSK", "info", "not derived: "+err.Error(), eapTLSRef+" §2.3")
+	var msk []byte
+	var mskRef string
+	if r.eapType != eapTypeTEAP {
+		if msk, mskRef, err = eapMSK(st, r.eapType); err != nil {
+			r.cs.add("MSK", "info", "not derived: "+err.Error(), eapTLSRef+" §2.3")
+		}
 	}
 
 	buf := make([]byte, 1<<16)
@@ -910,6 +932,31 @@ func (r *eapRun) run(cfg *tls.Config) error {
 				}
 			}
 		}
+	case eapTypeTEAP:
+		if err := r.teapStart(st); err != nil {
+			return err
+		}
+		for {
+			n, err := tc.Read(buf)
+			if err != nil {
+				if err := r.readEnd(conn, err); err != nil {
+					return err
+				}
+				break
+			}
+			resp, err := r.teapInner(buf[:n])
+			if err != nil {
+				return err
+			}
+			if resp != nil {
+				if _, err := tc.Write(resp); err != nil {
+					return err
+				}
+			}
+		}
+		r.teapFinish()
+		r.out["msk_derived"] = r.msk != nil
+		return nil
 	case eapTypeTTLS:
 		if err := r.ttlsInner(tc); err != nil {
 			return err
@@ -1037,6 +1084,6 @@ func (r *eapRun) mppeChecks(p *radPacket) {
 		return
 	}
 	ok := hmac.Equal(rk, r.msk[:32]) && hmac.Equal(sk, r.msk[32:64])
-	r.cs.ok(ok, "MPPE keys match the MSK", map[bool]string{true: "MS-MPPE-Recv-Key and -Send-Key are the MSK idpdbg derived from the TLS session, so the access point and the client would agree on the Wi-Fi keys",
+	r.cs.ok(ok, "MPPE keys match the MSK", map[bool]string{true: "MS-MPPE-Recv-Key and -Send-Key are the MSK idpdbg derived on its side, so the access point and the client would agree on the Wi-Fi keys",
 		false: "the keys differ from the MSK idpdbg derived: the client and the access point would derive different Wi-Fi keys and the 4-way handshake fails"}[ok], r.mskRef+"; "+mppeRef)
 }

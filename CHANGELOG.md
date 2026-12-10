@@ -14,6 +14,23 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Added
+- `radius eap --method teap`: TEAP (RFC 9930, which revises RFC 7170) as
+  an 802.1X supplicant, with inner EAP-MSCHAPv2 (the default) or
+  `--inner password` for Basic-Password-Auth. idpdbg answers Identity-Type,
+  runs the inner method in EAP-Payload TLVs, and checks the server's
+  Crypto-Binding before it believes any result: the MSK Compound MAC over
+  keys chained from the TLS session key seed and the inner method's keys,
+  which a man in the middle who terminates the tunnel cannot produce. A
+  MAC that does not verify (answered with Error 2006, as RFC 9930
+  defines), or an Intermediate-Result without a Crypto-Binding, fails the
+  exchange.
+  Basic-Password-Auth, whose inner key is all zeros, is a warning. The
+  MSK comes from the last S-IMCK, and the MS-MPPE keys are checked
+  against it. The Authority-ID in the Outer TLVs, the PRF hash, Error TLV
+  codes and the inner result are reported. Tested against FreeRADIUS
+  3.2 in CI, which runs TEAP over TLS 1.2 only.
+
 ## [0.62.0] - 2026-12-10
 
 ### Added

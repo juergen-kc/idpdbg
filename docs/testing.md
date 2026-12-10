@@ -165,11 +165,20 @@ PKINIT, although RFC 8062 says it should with Diffie-Hellman too.
   (RFC 5216, RFC 5281, RFC 9190 and RFC 9427). Wrong passwords are
   rejected; a server name that does not match stops the exchange before
   the inner credentials; and PEAP runs over RadSec with 200-byte fragments.
+  TEAP with inner EAP-MSCHAPv2 runs over TLS 1.2, which FreeRADIUS 3.2
+  forces for TEAP: idpdbg verifies the server's Crypto-Binding (the
+  Compound MAC over keys chained from the tunnel and the MS-CHAPv2 keys)
+  and finds the MS-MPPE keys equal to the MSK at the end of that chain.
+  FreeRADIUS sends Identity-Type without the mandatory bit and refuses it
+  with the bit set, so idpdbg answers as the server asked.
   FreeRADIUS sends PEAP's inner Identity request with an EAP header but
   wants the answer without one, as Windows sends it. A mock EAP server
   (Go's TLS server behind the mock RADIUS server) covers the same methods
   on every platform, plus a client certificate from another CA, an
-  untrusted server certificate, and MPPE keys that differ from the MSK.
+  untrusted server certificate, and MPPE keys that differ from the MSK;
+  for TEAP also Basic-Password-Auth (whose all-zero inner key is a
+  warning), a forged Compound MAC (answered with Error 2006) and a
+  missing Crypto-Binding (answered with a Result of failure).
 
   Accounting against the same server: a session's Start, Interim-Update
   and Stop, with a byte count over 4 GiB sent as gigawords, with and
