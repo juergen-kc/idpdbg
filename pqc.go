@@ -314,6 +314,7 @@ func pqcMatrix(c *Ctx, cs *Checks, ep pqcEndpoint, u *url.URL, name string, r *p
 	if len(m.PQGroups) > 0 {
 		r.Out["post_quantum_groups"] = m.PQGroups
 	}
+	cnsaTLSCheck(cs, name+": CNSA 2.0", m.CNSA)
 }
 
 func pqcTLS(c *Ctx, cs *Checks, ep pqcEndpoint) pqcTLSResult {
@@ -879,7 +880,7 @@ func init() {
 			{Name: "metadata", Type: "string", Path: true, Desc: "SAML or WS-Federation metadata: a URL, inline XML, or a path from the CLI or a profile"},
 			{Name: "hosts", Type: "list", Desc: "More endpoints to probe: https://, ldaps:// or ldap:// (StartTLS) URLs, or host[:port] for HTTPS"},
 			{Name: "cbom", Type: "bool", Desc: "Include a CycloneDX 1.7 cryptographic bill of materials (CBOM) of what was found"},
-			{Name: "matrix", Type: "bool", Desc: "On each TLS 1.3 endpoint, also list every key exchange group and handshake signature algorithm it accepts: about 28 handshakes per endpoint (https and ldaps)"},
+			{Name: "matrix", Type: "bool", Desc: "On each TLS 1.3 endpoint, also list every key exchange group and handshake signature algorithm it accepts, and whether a handshake with only the CNSA 2.0 algorithms works: about 28 handshakes per endpoint (https and ldaps)"},
 		},
 		Run: runPQCAssess,
 	})

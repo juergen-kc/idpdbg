@@ -14,6 +14,18 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Added
+- With `--matrix`, `tls probe` and `pqc assess` check whether a server can
+  do TLS 1.3 the way the CNSA 2.0 TLS profile allows
+  (draft-becker-cnsa2-tls-profile): when it accepts ML-KEM-1024 and signs
+  with ML-DSA-87, one more handshake offers only those and
+  TLS_AES_256_GCM_SHA384, and every certificate the server sends must be
+  signed with ML-DSA-87. Otherwise the check lists what is missing,
+  ML-KEM-1024 alone when the server has only the SecP384r1MLKEM1024
+  hybrid. It is `info` when the server falls short, since CNSA 2.0 binds
+  only US national security systems. Tested against Go's TLS server and
+  OpenSSL 3.5 servers with and without AES-256.
+
 ## [0.65.0] - 2026-12-11
 
 ### Changed

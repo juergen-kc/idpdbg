@@ -16,6 +16,6 @@ MCP tool: `pqc_assess`.
 | `--metadata` | string | SAML or WS-Federation metadata: a URL, inline XML, or a path from the CLI or a profile. May be a file path (CLI or profile only). |
 | `--hosts` | list | More endpoints to probe: https://, ldaps:// or ldap:// (StartTLS) URLs, or host[:port] for HTTPS. |
 | `--cbom` | bool | Include a CycloneDX 1.7 cryptographic bill of materials (CBOM) of what was found. |
-| `--matrix` | bool | On each TLS 1.3 endpoint, also list every key exchange group and handshake signature algorithm it accepts: about 28 handshakes per endpoint (https and ldaps). |
+| `--matrix` | bool | On each TLS 1.3 endpoint, also list every key exchange group and handshake signature algorithm it accepts, and whether a handshake with only the CNSA 2.0 algorithms works: about 28 handshakes per endpoint (https and ldaps). |
 
 Plus the [common parameters](README.md#common-parameters).

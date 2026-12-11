@@ -18,6 +18,7 @@ import (
 	"hash"
 	"io"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -205,6 +206,7 @@ type tlsHello struct {
 	share    []byte // nil: an empty key_share
 	sigs     []uint16
 	sigsCert []uint16
+	suites   []uint16 // nil: TLS_AES_128_GCM_SHA256 and TLS_AES_256_GCM_SHA384
 }
 
 func u16List(b *cryptobyte.Builder, vs []uint16) {
@@ -227,7 +229,11 @@ func (h tlsHello) marshal() (msg, record []byte, err error) {
 		b.AddUint16(0x0303)
 		b.AddBytes(random)
 		b.AddUint8LengthPrefixed(func(b *cryptobyte.Builder) { b.AddBytes(sessionID) }) // middlebox compatibility mode
-		u16List(b, []uint16{0x1301, 0x1302})                                            // TLS_AES_128_GCM_SHA256, TLS_AES_256_GCM_SHA384
+		suites := h.suites
+		if suites == nil {
+			suites = []uint16{0x1301, 0x1302} // TLS_AES_128_GCM_SHA256, TLS_AES_256_GCM_SHA384
+		}
+		u16List(b, suites)
 		b.AddUint8LengthPrefixed(func(b *cryptobyte.Builder) { b.AddUint8(0) })
 		b.AddUint16LengthPrefixed(func(b *cryptobyte.Builder) {
 			ext := func(id uint16, body func(*cryptobyte.Builder)) {
@@ -478,17 +484,28 @@ func (p *tlsMatrixProbe) group(ctx context.Context, g uint16) (bool, error) {
 // signature asks whether the server can sign the handshake with one
 // signature scheme, and returns the chain it sent.
 func (p *tlsMatrixProbe) signature(ctx context.Context, g uint16, scheme uint16) ([]*x509.Certificate, error) {
+	return p.handshake(ctx, tlsHello{sni: p.sni, group: g, sigs: []uint16{scheme}, sigsCert: tlsCertSchemes})
+}
+
+// handshake runs a handshake offering one group and one signature scheme
+// (h.sigs[0]) up to the server's CertificateVerify, and returns the chain.
+func (p *tlsMatrixProbe) handshake(ctx context.Context, h tlsHello) ([]*x509.Certificate, error) {
+	g, scheme := h.group, h.sigs[0]
 	ks, err := newTLSKeyShare(g)
 	if err != nil || ks == nil {
 		return nil, fmt.Errorf("no key share for group 0x%04x", g)
 	}
-	r, sh, transcript, err := p.hello(ctx, tlsHello{sni: p.sni, group: g, share: ks.share, sigs: []uint16{scheme}, sigsCert: tlsCertSchemes})
+	h.share = ks.share
+	r, sh, transcript, err := p.hello(ctx, h)
 	if err != nil {
 		return nil, err
 	}
 	defer r.conn.Close()
 	if sh.hrr || sh.group != g {
 		return nil, errors.New("the server asked for a different key share")
+	}
+	if h.suites != nil && !slices.Contains(h.suites, sh.suite) {
+		return nil, fmt.Errorf("the server chose cipher suite 0x%04x, which was not offered", sh.suite)
 	}
 	secret, err := ks.secret(sh.share)
 	if err != nil {
@@ -615,6 +632,91 @@ type tlsMatrixResult struct {
 	PQGroups, PQSigs []string
 	Certs            map[string]*x509.Certificate // leaf by scheme
 	NoTLS13          bool
+	CNSA             *cnsaTLSResult // nil: signatures not probed
+}
+
+// The only TLS 1.3 algorithms the CNSA 2.0 TLS profile allows.
+const (
+	cnsaGroup  = 0x0202 // MLKEM1024
+	cnsaSuite  = 0x1302 // TLS_AES_256_GCM_SHA384
+	cnsaScheme = 0x0906 // mldsa87
+)
+
+const refCNSATLS = "draft-becker-cnsa2-tls-profile"
+
+type cnsaTLSResult struct {
+	OK      bool
+	Missing []string
+	Err     string // the CNSA 2.0 handshake failed although its parts work
+}
+
+// cnsa tries a handshake offering only what the CNSA 2.0 TLS profile
+// allows (ML-KEM-1024, TLS_AES_256_GCM_SHA384, ML-DSA-87, with every
+// certificate sent signed with ML-DSA-87) when the matrix found the
+// group and the signature scheme; otherwise it lists what is missing.
+func (p *tlsMatrixProbe) cnsa(ctx context.Context, res *tlsMatrixResult) (*cnsaTLSResult, M) {
+	c := &cnsaTLSResult{}
+	kem, hybrid := slices.Contains(res.Groups, "MLKEM1024"), slices.Contains(res.Groups, "SecP384r1MLKEM1024")
+	sig := slices.Contains(res.Schemes, "mldsa87")
+	switch {
+	case !kem && hybrid:
+		c.Missing = append(c.Missing, "ML-KEM-1024 key exchange alone (the server accepts SecP384r1MLKEM1024, but the profile allows no hybrid)")
+	case !kem:
+		c.Missing = append(c.Missing, "ML-KEM-1024 key exchange")
+	}
+	if !sig {
+		c.Missing = append(c.Missing, "ML-DSA-87 handshake signature")
+	}
+	var chainAlgs []string
+	if kem && sig {
+		chain, err := p.handshake(ctx, tlsHello{sni: p.sni, group: cnsaGroup, sigs: []uint16{cnsaScheme}, sigsCert: []uint16{cnsaScheme}, suites: []uint16{cnsaSuite}})
+		if err != nil {
+			c.Err = err.Error()
+		}
+		for i, cert := range chain {
+			alg := certSigAlg(cert)
+			chainAlgs = append(chainAlgs, alg)
+			if alg != "ML-DSA-87" {
+				c.Missing = append(c.Missing, fmt.Sprintf("certificate %d (%s) signed with ML-DSA-87; it is signed with %s", i, cert.Subject, alg))
+			}
+		}
+	} else if leaf := res.Certs["mldsa87"]; leaf != nil {
+		chainAlgs = []string{certSigAlg(leaf)}
+		if chainAlgs[0] != "ML-DSA-87" {
+			c.Missing = append(c.Missing, "certificate signed with ML-DSA-87; the ML-DSA-87 one is signed with "+chainAlgs[0])
+		}
+	}
+	c.OK = len(c.Missing) == 0 && c.Err == ""
+	out := M{"compliant": c.OK}
+	if len(c.Missing) > 0 {
+		out["missing"] = c.Missing
+	}
+	if c.Err != "" {
+		out["error"] = c.Err
+	}
+	if chainAlgs != nil {
+		out["certificate_signatures"] = chainAlgs
+	}
+	return c, out
+}
+
+// cnsaTLSCheck reports whether a server can do TLS 1.3 as the CNSA 2.0
+// profile for US national security systems allows: info, not a warning,
+// for everyone else, since CNSA 2.0 binds only those systems.
+func cnsaTLSCheck(cs *Checks, name string, c *cnsaTLSResult) {
+	switch {
+	case c == nil:
+	case c.OK:
+		cs.add(name, "pass", "a handshake offering only ML-KEM-1024, TLS_AES_256_GCM_SHA384 and ML-DSA-87 completes, every certificate signed with ML-DSA-87", refCNSATLS)
+	case c.Err != "" && len(c.Missing) == 0:
+		cs.add(name, "info", "ML-KEM-1024 and ML-DSA-87 each work, but a handshake offering only them and TLS_AES_256_GCM_SHA384 failed: "+c.Err, refCNSATLS)
+	default:
+		d := "lacks what CNSA 2.0 requires of US national security systems: " + strings.Join(c.Missing, "; ")
+		if c.Err != "" {
+			d += " (the CNSA 2.0 handshake: " + c.Err + ")"
+		}
+		cs.add(name, "info", d, refCNSATLS)
+	}
 }
 
 // runTLSMatrix probes every group, then every signature scheme over a
@@ -727,6 +829,7 @@ func runTLSMatrix(ctx context.Context, dial tlsMatrixDial, sni string, timeout t
 	res.Out["signature_algorithms"] = sigs
 	res.Out["supported_signature_algorithms"] = res.Schemes
 	res.Out["probed_over"] = tlsGroupName(kx)
+	res.CNSA, res.Out["cnsa2"] = p.cnsa(ctx, res)
 	return res, nil
 }
 
@@ -760,4 +863,5 @@ func tlsMatrixChecks(cs *Checks, m *tlsMatrixResult) {
 	default:
 		cs.add("TLS 1.3 signature algorithms", "warn", "no handshake signature was accepted", "RFC 8446 §4.4.3")
 	}
+	cnsaTLSCheck(cs, "CNSA 2.0 TLS", m.CNSA)
 }

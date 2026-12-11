@@ -20,6 +20,8 @@ import (
 var (
 	opensslPQ        = smbEnv("IDPDBG_OPENSSL_PQ", "localhost:14433")
 	opensslClassical = smbEnv("IDPDBG_OPENSSL_CLASSICAL", "localhost:14434")
+	opensslCNSA      = smbEnv("IDPDBG_OPENSSL_CNSA", "localhost:14435")
+	opensslAES128    = smbEnv("IDPDBG_OPENSSL_AES128", "localhost:14436")
 )
 
 func TestOpenSSLTLSMatrixInterop(t *testing.T) {
@@ -71,6 +73,25 @@ func TestOpenSSLTLSMatrixInterop(t *testing.T) {
 			t.Errorf("certificates %v", certs)
 		}
 		wantStatus(t, res, "TLS 1.3 signature algorithms", "info")
+	})
+
+	t.Run("CNSA 2.0", func(t *testing.T) {
+		res := run(t, "tls.probe", M{"host": opensslCNSA, "matrix": true, "versions": false, "timeout": 10}, nil)
+		wantStatus(t, res, "CNSA 2.0 TLS", "pass")
+		if c := res["tls13_support"].(M)["cnsa2"].(M); !slices.Equal(c["certificate_signatures"].([]string), []string{"ML-DSA-87"}) {
+			t.Errorf("cnsa2: %v", c)
+		}
+		// ML-KEM-1024 and ML-DSA-87 work, but not with AES-256.
+		res = run(t, "tls.probe", M{"host": opensslAES128, "matrix": true, "versions": false, "timeout": 10}, nil)
+		wantStatus(t, res, "CNSA 2.0 TLS", "info")
+		if c := checkOf(res, "CNSA 2.0 TLS"); !strings.Contains(c.Detail, "each work") || !strings.Contains(c.Detail, "handshake_failure") {
+			t.Errorf("detail: %s", c.Detail)
+		}
+		// The ML-DSA-65 server: no ML-KEM-1024, no ML-DSA-87.
+		res = run(t, "tls.probe", M{"host": opensslPQ, "matrix": true, "versions": false, "timeout": 10}, nil)
+		if c := checkOf(res, "CNSA 2.0 TLS"); c == nil || c.Status != "info" || !strings.Contains(c.Detail, "ML-KEM-1024 key exchange; ML-DSA-87 handshake signature") {
+			t.Errorf("check: %+v", c)
+		}
 	})
 
 	t.Run("pqc.assess", func(t *testing.T) {

@@ -98,6 +98,9 @@ func TestTLSMatrix(t *testing.T) {
 		if m.Out["probed_over"] != "secp256r1" {
 			t.Errorf("probed over %v", m.Out["probed_over"])
 		}
+		if c := m.CNSA; c == nil || c.OK || !slices.Equal(c.Missing, []string{"ML-DSA-87 handshake signature"}) {
+			t.Errorf("CNSA 2.0: %+v", c)
+		}
 		if sni := <-snis; sni != "localhost" {
 			t.Errorf("SNI %q", sni)
 		}
@@ -173,6 +176,81 @@ func TestTLSMatrix(t *testing.T) {
 		if !slices.Equal(suite["tlsGroups"].([]string), []string{"secp256r1", "X25519MLKEM768"}) ||
 			!slices.Equal(suite["tlsSignatureSchemes"].([]string), []string{"ecdsa_secp256r1_sha256", "mldsa65"}) {
 			t.Errorf("CBOM cipher suite: %v", suite)
+		}
+	})
+}
+
+func TestTLSMatrixCNSA(t *testing.T) {
+	k87, _ := mldsa.GenerateKey(mldsa.MLDSA87())
+	k65, _ := mldsa.GenerateKey(mldsa.MLDSA65())
+	self87 := matrixCert(t, k87)
+	// An ML-DSA-87 key in a certificate an ML-DSA-65 CA signed.
+	caTmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "ML-DSA-65 CA"}, NotBefore: time.Now().Add(-time.Hour),
+		NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, k65.Public(), k65)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca, _ := x509.ParseCertificate(caDER)
+	leafTmpl := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "localhost"}, DNSNames: []string{"localhost"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, ca, k87.Public(), k65)
+	if err != nil {
+		t.Fatal(err)
+	}
+	by65 := tls.Certificate{Certificate: [][]byte{leafDER}, PrivateKey: k87}
+
+	probe := func(t *testing.T, cert tls.Certificate, groups ...tls.CurveID) (*tlsMatrixResult, M) {
+		t.Helper()
+		addr, _ := matrixServer(t, &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}, CurvePreferences: groups})
+		dial := func(ctx context.Context) (net.Conn, error) { return (&net.Dialer{}).DialContext(ctx, "tcp", addr) }
+		m, err := runTLSMatrix(context.Background(), dial, "localhost", 5*time.Second)
+		if err != nil || m.CNSA == nil {
+			t.Fatalf("%v %v", m, err)
+		}
+		return m, run(t, "tls.probe", M{"host": addr, "matrix": true, "versions": false, "timeout": 5}, nil)
+	}
+
+	t.Run("ML-KEM-1024 and an ML-DSA-87 certificate", func(t *testing.T) {
+		m, res := probe(t, self87, tls.MLKEM1024, tls.X25519)
+		if !m.CNSA.OK || !slices.Equal(m.Out["cnsa2"].(M)["certificate_signatures"].([]string), []string{"ML-DSA-87"}) {
+			t.Errorf("%+v %v", m.CNSA, m.Out["cnsa2"])
+		}
+		wantStatus(t, res, "CNSA 2.0 TLS", "pass")
+	})
+
+	t.Run("only the hybrid", func(t *testing.T) {
+		m, res := probe(t, self87, tls.SecP384r1MLKEM1024)
+		if m.CNSA.OK || len(m.CNSA.Missing) != 1 || !strings.Contains(m.CNSA.Missing[0], "SecP384r1MLKEM1024") {
+			t.Errorf("%+v", m.CNSA)
+		}
+		wantStatus(t, res, "CNSA 2.0 TLS", "info")
+	})
+
+	t.Run("an ML-DSA-87 key signed with ML-DSA-65", func(t *testing.T) {
+		m, _ := probe(t, by65, tls.MLKEM1024)
+		if m.CNSA.OK || len(m.CNSA.Missing) != 1 || !strings.Contains(m.CNSA.Missing[0], "signed with ML-DSA-65") {
+			t.Errorf("%+v", m.CNSA)
+		}
+	})
+
+	t.Run("pqc.assess", func(t *testing.T) {
+		addr, _ := matrixServer(t, &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{self87}, CurvePreferences: []tls.CurveID{tls.MLKEM1024}})
+		res := run(t, "pqc.assess", M{"hosts": addr, "matrix": true, "timeout": 5}, nil)
+		noFailures(t, res)
+		wantStatus(t, res, "TLS "+addr+": CNSA 2.0", "pass")
+	})
+
+	t.Run("the parts work, the handshake does not", func(t *testing.T) {
+		var cs Checks
+		cnsaTLSCheck(&cs, "c", &cnsaTLSResult{Err: "the server refused: handshake_failure"})
+		if len(cs) != 1 || cs[0].Status != "info" || !strings.Contains(cs[0].Detail, "each work") {
+			t.Errorf("%+v", cs)
+		}
+		cs = nil
+		cnsaTLSCheck(&cs, "c", nil)
+		if len(cs) != 0 {
+			t.Errorf("%+v", cs)
 		}
 	})
 }

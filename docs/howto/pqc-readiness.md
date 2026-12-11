@@ -94,6 +94,16 @@ idpdbg pqc assess --metadata https://sts.example.com/FederationMetadata/2007-06/
   certificate the server sends for it (key type and size, and what the
   certificate itself is signed with).
 
+- **CNSA 2.0**: when the server accepts ML-KEM-1024 and signs with
+  ML-DSA-87, one more handshake offering only what the CNSA 2.0 TLS
+  profile allows (draft-becker-cnsa2-tls-profile): ML-KEM-1024,
+  TLS_AES_256_GCM_SHA384 and ML-DSA-87, with every certificate sent
+  signed with ML-DSA-87. Otherwise the check lists what is missing. The
+  common X25519MLKEM768 protects recorded traffic, but CNSA 2.0 allows
+  neither ML-KEM-768 nor a hybrid in its TLS profile. The check is `info`
+  when a server falls short: CNSA 2.0 binds US national security systems
+  only.
+
 A server with an ML-DSA certificate next to a classical one usually sends
 the classical one to clients that offer both. `pqc assess` reports that as
 a pass of its own: clients that ask for ML-DSA get it. `--cbom` then lists

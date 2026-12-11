@@ -42,7 +42,8 @@ authenticator, registered at Keycloak; composite ML-DSA JWTs
 ML-DSA (draft-eastlake-rfc9231bis-xmlsec-uris) for SAML and WS-Federation;
 the TLS 1.3 support matrix (every key exchange group and signature
 algorithm a server accepts, ML-KEM and ML-DSA included) in `tls probe` and
-`pqc assess`, tested against OpenSSL 3.5.
+`pqc assess`, tested against OpenSSL 3.5, with a check for a handshake
+with only the CNSA 2.0 algorithms.
 Next, in this order:
 
 - ML-DSA token signing against a real IdP in CI, once Keycloak merges it

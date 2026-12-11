@@ -408,7 +408,7 @@ func init() {
 			{Name: "versions", Type: "bool", Desc: "Also test which TLS versions the server accepts (direct TLS only)", Default: true},
 			{Name: "ocsp", Type: "bool", Desc: "Also ask the leaf certificate's OCSP responder for its status (a stapled response is always checked)"},
 			{Name: "crl", Type: "bool", Desc: "Also download the leaf certificate's CRL and check it is not listed"},
-			{Name: "matrix", Type: "bool", Desc: "Also list every TLS 1.3 key exchange group (ML-KEM and the hybrids included) and handshake signature algorithm (ML-DSA included) the server accepts, one handshake each (direct TLS only)"},
+			{Name: "matrix", Type: "bool", Desc: "Also list every TLS 1.3 key exchange group (ML-KEM and the hybrids included) and handshake signature algorithm (ML-DSA included) the server accepts, one handshake each, and whether a handshake with only the CNSA 2.0 algorithms (ML-KEM-1024, AES-256-GCM, ML-DSA-87) works (direct TLS only)"},
 		},
 		Run: runTLSProbe,
 	})

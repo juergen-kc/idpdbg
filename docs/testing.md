@@ -220,7 +220,11 @@ PKINIT, although RFC 8062 says it should with Diffie-Hellman too.
   HelloRetryRequest, and exactly those signature algorithms, each with its
   certificate (Ed448 named although Go cannot parse it); `pqc assess`
   reports the ML-DSA certificate that the server sends only to clients
-  offering ML-DSA. Go's own TLS server covers the same on every platform,
+  offering ML-DSA. Two more servers have an ML-DSA-87 certificate and only
+  ML-KEM-1024: with TLS_AES_256_GCM_SHA384 the CNSA 2.0 handshake
+  completes; with only TLS_AES_128_GCM_SHA256 the group and the signature
+  each work, the CNSA 2.0 handshake is refused, and idpdbg says so. Go's
+  own TLS server covers the same on every platform,
   with every group idpdbg computes taken through to the decrypted
   certificate.
 - The public test transmitter ssf.caep.dev, by hand with a token from its
