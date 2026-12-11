@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.64.0] - 2026-12-10
+
 ### Added
 - `radius eap` with TEAP runs inner EAP-TLS (`inner tls`, with `eap_cert`
   and `eap_key`), as a Windows machine authenticates with its certificate,
@@ -1421,7 +1423,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.63.0...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.64.0...HEAD
+[0.64.0]: https://github.com/juergen-kc/idpdbg/compare/v0.63.0...v0.64.0
 [0.63.0]: https://github.com/juergen-kc/idpdbg/compare/v0.62.0...v0.63.0
 [0.62.0]: https://github.com/juergen-kc/idpdbg/compare/v0.61.0...v0.62.0
 [0.61.0]: https://github.com/juergen-kc/idpdbg/compare/v0.60.0...v0.61.0
