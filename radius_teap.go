@@ -1,8 +1,9 @@
 package main
 
 // TEAP (RFC 9930, which revises RFC 7170): a TLS tunnel like PEAP's, inside
-// which TLVs carry the inner method (EAP-MSCHAPv2, or a user name and
-// password in Basic-Password-Auth), its Intermediate-Result, and a
+// which TLVs carry the inner methods (EAP-MSCHAPv2, EAP-TLS in
+// radius_teap_tls.go, or a user name and password in Basic-Password-Auth),
+// each with its Intermediate-Result and a
 // Crypto-Binding TLV that proves both ends derived the same keys from the
 // tunnel and the inner method. The session's MSK comes from that chain of
 // keys, not from the TLS session itself.
@@ -68,19 +69,31 @@ var teapErrors = map[uint32]string{1: "user account expires soon", 2: "user acco
 	2004: "the first inner method did not derive EMSK", 2005: "no MSK Compound MAC", 2006: "the MSK Compound MAC fails verification",
 	2007: "no EMSK Compound MAC", 2008: "the EMSK Compound MAC fails verification", 2009: "an EMSK Compound MAC, but the inner method derived no EMSK"}
 
-// teapRun is the TEAP state of one exchange.
+// teapRun is the TEAP state of one exchange. Like FreeRADIUS, it keeps the
+// two chains of RFC 9930 §6.2.2 apart: the MSK chain advances with every
+// inner method that has a key, the EMSK chain only with methods that
+// export an EMSK. The S-IMCK of the chain this side's Compound MAC used
+// becomes the S-IMCK for the session keys.
 type teapRun struct {
 	outerServer []byte // the Outer TLVs of the server's first message
 	newHash     func() hash.Hash
-	simck       []byte
-	imsk        []byte // the IMSK of the inner method that just finished; nil while none has
+	simck       []byte // S-IMCK[j], for the session keys
+	simckMSK    []byte
+	simckEMSK   []byte
+	msk, emsk   []byte // the keys of the inner method that just finished
 	noKey       bool   // that method derived no key (Basic-Password-Auth)
+	keyed       bool   // an earlier inner method had a key, which the chain carries on
 	method      string // the inner method the server ran
+	methods     []string
 	idType      uint16
 	idTypeM     bool // the server's Identity-Type had the M bit, which idpdbg mirrors
+	idTypeNoted bool
 	bindings    int
 	bindingOK   bool
 	result      string
+	cert        *tls.Certificate // the client certificate for inner EAP-TLS
+	outer       *tls.Conn        // the tunnel, which inner EAP-TLS reads and writes itself
+	pending     []byte           // a message the inner EAP-TLS read that ended it
 }
 
 type teapTLV struct {
@@ -180,7 +193,7 @@ func (r *eapRun) teapStart(st tls.ConnectionState) error {
 	}
 	var name string
 	r.teap.newHash, name = teapSuiteHash(st.CipherSuite)
-	r.teap.simck = seed
+	r.teap.simck, r.teap.simckMSK, r.teap.simckEMSK = seed, seed, seed
 	r.out["teap_prf_hash"] = name
 	return nil
 }
@@ -204,9 +217,14 @@ func (r *eapRun) teapCompoundMAC(cmk, binding []byte) []byte {
 // (RFC 9930 §4.2.6).
 func (r *eapRun) teapBinding(v []byte) ([]byte, uint32) {
 	t := r.teap
+	t.bindings++
+	name := "TEAP Crypto-Binding from the server"
+	if t.bindings > 1 {
+		name += fmt.Sprintf(" (inner method %d)", t.bindings)
+	}
 	ref := teapRef + " §4.2.13"
 	if len(v) != 76 {
-		r.cs.add("TEAP Crypto-Binding from the server", "fail", fmt.Sprintf("%d bytes instead of 76", len(v)), ref)
+		r.cs.add(name, "fail", fmt.Sprintf("%d bytes instead of 76", len(v)), ref)
 		return nil, 2003
 	}
 	ver, recv, flags, sub, nonce := v[1], v[2], v[3]>>4, v[3]&0x0f, v[4:36]
@@ -230,53 +248,78 @@ func (r *eapRun) teapBinding(v []byte) ([]byte, uint32) {
 	if len(problems) > 0 {
 		code = 2003
 	}
-	// IMCK[j] from the inner method that just finished: its MSK, or zeros.
-	imsk := t.imsk
-	if imsk == nil {
-		imsk = make([]byte, 32)
+	// IMCK[j] of each chain from the inner method that just finished
+	// (RFC 9930 §6.2.1): the MSK chain from its MSK, or zeros; the EMSK
+	// chain from its EMSK, when it has one.
+	imskMSK := make([]byte, 32)
+	copy(imskMSK, t.msk)
+	imckMSK := teapPRF(t.newHash, t.simckMSK, "Inner Methods Compound Keys", imskMSK, 60)
+	var imckEMSK []byte
+	if t.emsk != nil {
+		imsk := teapPRF(t.newHash, t.emsk, "TEAPbindkey@ietf.org", []byte{0, 0, 64}, 32)
+		imckEMSK = teapPRF(t.newHash, t.simckEMSK, "Inner Methods Compound Keys", imsk, 60)
 	}
-	imck := teapPRF(t.newHash, t.simck, "Inner Methods Compound Keys", imsk, 60)
-	cmk := imck[40:]
-	t.bindings++
 	switch {
 	case code != 0:
-	case flags&2 == 0:
+	case flags&2 == 0 && t.emsk == nil:
 		problems = append(problems, "no MSK Compound MAC: the inner method derives no EMSK, so only an MSK Compound MAC can be checked")
 		code = 2005
-	case !hmac.Equal(r.teapCompoundMAC(cmk, v), v[56:76]):
+	case flags&2 != 0 && !hmac.Equal(r.teapCompoundMAC(imckMSK[40:], v), v[56:76]):
 		problems = append(problems, "the MSK Compound MAC does not verify: the server derived other keys (another inner MSK, another tunnel: a man in the middle), or computes the MAC another way")
 		code = 2006
-	case flags&1 != 0:
+	case flags&1 != 0 && t.emsk == nil:
 		problems = append(problems, "an EMSK Compound MAC, although the inner method derives no EMSK")
 		code = 2009
+	case flags&1 != 0 && !hmac.Equal(r.teapCompoundMAC(imckEMSK[40:], v), v[36:56]):
+		problems = append(problems, "the EMSK Compound MAC does not verify: the server derived another inner EMSK or another tunnel (a man in the middle), or computes the MAC another way")
+		code = 2008
 	}
 	if len(problems) > 0 {
-		r.cs.add("TEAP Crypto-Binding from the server", "fail", strings.Join(problems, "; "), ref)
+		r.cs.add(name, "fail", strings.Join(problems, "; "), ref)
 		return nil, code
 	}
-	detail := fmt.Sprintf("the MSK Compound MAC verifies (inner method %d, %s, IMSK from ", t.bindings, t.method)
-	if t.noKey || t.imsk == nil {
-		detail += "zeros)"
-	} else {
-		detail += "the inner MSK)"
+	macs := map[byte]string{1: "the EMSK Compound MAC verifies", 2: "the MSK Compound MAC verifies", 3: "the MSK and EMSK Compound MACs verify"}[flags]
+	imsk := "the inner MSK"
+	switch {
+	case t.emsk != nil:
+		imsk = "the inner EMSK and MSK"
+	case t.noKey || t.msk == nil:
+		imsk = "zeros"
 	}
-	r.cs.add("TEAP Crypto-Binding from the server", "pass", detail, teapRef+" §6.3")
-	if t.noKey || t.imsk == nil {
-		r.cs.add("TEAP crypto-binding strength", "warn", "the inner method derives no key, so the Compound MAC is computed from an all-zero IMSK: it does not tie the password exchange to this tunnel, and a man in the middle who terminates the tunnel goes unnoticed", teapRef+" §6.2.1")
+	r.cs.add(name, "pass", fmt.Sprintf("%s (inner method %d, %s, IMSK from %s)", macs, t.bindings, t.method, imsk), teapRef+" §6.3")
+	if t.emsk != nil && flags&1 == 0 {
+		r.cs.add("TEAP EMSK Compound MAC", "info", "the inner method exports an EMSK, but the server sent only the MSK Compound MAC; RFC 9930 prefers the EMSK, which binds the inner method to the tunnel more tightly", teapRef+" §6.2.1")
+	}
+	if (t.noKey || t.msk == nil) && t.emsk == nil {
+		if t.keyed {
+			r.cs.add("TEAP crypto-binding strength", "info", "the inner method derives no key; its Compound MAC is still bound to the tunnel through the keys of the earlier inner method", teapRef+" §6.2.1")
+		} else {
+			r.cs.add("TEAP crypto-binding strength", "warn", "the inner method derives no key, so the Compound MAC is computed from an all-zero IMSK: it does not tie the password exchange to this tunnel, and a man in the middle who terminates the tunnel goes unnoticed", teapRef+" §6.2.1")
+		}
 	}
 	// S-IMCK[j]. Like wpa_supplicant and FreeRADIUS, a method without a key
 	// keeps S-IMCK[j-1] for the session keys.
-	if !t.noKey && t.imsk != nil {
-		t.simck = imck[:40]
+	if !t.noKey && t.msk != nil {
+		t.simckMSK = imckMSK[:40]
+		t.keyed = true
 	}
-	t.imsk, t.noKey = nil, false
+	t.simck = t.simckMSK
+	respFlags := byte(2)
+	if t.emsk != nil {
+		t.simckEMSK, t.simck = imckEMSK[:40], imckEMSK[:40]
+		respFlags = 3
+	}
+	t.msk, t.emsk, t.noKey = nil, nil, false
 	t.bindingOK = true
 
 	resp := make([]byte, 76)
-	resp[1], resp[2], resp[3] = 1, teapVersion, 2<<4|1 // MSK Compound MAC, Binding Response
+	resp[1], resp[2], resp[3] = 1, teapVersion, respFlags<<4|1 // Binding Response
 	copy(resp[4:36], nonce)
 	resp[35] |= 1
-	copy(resp[56:], r.teapCompoundMAC(cmk, resp))
+	if respFlags&1 != 0 {
+		copy(resp[36:56], r.teapCompoundMAC(imckEMSK[40:], resp))
+	}
+	copy(resp[56:], r.teapCompoundMAC(imckMSK[40:], resp))
 	return resp, 0
 }
 
@@ -411,9 +454,9 @@ func (r *eapRun) teapInner(b []byte) ([]byte, error) {
 		r.teapResult(result, t.bindingOK, sent)
 
 	case bpReq:
-		if r.inner == "mschapv2" {
+		if r.teapPasswordInner() != "password" {
 			sent(teapEncode(teapNAK, true, []byte{0, 0, 0, 0, 0, teapBasicPwReq}), "NAK (Basic-Password-Auth-Req)")
-			r.cs.add("TEAP inner method", "info", "the server asked for Basic-Password-Auth; inner is mschapv2, so idpdbg declined it", teapRef+" §3.6.3")
+			r.cs.add("TEAP inner method", "info", "the server asked for Basic-Password-Auth; inner is "+r.inner+", so idpdbg declined it", teapRef+" §3.6.3")
 			break
 		}
 		t.method, t.noKey = "Basic-Password-Auth", true
@@ -422,7 +465,7 @@ func (r *eapRun) teapInner(b []byte) ([]byte, error) {
 		v = append(v, r.pw...)
 		idType()
 		sent(teapEncode(teapBasicPwResp, true, v), "Basic-Password-Auth-Resp (user name and password)")
-		t.imsk = make([]byte, 32)
+		t.methods = append(t.methods, t.method)
 
 	case payload != nil:
 		if err := r.teapPayload(payload, sent, idType); err != nil {
@@ -492,22 +535,49 @@ func (r *eapRun) teapEAP(e *eapPacket) ([]byte, error) {
 	case e.Code != eapRequest:
 		return nil, fmt.Errorf("unexpected inner %s", e)
 	case e.Type == eapTypeIdentity:
-		return reply(eapTypeIdentity, []byte(r.user)), nil
-	case e.Type == eapTypeMSCHAPv2 && r.inner == "mschapv2":
+		return reply(eapTypeIdentity, []byte(r.teapIdentity())), nil
+	case e.Type == eapTypeTLS && r.teapInnerTLS():
+		resp, err := r.teapTLS(e)
+		if err == nil && len(e.Data) > 0 && e.Data[0]&eapFlagStart != 0 {
+			r.teap.methods = append(r.teap.methods, "EAP-TLS")
+		}
+		return resp, err
+	case e.Type == eapTypeMSCHAPv2 && r.teapPasswordInner() == "mschapv2":
+		if len(e.Data) > 0 && e.Data[0] == 1 { // the Challenge starts the method
+			r.teap.methods = append(r.teap.methods, "EAP-MSCHAPv2")
+		}
 		r.teap.method = "EAP-MSCHAPv2"
 		resp, err := r.mschapInner(e, reply)
 		if err == nil && len(e.Data) > 0 && e.Data[0] == 3 && r.mschapNT != nil {
 			// MS-CHAPv2 Success: the inner method has finished.
-			r.teap.imsk = teapMSCHAPv2IMSK(r.pw, r.mschapNT)
+			r.teap.msk = teapMSCHAPv2IMSK(r.pw, r.mschapNT)
 		}
 		return resp, err
 	}
-	if r.inner == "password" {
+	var offer []byte
+	var names []string
+	if r.teapInnerTLS() {
+		offer, names = append(offer, eapTypeTLS), append(names, "EAP-TLS")
+	}
+	if r.teapPasswordInner() == "mschapv2" {
+		offer, names = append(offer, eapTypeMSCHAPv2), append(names, "EAP-MSCHAPv2")
+	}
+	if len(offer) == 0 {
 		r.cs.add("TEAP inner method", "fail", fmt.Sprintf("the server runs inner EAP-%s instead of Basic-Password-Auth; idpdbg answered with a Nak offering no other EAP method (use inner mschapv2)", eapTypeName(e.Type)), teapRef+" §3.6.3")
 		return reply(eapTypeNak, []byte{0}), nil
 	}
-	r.cs.add("TEAP inner method", "info", fmt.Sprintf("the server proposed inner EAP-%s; idpdbg answered with a Nak asking for EAP-MSCHAPv2", eapTypeName(e.Type)), eapRef+" §5.3.1")
-	return reply(eapTypeNak, []byte{eapTypeMSCHAPv2}), nil
+	r.cs.add("TEAP inner method", "info", fmt.Sprintf("the server proposed inner EAP-%s; idpdbg answered with a Nak asking for %s", eapTypeName(e.Type), strings.Join(names, " or ")), eapRef+" §5.3.1")
+	return reply(eapTypeNak, offer), nil
+}
+
+// teapIdentity is the inner identity: for a machine (Identity-Type 2) with
+// a client certificate, the certificate's common name, as Windows sends
+// host/ and the machine's name; otherwise the user name.
+func (r *eapRun) teapIdentity() string {
+	if r.teap.idType == 2 && r.teap.cert != nil && r.teap.cert.Leaf != nil && r.teap.cert.Leaf.Subject.CommonName != "" {
+		return r.teap.cert.Leaf.Subject.CommonName
+	}
+	return r.user
 }
 
 // teapFinish derives the TEAP MSK from the last S-IMCK (RFC 9930 §6.4).
@@ -519,7 +589,10 @@ func (r *eapRun) teapFinish() {
 	if t.result != "" {
 		r.out["teap_result"] = t.result
 	}
-	if t.method != "" {
+	switch {
+	case len(t.methods) > 1:
+		r.out["inner"] = strings.Join(t.methods, ", then ")
+	case t.method != "":
 		r.out["inner"] = t.method
 	}
 	if t.result == "success" {

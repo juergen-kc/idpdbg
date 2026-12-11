@@ -5,5 +5,8 @@ COPY raddb/mods-config/files/authorize /etc/raddb/mods-config/files/authorize
 COPY raddb/sites-enabled/radsec /etc/raddb/sites-enabled/radsec
 COPY raddb/mods-enabled/eap /etc/raddb/mods-enabled/eap
 COPY raddb/sites-enabled/coa /etc/raddb/sites-enabled/coa
+COPY raddb/policy.d/teap_identity /etc/raddb/policy.d/teap_identity
+# Call it first in the default site's authorize section.
+RUN sed -i 's/^authorize {$/authorize {\n\tteap_identity/' /etc/raddb/sites-enabled/default && grep -q '^	teap_identity$' /etc/raddb/sites-enabled/default
 # In the foreground with every request in the log; threaded, as RadSec needs.
 CMD ["radiusd", "-fxx", "-l", "stdout"]

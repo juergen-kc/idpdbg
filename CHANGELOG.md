@@ -14,6 +14,25 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Added
+- `radius eap` with TEAP runs inner EAP-TLS (`inner tls`, with `eap_cert`
+  and `eap_key`), as a Windows machine authenticates with its certificate,
+  and chains it to the user's method (`inner tls+mschapv2` or
+  `tls+password`), as Windows chains machine and user. The inner identity
+  of a machine is its certificate's common name. idpdbg keeps the MSK and
+  EMSK key chains of RFC 9930 §6.2.2 apart, checks the EMSK Compound MAC
+  of a method that exports an EMSK (Error 2008 when it fails), answers
+  with both MACs, and derives the session keys from the chain its own
+  MAC used. The inner handshake gets its own server certificate checks,
+  named "inner EAP-TLS: …", and its TLS version and cipher suite are in
+  `inner_tls`. Tested against FreeRADIUS, whose policy asks for a machine
+  or a machine and then a user, and its inner EAP-TLS runs TLS 1.3 inside
+  the TLS 1.2 tunnel.
+
+### Changed
+- `radius eap` allows 150 round trips instead of 60, as a chained TEAP
+  exchange with small fragments needs more.
+
 ### Fixed
 - The lifetime check on TLS server certificates in `pki decode`,
   `pki verify` and `tls probe` follows the

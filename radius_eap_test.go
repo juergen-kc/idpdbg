@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -26,8 +28,9 @@ type mockEAP struct {
 	clientCAs *x509.CertPool
 	frag      int
 	tlsMax    uint16
-	badMPPE   bool   // hand the access point keys that differ from the MSK
-	teapMode  string // "" (EAP-MSCHAPv2), "password", "badmac" or "nobinding"
+	badMPPE   bool         // hand the access point keys that differ from the MSK
+	machineID atomic.Value // the inner identity of the latest machine (EAP-TLS) method; mu is held while serve runs
+	teapMode  string       // "" (EAP-MSCHAPv2), "password", "badmac", "nobinding", "tls", "tls+mschapv2", "tlsmsk" (EAP-TLS with only the MSK Compound MAC) or "bademsk"
 	mu        sync.Mutex
 	sessions  map[string]*eapSrv
 	n         int
@@ -264,17 +267,19 @@ func (m *mockEAP) serve(s *eapSrv) {
 	case eapTypePEAP:
 		s.ok = mockPEAP(tc, buf)
 	case eapTypeTEAP:
-		s.ok, s.msk = mockTEAP(tc, buf, s.outer, s.mode)
+		s.ok, s.msk = m.mockTEAP(tc, buf, s.outer, s.mode)
 	}
 }
 
-// mockTEAP runs TEAP's Phase 2 as FreeRADIUS does: Identity-Type and an
-// EAP-Request/Identity, inner EAP-MSCHAPv2 (or Basic-Password-Auth), then
-// Intermediate-Result, Crypto-Binding and Result in one message.
-func mockTEAP(tc *tls.Conn, buf []byte, outer []byte, mode string) (bool, []byte) {
+// mockTEAP runs TEAP's Phase 2 as FreeRADIUS does: for each inner method,
+// Identity-Type and an EAP-Request/Identity, the method (EAP-MSCHAPv2,
+// EAP-TLS or Basic-Password-Auth), then Intermediate-Result and
+// Crypto-Binding, with Result in the last method's message. It keeps the
+// MSK and EMSK chains of RFC 9930 §6.2.2 apart.
+func (m *mockEAP) mockTEAP(tc *tls.Conn, buf []byte, outer []byte, mode string) (bool, []byte) {
 	st := tc.ConnectionState()
 	newHash, _ := teapSuiteHash(st.CipherSuite)
-	simck, err := st.ExportKeyingMaterial("EXPORTER: teap session key seed", nil, 40)
+	seed, err := st.ExportKeyingMaterial("EXPORTER: teap session key seed", nil, 40)
 	if err != nil {
 		return false, nil
 	}
@@ -294,85 +299,274 @@ func mockTEAP(tc *tls.Conn, buf []byte, outer []byte, mode string) (bool, []byte
 		return m
 	}
 	payload := func(p *eapPacket) []byte { return teapEncode(teapEAPPayload, true, p.encode()) }
-	user := teapEncode(teapIdentityType, true, []byte{0, 1})
-	imsk := make([]byte, 32)
-	good, keyed := false, true
-	if mode == "password" {
-		tc.Write(append(user, teapEncode(teapBasicPwReq, true, nil)...))
-		r := recv()
-		v := r[teapBasicPwResp]
-		if len(v) < 2 || r[teapIdentityType] == nil {
-			return false, nil
-		}
-		u := v[1 : 1+v[0]]
-		pw := v[2+v[0]:]
-		good, keyed = string(u) == "alice" && string(pw) == "wonderland", false
-	} else {
-		tc.Write(append(user, payload(&eapPacket{Code: eapRequest, ID: 10, Type: eapTypeIdentity})...))
-		r := recv()
-		if r[teapIdentityType] == nil {
-			return false, nil
-		}
-		if e, err := parseEAP(r[teapEAPPayload]); err != nil || e.Type != eapTypeIdentity || string(e.Data) != "alice" {
-			return false, nil
-		}
-		authCh := randomBytes(16)
-		ch := append(append([]byte{1, 7, 0, 0, 16}, authCh...), "mock"...)
-		binary.BigEndian.PutUint16(ch[2:], uint16(len(ch)))
-		tc.Write(payload(&eapPacket{Code: eapRequest, ID: 11, Type: eapTypeMSCHAPv2, Data: ch}))
-		e, err := parseEAP(recv()[teapEAPPayload])
-		if err != nil || e.Type != eapTypeMSCHAPv2 || len(e.Data) < 54 || e.Data[0] != 2 {
-			return false, nil
-		}
-		nt, ar := msCHAPv2("alice", "wonderland", authCh, e.Data[5:21])
-		good = string(e.Data[54:]) == "alice" && bytes.Equal(nt, e.Data[29:53])
-		if !good {
-			tc.Write(payload(&eapPacket{Code: eapRequest, ID: 12, Type: eapTypeMSCHAPv2, Data: append([]byte{4, 7, 0, 0}, "E=691 R=0 V=3"...)}))
-			recv()
-			tc.Write(append(teapEncode(teapIntermediate, true, []byte{0, 2}), teapEncode(teapResult, true, []byte{0, 2})...))
-			recv()
-			return false, nil
-		}
-		tc.Write(payload(&eapPacket{Code: eapRequest, ID: 12, Type: eapTypeMSCHAPv2, Data: append([]byte{3, 7, 0, 0}, ar+" M=welcome"...)}))
+	methods := map[string][]string{"password": {"password"}, "tls": {"tls"}, "tlsmsk": {"tls"}, "bademsk": {"tls"}, "tls+mschapv2": {"tls", "mschapv2"}}[mode]
+	if methods == nil {
+		methods = []string{"mschapv2"}
+	}
+	simckMSK, simckEMSK, simck := seed, seed, seed
+	fail := func() (bool, []byte) {
+		tc.Write(append(teapEncode(teapIntermediate, true, []byte{0, 2}), teapEncode(teapResult, true, []byte{0, 2})...))
 		recv()
-		imsk = teapMSCHAPv2IMSK("wonderland", nt)
-	}
-	imck := teapPRF(newHash, simck, "Inner Methods Compound Keys", imsk, 60)
-	if keyed {
-		simck = imck[:40]
-	}
-	mac := func(b []byte) []byte {
-		z := append([]byte(nil), b...)
-		clear(z[36:76])
-		h := hmac.New(newHash, imck[40:])
-		h.Write(append(append(teapEncode(teapCryptoBinding, true, z), eapTypeTEAP), outer...))
-		return h.Sum(nil)[:20]
-	}
-	cb := make([]byte, 76)
-	cb[1], cb[2], cb[3] = 1, 1, 2<<4
-	copy(cb[4:36], randomBytes(32))
-	cb[35] &^= 1
-	copy(cb[56:], mac(cb))
-	if mode == "badmac" {
-		cb[60] ^= 1
-	}
-	msg := teapEncode(teapIntermediate, true, []byte{0, 1})
-	if mode != "nobinding" {
-		msg = append(msg, teapEncode(teapCryptoBinding, true, cb)...)
-	}
-	tc.Write(append(msg, teapEncode(teapResult, true, []byte{0, 1})...))
-	r := recv()
-	resp := r[teapCryptoBinding]
-	if !good || len(resp) != 76 || !bytes.Equal(r[teapResult], []byte{0, 1}) || !bytes.Equal(r[teapIntermediate], []byte{0, 1}) {
 		return false, nil
 	}
-	want := append([]byte(nil), cb[4:36]...)
-	want[31] |= 1
-	if resp[3] != 2<<4|1 || !bytes.Equal(resp[4:36], want) || !hmac.Equal(resp[56:76], mac(resp)) {
-		return false, nil
+	for i, method := range methods {
+		idType := teapEncode(teapIdentityType, true, []byte{0, 1})
+		if method == "tls" {
+			idType = teapEncode(teapIdentityType, true, []byte{0, 2})
+		}
+		var msk, emsk []byte
+		keyed := true
+		if method == "password" {
+			tc.Write(append(idType, teapEncode(teapBasicPwReq, true, nil)...))
+			r := recv()
+			v := r[teapBasicPwResp]
+			if len(v) < 2 || r[teapIdentityType] == nil {
+				return false, nil
+			}
+			u := v[1 : 1+v[0]]
+			pw := v[2+v[0]:]
+			if string(u) != "alice" || string(pw) != "wonderland" {
+				return fail()
+			}
+			keyed = false
+		} else {
+			tc.Write(append(idType, payload(&eapPacket{Code: eapRequest, ID: 10, Type: eapTypeIdentity})...))
+			r := recv()
+			if r[teapIdentityType] == nil {
+				return false, nil
+			}
+			e, err := parseEAP(r[teapEAPPayload])
+			if err != nil || e.Type != eapTypeIdentity {
+				return false, nil
+			}
+			if method == "tls" {
+				m.machineID.Store(string(e.Data))
+			} else if string(e.Data) != "alice" {
+				return false, nil
+			}
+			if method == "tls" {
+				if msk, emsk = m.mockInnerTLS(tc, buf); msk == nil {
+					return fail()
+				}
+			} else {
+				authCh := randomBytes(16)
+				ch := append(append([]byte{1, 7, 0, 0, 16}, authCh...), "mock"...)
+				binary.BigEndian.PutUint16(ch[2:], uint16(len(ch)))
+				tc.Write(payload(&eapPacket{Code: eapRequest, ID: 11, Type: eapTypeMSCHAPv2, Data: ch}))
+				e, err := parseEAP(recv()[teapEAPPayload])
+				if err != nil || e.Type != eapTypeMSCHAPv2 || len(e.Data) < 54 || e.Data[0] != 2 {
+					return false, nil
+				}
+				nt, ar := msCHAPv2("alice", "wonderland", authCh, e.Data[5:21])
+				if string(e.Data[54:]) != "alice" || !bytes.Equal(nt, e.Data[29:53]) {
+					tc.Write(payload(&eapPacket{Code: eapRequest, ID: 12, Type: eapTypeMSCHAPv2, Data: append([]byte{4, 7, 0, 0}, "E=691 R=0 V=3"...)}))
+					recv()
+					return fail()
+				}
+				tc.Write(payload(&eapPacket{Code: eapRequest, ID: 12, Type: eapTypeMSCHAPv2, Data: append([]byte{3, 7, 0, 0}, ar+" M=welcome"...)}))
+				recv()
+				msk = teapMSCHAPv2IMSK("wonderland", nt)
+			}
+		}
+		imsk := make([]byte, 32)
+		copy(imsk, msk)
+		imckMSK := teapPRF(newHash, simckMSK, "Inner Methods Compound Keys", imsk, 60)
+		var imckEMSK []byte
+		flags := byte(2)
+		if emsk != nil {
+			imckEMSK = teapPRF(newHash, simckEMSK, "Inner Methods Compound Keys", teapPRF(newHash, emsk, "TEAPbindkey@ietf.org", []byte{0, 0, 64}, 32), 60)
+			if mode != "tlsmsk" {
+				flags = 3
+			}
+		}
+		mac := func(cmk, b []byte) []byte {
+			z := append([]byte(nil), b...)
+			clear(z[36:76])
+			h := hmac.New(newHash, cmk)
+			h.Write(append(append(teapEncode(teapCryptoBinding, true, z), eapTypeTEAP), outer...))
+			return h.Sum(nil)[:20]
+		}
+		cb := make([]byte, 76)
+		cb[1], cb[2], cb[3] = 1, 1, flags<<4
+		copy(cb[4:36], randomBytes(32))
+		cb[35] &^= 1
+		if flags&1 != 0 {
+			copy(cb[36:56], mac(imckEMSK[40:], cb))
+		}
+		copy(cb[56:], mac(imckMSK[40:], cb))
+		switch mode {
+		case "badmac":
+			cb[60] ^= 1
+		case "bademsk":
+			cb[40] ^= 1
+		}
+		last := i == len(methods)-1
+		msg := teapEncode(teapIntermediate, true, []byte{0, 1})
+		if mode != "nobinding" {
+			msg = append(msg, teapEncode(teapCryptoBinding, true, cb)...)
+		}
+		if last {
+			msg = append(msg, teapEncode(teapResult, true, []byte{0, 1})...)
+		}
+		tc.Write(msg)
+		r := recv()
+		resp := r[teapCryptoBinding]
+		if len(resp) != 76 || !bytes.Equal(r[teapIntermediate], []byte{0, 1}) || (last && !bytes.Equal(r[teapResult], []byte{0, 1})) {
+			return false, nil
+		}
+		want := append([]byte(nil), cb[4:36]...)
+		want[31] |= 1
+		rflags := resp[3] >> 4
+		wantFlags := byte(2)
+		if emsk != nil {
+			wantFlags = 3
+		}
+		if resp[3]&0x0f != 1 || rflags != wantFlags || !bytes.Equal(resp[4:36], want) || !hmac.Equal(resp[56:76], mac(imckMSK[40:], resp)) ||
+			(rflags&1 != 0 && !hmac.Equal(resp[36:56], mac(imckEMSK[40:], resp))) {
+			return false, nil
+		}
+		if keyed {
+			simckMSK = imckMSK[:40]
+		}
+		simck = simckMSK
+		if emsk != nil {
+			simckEMSK, simck = imckEMSK[:40], imckEMSK[:40]
+		}
 	}
 	return true, teapPRF(newHash, simck, "Session Key Generating Function", nil, 64)
 }
+
+// mockInnerTLS runs the server side of inner EAP-TLS over EAP-Payload TLVs,
+// fragmenting and acknowledging as FreeRADIUS does, and returns the MSK and
+// EMSK, or nil.
+func (m *mockEAP) mockInnerTLS(outer *tls.Conn, buf []byte) ([]byte, []byte) {
+	c := &mockInnerConn{tc: outer, buf: buf, frag: m.frag, id: 20}
+	cfg := &tls.Config{Certificates: []tls.Certificate{m.cert}, MaxVersion: m.tlsMax, SessionTicketsDisabled: true,
+		ClientCAs: m.clientCAs, ClientAuth: tls.RequireAndVerifyClientCert}
+	tc := tls.Server(c, cfg)
+	if err := tc.Handshake(); err != nil {
+		return nil, nil
+	}
+	st := tc.ConnectionState()
+	if st.Version >= tls.VersionTLS13 {
+		tc.Write([]byte{0}) // the commitment message
+	}
+	// The server's last flight, and the client's empty acknowledgement.
+	if c.flush() != nil || len(c.last) != 1 {
+		return nil, nil
+	}
+	msk, emsk, _, err := eapKeys(st, eapTypeTLS)
+	if err != nil {
+		return nil, nil
+	}
+	return msk, emsk
+}
+
+type mockInnerConn struct {
+	tc      *tls.Conn
+	buf     []byte
+	frag    int
+	id      byte
+	started bool
+	in, out bytes.Buffer
+	last    []byte // the data of the client's latest EAP-TLS response
+}
+
+func (c *mockInnerConn) request(flags byte, data []byte) error {
+	c.id++
+	p := &eapPacket{Code: eapRequest, ID: c.id, Type: eapTypeTLS, Data: append([]byte{flags}, data...)}
+	_, err := c.tc.Write(teapEncode(teapEAPPayload, true, p.encode()))
+	return err
+}
+
+func (c *mockInnerConn) response() (*eapPacket, error) {
+	n, err := c.tc.Read(c.buf)
+	if err != nil {
+		return nil, err
+	}
+	tlvs, err := parseTEAPTLVs(c.buf[:n])
+	if err != nil || len(tlvs) != 1 || tlvs[0].Type != teapEAPPayload {
+		return nil, errors.New("not an EAP-Payload")
+	}
+	e, err := parseEAP(tlvs[0].Value)
+	if err != nil || e.Type != eapTypeTLS || len(e.Data) == 0 {
+		return nil, fmt.Errorf("not an EAP-TLS response: %v", e)
+	}
+	c.last = e.Data
+	return e, nil
+}
+
+// flush sends what TLS wrote, in fragments, and reads the client's
+// answer, putting its fragments together.
+func (c *mockInnerConn) flush() error {
+	data := append([]byte(nil), c.out.Bytes()...)
+	c.out.Reset()
+	if !c.started {
+		c.started = true
+		if err := c.request(eapFlagStart, nil); err != nil {
+			return err
+		}
+	} else {
+		total, first := len(data), true
+		for {
+			n := min(c.frag, len(data))
+			more := n < len(data)
+			var flags byte
+			var p []byte
+			if more {
+				flags = eapFlagMore
+				if first {
+					flags |= eapFlagLength
+					p = binary.BigEndian.AppendUint32(p, uint32(total))
+				}
+			}
+			if err := c.request(flags, append(p, data[:n]...)); err != nil {
+				return err
+			}
+			data, first = data[n:], false
+			if !more {
+				break
+			}
+			if e, err := c.response(); err != nil || len(e.Data) != 1 {
+				return errors.New("no acknowledgement")
+			}
+		}
+	}
+	for {
+		e, err := c.response()
+		if err != nil {
+			return err
+		}
+		d := e.Data[1:]
+		if e.Data[0]&eapFlagLength != 0 {
+			d = d[4:]
+		}
+		c.in.Write(d)
+		if e.Data[0]&eapFlagMore == 0 {
+			return nil
+		}
+		if err := c.request(0, nil); err != nil {
+			return err
+		}
+	}
+}
+
+func (c *mockInnerConn) Read(b []byte) (int, error) {
+	for c.in.Len() == 0 {
+		if err := c.flush(); err != nil {
+			return 0, err
+		}
+	}
+	return c.in.Read(b)
+}
+
+func (c *mockInnerConn) Write(b []byte) (int, error)      { return c.out.Write(b) }
+func (c *mockInnerConn) Close() error                     { return nil }
+func (c *mockInnerConn) LocalAddr() net.Addr              { return eapAddr{} }
+func (c *mockInnerConn) RemoteAddr() net.Addr             { return eapAddr{} }
+func (c *mockInnerConn) SetDeadline(time.Time) error      { return nil }
+func (c *mockInnerConn) SetReadDeadline(time.Time) error  { return nil }
+func (c *mockInnerConn) SetWriteDeadline(time.Time) error { return nil }
 
 // mockPEAP runs the inner MS-CHAPv2 the way FreeRADIUS does: Identity and
 // Extensions with an EAP header, MS-CHAPv2 without.
@@ -515,6 +709,69 @@ func TestRadiusEAP(t *testing.T) {
 			}
 		})
 	}
+	for _, v := range []uint16{tls.VersionTLS12, tls.VersionTLS13} {
+		t.Run("TEAP inner EAP-TLS "+tls.VersionName(v), func(t *testing.T) {
+			set(func() { e.teapMode, e.tlsMax = "tls", v })
+			defer set(func() { e.teapMode, e.tlsMax = "", 0 })
+			res := run(t, "radius.eap", base(M{"method": "teap", "inner": "tls", "password": ""}), nil)
+			noFailures(t, res)
+			wantStatus(t, res, "access", "pass")
+			wantStatus(t, res, "inner EAP-TLS: TLS handshake", "pass")
+			wantStatus(t, res, "inner EAP-TLS: server certificate chains to the supplicant's CA", "pass")
+			wantStatus(t, res, "MPPE keys match the MSK", "pass")
+			c := checkOf(res, "TEAP Crypto-Binding from the server")
+			if c == nil || c.Status != "pass" || !strings.Contains(c.Detail, "MSK and EMSK Compound MACs verify") || !strings.Contains(c.Detail, "IMSK from the inner EMSK") {
+				t.Errorf("Crypto-Binding check: %+v", c)
+			}
+			if res["inner"] != "EAP-TLS" || res["inner_tls"].(M)["version"] != tls.VersionName(v) {
+				t.Errorf("inner %v, inner_tls %v", res["inner"], res["inner_tls"])
+			}
+			if v == tls.VersionTLS13 {
+				wantStatus(t, res, "inner EAP-TLS: TLS 1.3 commitment message", "pass")
+			}
+			if id := e.machineID.Load(); id != "localhost" {
+				t.Errorf("machine identity %v, want the certificate's common name", id)
+			}
+		})
+	}
+	t.Run("TEAP machine EAP-TLS, then user EAP-MSCHAPv2", func(t *testing.T) {
+		set(func() { e.teapMode = "tls+mschapv2" })
+		defer set(func() { e.teapMode = "" })
+		res := run(t, "radius.eap", base(M{"method": "teap", "inner": "tls+mschapv2"}), nil)
+		noFailures(t, res)
+		wantStatus(t, res, "access", "pass")
+		wantStatus(t, res, "TEAP Crypto-Binding from the server", "pass")
+		wantStatus(t, res, "TEAP Crypto-Binding from the server (inner method 2)", "pass")
+		wantStatus(t, res, "MPPE keys match the MSK", "pass")
+		if res["inner"] != "EAP-TLS, then EAP-MSCHAPv2" {
+			t.Errorf("inner %v", res["inner"])
+		}
+		// With only EAP-MSCHAPv2 the client Naks the EAP-TLS and the server gives up.
+		res = run(t, "radius.eap", base(M{"method": "teap"}), nil)
+		wantStatus(t, res, "access", "fail")
+		if c := checkOf(res, "TEAP inner method"); c == nil || !strings.Contains(c.Detail, "proposed inner EAP-TLS") {
+			t.Errorf("Nak check: %+v", c)
+		}
+	})
+	t.Run("TEAP EAP-TLS with only the MSK Compound MAC", func(t *testing.T) {
+		set(func() { e.teapMode = "tlsmsk" })
+		defer set(func() { e.teapMode = "" })
+		res := run(t, "radius.eap", base(M{"method": "teap", "inner": "tls"}), nil)
+		wantStatus(t, res, "TEAP Crypto-Binding from the server", "pass")
+		wantStatus(t, res, "TEAP EMSK Compound MAC", "info")
+	})
+	t.Run("TEAP bad EMSK Compound MAC", func(t *testing.T) {
+		set(func() { e.teapMode = "bademsk" })
+		defer set(func() { e.teapMode = "" })
+		res := run(t, "radius.eap", base(M{"method": "teap", "inner": "tls"}), nil)
+		wantStatus(t, res, "access", "fail")
+		if c := checkOf(res, "TEAP Crypto-Binding from the server"); c == nil || c.Status != "fail" || !strings.Contains(c.Detail, "EMSK Compound MAC does not verify") {
+			t.Errorf("Crypto-Binding check: %+v", c)
+		}
+		if ex := fmt.Sprint(res["exchange"]); !strings.Contains(ex, "Error (2008, the EMSK Compound MAC fails verification)") {
+			t.Errorf("Error TLV: %s", ex)
+		}
+	})
 	t.Run("client certificate from another CA", func(t *testing.T) {
 		other := run(t, "pki.ca", M{"levels": 1, "usage": "both"}, nil)
 		res := run(t, "radius.eap", base(M{"method": "tls", "eap_cert": str(other["leaf"].(M)["chain_pem"]), "eap_key": str(other["leaf"].(M)["key_pem"])}), nil)

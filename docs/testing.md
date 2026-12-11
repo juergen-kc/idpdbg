@@ -170,14 +170,23 @@ PKINIT, although RFC 8062 says it should with Diffie-Hellman too.
   Compound MAC over keys chained from the tunnel and the MS-CHAPv2 keys)
   and finds the MS-MPPE keys equal to the MSK at the end of that chain.
   FreeRADIUS sends Identity-Type without the mandatory bit and refuses it
-  with the bit set, so idpdbg answers as the server asked.
+  with the bit set, so idpdbg answers as the server asked. TEAP with inner
+  EAP-TLS (a machine, by its client certificate; TLS 1.3 inside the TLS 1.2
+  tunnel) and with a machine's EAP-TLS chained to a user's EAP-MSCHAPv2,
+  which a FreeRADIUS policy asks for by the outer identity: idpdbg checks
+  the EMSK and MSK Compound MACs of the first method and the MSK Compound
+  MAC of the second, and the MPPE keys against the MSK at the end of the
+  chain.
   FreeRADIUS sends PEAP's inner Identity request with an EAP header but
   wants the answer without one, as Windows sends it. A mock EAP server
   (Go's TLS server behind the mock RADIUS server) covers the same methods
   on every platform, plus a client certificate from another CA, an
   untrusted server certificate, and MPPE keys that differ from the MSK;
   for TEAP also Basic-Password-Auth (whose all-zero inner key is a
-  warning), a forged Compound MAC (answered with Error 2006) and a
+  warning), inner EAP-TLS over TLS 1.2 and 1.3, a machine's EAP-TLS
+  chained to a user's EAP-MSCHAPv2, a forged MSK Compound MAC (answered
+  with Error 2006) and a forged EMSK Compound MAC (Error 2008), a server
+  that sends only the MSK Compound MAC for EAP-TLS (an info check), and a
   missing Crypto-Binding (answered with a Result of failure).
 
   Accounting against the same server: a session's Start, Interim-Update

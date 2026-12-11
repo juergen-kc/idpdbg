@@ -31,7 +31,7 @@ Plus the [common parameters](README.md#common-parameters).
 
 ## radius eap
 
-Authenticate over RADIUS with EAP as a Wi-Fi or VPN client would (802.1X supplicant): EAP-TLS with a client certificate, PEAP with MS-CHAPv2, EAP-TTLS with PAP or MS-CHAPv2, or TEAP with EAP-MSCHAPv2 or Basic-Password-Auth. Checks the server's certificate as a supplicant does, before any credential is sent, the TLS version, the inner result, TEAP's Crypto-Binding (the server derived the same keys from the tunnel and the inner method), and that the MPPE keys the server gives the access point match the MSK derived on this side.
+Authenticate over RADIUS with EAP as a Wi-Fi or VPN client would (802.1X supplicant): EAP-TLS with a client certificate, PEAP with MS-CHAPv2, EAP-TTLS with PAP or MS-CHAPv2, or TEAP with EAP-MSCHAPv2, Basic-Password-Auth or EAP-TLS, alone or chained (a machine with its certificate, then a user). Checks the server's certificate as a supplicant does, before any credential is sent, the TLS version, the inner result, TEAP's Crypto-Binding (the server derived the same keys from the tunnel and the inner method), and that the MPPE keys the server gives the access point match the MSK derived on this side.
 
 MCP tool: `radius_eap`. Has side effects (not read-only).
 
@@ -41,11 +41,11 @@ MCP tool: `radius_eap`. Has side effects (not read-only).
 | `--shared-secret` | string | The RADIUS shared secret (env IDPDBG_SHARED_SECRET or a profile); for radsec default "radsec". Secret: falls back to `IDPDBG_SHARED_SECRET`, redacted in traces. |
 | `--method` | string | EAP method. Default `peap`. One of `tls`, `peap`, `ttls`, `teap`. |
 | `--username` | string | The user name (the inner identity for peap, ttls and teap). **Required.** |
-| `--password` | string | Password for peap, ttls and teap (env IDPDBG_PASSWORD or a profile). Secret: falls back to `IDPDBG_PASSWORD`, redacted in traces. |
-| `--inner` | string | Inner method: mschapv2 for peap; pap (default) or mschapv2 for ttls; mschapv2 (EAP-MSCHAPv2, default) or password (Basic-Password-Auth) for teap. One of `mschapv2`, `pap`, `password`. |
+| `--password` | string | Password for peap, ttls and teap; not needed for teap with inner tls (env IDPDBG_PASSWORD or a profile). Secret: falls back to `IDPDBG_PASSWORD`, redacted in traces. |
+| `--inner` | string | Inner method: mschapv2 for peap; pap (default) or mschapv2 for ttls; for teap mschapv2 (EAP-MSCHAPv2, default), password (Basic-Password-Auth), tls (EAP-TLS with eap_cert, as for a machine), or tls+mschapv2 and tls+password to answer both, as Windows chains machine and user. One of `mschapv2`, `pap`, `password`, `tls`, `tls+mschapv2`, `tls+password`. |
 | `--anonymous-identity` | string | Outer identity; default "anonymous" with the user's realm for peap and ttls, the user name for tls; the same for teap as for peap. |
 | `--server-name` | string | Name the server's certificate must carry (Windows' "Connect to these servers", Android's domain). |
-| `--eap-cert` | string | Client certificate for EAP-TLS (PEM inline or a path). May be a file path (CLI or profile only). |
+| `--eap-cert` | string | Client certificate for EAP-TLS, and for TEAP's inner EAP-TLS (PEM inline or a path). May be a file path (CLI or profile only). |
 | `--eap-key` | string | Its private key. May be a file path (CLI or profile only). |
 | `--tls-version` | string | Only this TLS version (default: 1.2 or 1.3). One of `1.2`, `1.3`. |
 | `--fragment-size` | int | Largest TLS fragment per EAP packet. Default `1024`. |

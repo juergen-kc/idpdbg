@@ -157,6 +157,32 @@ func TestRADIUSEAPInterop(t *testing.T) {
 			t.Errorf("TLS handshake check: %+v", c)
 		}
 	})
+	t.Run("TEAP inner EAP-TLS", func(t *testing.T) {
+		// policy.d/teap_identity: teap-machine asks for a machine, which
+		// machine_eap_type makes EAP-TLS.
+		res := run(t, "radius.eap", base(M{"method": "teap", "inner": "tls", "anonymous_identity": "teap-machine", "eap_cert": cert, "eap_key": key, "password": ""}), nil)
+		noFailures(t, res)
+		for _, n := range []string{"access", "MPPE keys match the MSK", "inner EAP-TLS: TLS handshake", "inner EAP-TLS: server certificate chains to the supplicant's CA"} {
+			wantStatus(t, res, n, "pass")
+		}
+		if c := checkOf(res, "TEAP Crypto-Binding from the server"); c == nil || c.Status != "pass" || !strings.Contains(c.Detail, "MSK and EMSK Compound MACs verify") {
+			t.Errorf("Crypto-Binding check: %+v", c)
+		}
+		if res["inner"] != "EAP-TLS" {
+			t.Errorf("inner %v", res["inner"])
+		}
+	})
+	t.Run("TEAP machine EAP-TLS, then user EAP-MSCHAPv2", func(t *testing.T) {
+		res := run(t, "radius.eap", base(M{"method": "teap", "inner": "tls+mschapv2", "anonymous_identity": "teap-chain", "eap_cert": cert, "eap_key": key}), nil)
+		noFailures(t, res)
+		for _, n := range []string{"access", "MPPE keys match the MSK", "inner EAP-TLS: TLS handshake", "MS-CHAPv2 authenticator response",
+			"TEAP Crypto-Binding from the server", "TEAP Crypto-Binding from the server (inner method 2)"} {
+			wantStatus(t, res, n, "pass")
+		}
+		if res["inner"] != "EAP-TLS, then EAP-MSCHAPv2" {
+			t.Errorf("inner %v", res["inner"])
+		}
+	})
 	t.Run("server name mismatch", func(t *testing.T) {
 		res := run(t, "radius.eap", base(M{"server_name": "radius.example"}), nil)
 		wantStatus(t, res, "server certificate name", "fail")

@@ -1,6 +1,7 @@
 # EAP for idpdbg's interop tests: EAP-TLS, PEAP (MS-CHAPv2 inside),
-# EAP-TTLS (PAP or MS-CHAPv2 inside) and TEAP (EAP-MSCHAPv2 inside, for a
-# user identity), with the certificates
+# EAP-TTLS (PAP or MS-CHAPv2 inside) and TEAP (EAP-MSCHAPv2 inside for a
+# user, EAP-TLS for a machine; policy.d/teap_identity asks for a machine,
+# or a machine and then a user), with the certificates
 # scripts/freeradius.sh makes with idpdbg's test CA. The default method is
 # MD5, so idpdbg has to ask for the one it wants with a Nak.
 eap {
@@ -48,6 +49,7 @@ eap {
 		tls = tls-common
 		identity_types = "user"
 		default_eap_type = mschapv2
+		machine_eap_type = tls
 		authority_identity = "idpdbg-interop"
 		virtual_server = "inner-tunnel"
 	}

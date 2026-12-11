@@ -1,0 +1,17 @@
+# TEAP's inner identities for idpdbg's interop tests. The outer identity
+# picks them, in the first request of a conversation: teap-machine is a
+# machine (EAP-TLS with its certificate), teap-chain a machine and then a
+# user (EAP-MSCHAPv2), as Windows chains them. Any other outer identity
+# gets identity_types from mods-enabled/eap: a user.
+teap_identity {
+	if (!&State && (&User-Name == "teap-machine" || &User-Name == "teap-chain")) {
+		update session-state {
+			&FreeRADIUS-EAP-TEAP-Identity-Type := Machine
+		}
+		if (&User-Name == "teap-chain") {
+			update session-state {
+				&FreeRADIUS-EAP-TEAP-Identity-Type += User
+			}
+		}
+	}
+}

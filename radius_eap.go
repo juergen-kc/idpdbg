@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"strings"
 	"time"
 )
@@ -52,7 +53,7 @@ const (
 	ttlsRef     = "RFC 5281"
 	mppeRef     = "RFC 2548 §2.4"
 
-	eapMaxRounds = 60
+	eapMaxRounds = 150
 )
 
 var eapTypeNames = map[byte]string{1: "Identity", 2: "Notification", 3: "Nak", 4: "MD5-Challenge", 5: "OTP", 6: "GTC",
@@ -345,16 +346,24 @@ func (s *eapSession) tlsRoundTrip(c *eapTLSConn) error {
 // eapMSK derives the Master Session Key the server hands the access point
 // in MS-MPPE-Recv-Key and MS-MPPE-Send-Key.
 func eapMSK(st tls.ConnectionState, t byte) ([]byte, string, error) {
+	msk, _, ref, err := eapKeys(st, t)
+	return msk, ref, err
+}
+
+// eapKeys derives the MSK and, where the method defines one, the EMSK: the
+// first and second 64 bytes of the keying material (RFC 5216 §2.3,
+// RFC 9190 §2.3).
+func eapKeys(st tls.ConnectionState, t byte) (msk, emsk []byte, ref string, err error) {
 	if st.Version >= tls.VersionTLS13 {
 		k, err := st.ExportKeyingMaterial("EXPORTER_EAP_TLS_Key_Material", []byte{t}, 128)
 		if err != nil {
-			return nil, "", err
+			return nil, nil, "", err
 		}
 		ref := tlsEAP13Ref + " §2.1"
 		if t == eapTypeTLS {
 			ref = eapTLS13Ref + " §2.3"
 		}
-		return k[:64], ref, nil
+		return k[:64], k[64:], ref, nil
 	}
 	label, n, ref := "client EAP encryption", 128, eapTLSRef+" §2.3"
 	if t == eapTypeTTLS {
@@ -362,9 +371,12 @@ func eapMSK(st tls.ConnectionState, t byte) ([]byte, string, error) {
 	}
 	k, err := st.ExportKeyingMaterial(label, nil, n)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
-	return k[:64], ref, nil
+	if n == 128 {
+		emsk = k[64:]
+	}
+	return k[:64], emsk, ref, nil
 }
 
 // mppeKey decrypts an MS-MPPE-Send-Key or -Recv-Key (RFC 2548 §2.4.2).
@@ -545,7 +557,7 @@ func (r *eapRun) tlsConfig() (*tls.Config, error) {
 	case "1.3":
 		cfg.MinVersion = tls.VersionTLS13
 	}
-	if r.eapType == eapTypeTLS {
+	if r.eapType == eapTypeTLS || r.teapInnerTLS() {
 		crt := r.c.Str("eap_cert")
 		if crt == "" {
 			return nil, errors.New("EAP-TLS needs the client certificate: eap_cert and eap_key")
@@ -557,7 +569,13 @@ func (r *eapRun) tlsConfig() (*tls.Config, error) {
 		if err != nil {
 			return nil, fmt.Errorf("eap_cert, eap_key: %w", err)
 		}
-		cfg.Certificates = []tls.Certificate{pair}
+		if r.eapType == eapTypeTLS {
+			cfg.Certificates = []tls.Certificate{pair}
+		} else {
+			// The certificate is for the inner EAP-TLS; the TEAP tunnel
+			// itself authenticates only the server.
+			r.teap.cert = &pair
+		}
 	}
 	return cfg, nil
 }
@@ -757,13 +775,13 @@ func runRadiusEAP(c *Ctx) (M, error) {
 		return out, errors.New("inner: TTLS supports pap and mschapv2")
 	case t == eapTypeTEAP && r.inner == "":
 		r.inner = "mschapv2"
-	case t == eapTypeTEAP && r.inner != "mschapv2" && r.inner != "password":
-		return out, errors.New("inner: TEAP supports mschapv2 and password (Basic-Password-Auth)")
+	case t == eapTypeTEAP && !slices.Contains(teapInners, r.inner):
+		return out, errors.New("inner: TEAP supports " + strings.Join(teapInners, ", "))
 	}
 	if t == eapTypeTEAP {
 		r.teap = &teapRun{}
 	}
-	if t != eapTypeTLS && r.pw == "" {
+	if t != eapTypeTLS && r.pw == "" && r.inner != "tls" {
 		return out, errors.New("password is required (env IDPDBG_PASSWORD or a profile)")
 	}
 	r.identity = c.Str("anonymous_identity")
@@ -936,6 +954,7 @@ func (r *eapRun) run(cfg *tls.Config) error {
 		if err := r.teapStart(st); err != nil {
 			return err
 		}
+		r.teap.outer = tc
 		for {
 			n, err := tc.Read(buf)
 			if err != nil {
@@ -944,14 +963,19 @@ func (r *eapRun) run(cfg *tls.Config) error {
 				}
 				break
 			}
-			resp, err := r.teapInner(buf[:n])
-			if err != nil {
-				return err
-			}
-			if resp != nil {
-				if _, err := tc.Write(resp); err != nil {
+			msg := buf[:n]
+			for msg != nil {
+				resp, err := r.teapInner(msg)
+				if err != nil {
 					return err
 				}
+				if resp != nil {
+					if _, err := tc.Write(resp); err != nil {
+						return err
+					}
+				}
+				// A message the inner EAP-TLS read that ended it.
+				msg, r.teap.pending = r.teap.pending, nil
 			}
 		}
 		r.teapFinish()
