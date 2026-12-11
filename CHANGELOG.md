@@ -25,6 +25,14 @@ as the release notes, and refuses a tag without one.
   hybrid. It is `info` when the server falls short, since CNSA 2.0 binds
   only US national security systems. Tested against Go's TLS server and
   OpenSSL 3.5 servers with and without AES-256.
+- `pqc assess` reports which CNSA level an identity provider's signing
+  keys reach (`CNSA 2.0 signing`): CNSA 2.0 for ML-DSA-87, CNSA 1.0 for
+  ECDSA P-384 or P-521 and RSA of 3072 bits or more with SHA-384, or
+  neither. For OAuth and OpenID Connect the metadata must also list the
+  algorithm, so a published ML-DSA-87 key the server doesn't sign with
+  does not count. SAML and WS-Federation metadata signing certificates are
+  graded by their keys. Each JWKS and metadata signing key shows its
+  level as `cnsa`.
 
 ## [0.65.0] - 2026-12-11
 

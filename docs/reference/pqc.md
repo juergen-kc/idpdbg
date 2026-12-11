@@ -6,7 +6,7 @@
 
 ## pqc assess
 
-Assess how ready an identity system is for post-quantum cryptography: TLS key exchange and certificates on every endpoint its metadata names, the signing and encryption algorithms it advertises, the keys in its JWKS and its SAML or WS-Federation metadata. Findings exposed today (key exchange and encryption that can be recorded now and decrypted later) are warnings; classical signatures are listed with the migration deadlines. matrix=true lists every TLS 1.3 group and signature algorithm each endpoint accepts. cbom=true adds a CycloneDX cryptographic bill of materials.
+Assess how ready an identity system is for post-quantum cryptography: TLS key exchange and certificates on every endpoint its metadata names, the signing and encryption algorithms it advertises, the keys in its JWKS and its SAML or WS-Federation metadata, and which level of NSA's CNSA suite its signing keys reach. Findings exposed today (key exchange and encryption that can be recorded now and decrypted later) are warnings; classical signatures are listed with the migration deadlines. matrix=true lists every TLS 1.3 group and signature algorithm each endpoint accepts. cbom=true adds a CycloneDX cryptographic bill of materials.
 
 MCP tool: `pqc_assess`.
 

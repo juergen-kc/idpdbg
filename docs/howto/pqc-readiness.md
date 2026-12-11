@@ -65,6 +65,16 @@ info  PQC readiness                           partly ready: confidentiality is p
   XML Signature has no post-quantum algorithm in IANA's registry yet;
   draft-eastlake-rfc9231bis-xmlsec-uris defines them, and idpdbg recognises
   its names.
+- **CNSA 2.0 signing**: which level of NSA's suite for US national
+  security systems the signing keys reach. CNSA 2.0 allows ML-DSA-87
+  alone; CNSA 1.0, until the CNSA 2.0 dates, ECDSA P-384 (or P-521) and
+  RSA of 3072 bits or more with SHA-384. For OAuth the metadata must also
+  list the algorithm (`id_token_signing_alg_values_supported` and the
+  like), so an ML-DSA-87 key that is only published does not count, nor
+  does RS256 on a 3072-bit key. ML-DSA-44 and -65, composites, EdDSA and
+  P-256 reach neither. The check is `info` when a server falls short,
+  since CNSA 2.0 binds only those systems. With `--matrix` the TLS
+  handshake gets the same kind of check.
 
 The handshakes are only inspected; nothing is sent over them, and whether a
 chain verifies is `tls probe`'s job. Endpoints taken from a server's

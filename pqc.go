@@ -11,8 +11,10 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -121,6 +123,110 @@ func jwkQuantum(k M) (desc, q string) {
 		return "symmetric", qsSymmetric
 	default:
 		return kty, qsUnknown
+	}
+}
+
+// CNSA levels of a signing algorithm or key: CNSA 2.0 allows ML-DSA-87
+// alone (CNSSP 15; composites are not on its list); CNSA 1.0, until the
+// CNSA 2.0 dates, ECDSA P-384 and RSA 3072 or more with SHA-384 (P-521
+// too, per NSA's December 2026 advisory).
+const (
+	cnsa2       = "CNSA 2.0"
+	cnsa1       = "CNSA 1.0"
+	refCNSA     = "CNSA 2.0 (CNSSP 15)"
+	cnsaSigName = "CNSA 2.0 signing"
+)
+
+// cnsaJOSEAlg is the CNSA level of a JWS alg; RSA ones also need a key of
+// 3072 bits or more.
+func cnsaJOSEAlg(alg string) string {
+	switch alg {
+	case "ML-DSA-87":
+		return cnsa2
+	case "ES384", "ES512", "RS384", "RS512", "PS384", "PS512":
+		return cnsa1
+	}
+	return ""
+}
+
+// cnsaKey is the CNSA level of a public key.
+func cnsaKey(pub any) string {
+	switch k := pub.(type) {
+	case *mldsa.PublicKey:
+		if k.Parameters().String() == "ML-DSA-87" {
+			return cnsa2
+		}
+	case *ecdsa.PublicKey:
+		if n := k.Curve.Params().Name; n == "P-384" || n == "P-521" {
+			return cnsa1
+		}
+	case *rsa.PublicKey:
+		if k.N.BitLen() >= 3072 {
+			return cnsa1
+		}
+	}
+	return ""
+}
+
+// cnsaJWK is the CNSA level of a published JWK.
+func cnsaJWK(k M) string {
+	switch str(k["kty"]) {
+	case "AKP":
+		return cnsaJOSEAlg(str(k["alg"])) // only ML-DSA-87 qualifies
+	case "EC":
+		if c := str(k["crv"]); c == "P-384" || c == "P-521" {
+			return cnsa1
+		}
+	case "RSA":
+		if pub, err := jwkPublicKey(k); err == nil {
+			return cnsaKey(pub)
+		}
+	}
+	return ""
+}
+
+// cnsaSigningCheck reports which CNSA level a server's signing keys (and,
+// for OAuth, the algorithms it says it signs with) reach. info, not warn,
+// when short of CNSA 2.0: it binds US national security systems only.
+func cnsaSigningCheck(cs *Checks, keys []M, algs []string) {
+	level := func(want string) (keyDescs, algNames []string) {
+		for _, k := range keys {
+			if k["cnsa"] == want {
+				keyDescs = append(keyDescs, str(k["key"]))
+			}
+		}
+		for _, a := range algs {
+			if cnsaJOSEAlg(a) == want {
+				algNames = append(algNames, a)
+			}
+		}
+		return
+	}
+	k2, a2 := level(cnsa2)
+	k1, a1 := level(cnsa1)
+	ok := func(k, a []string) bool { return len(k) > 0 && (algs == nil || len(a) > 0) }
+	uniq := func(s []string) []string { slices.Sort(s); return slices.Compact(s) }
+	var all []string
+	for _, k := range keys {
+		all = append(all, str(k["key"]))
+	}
+	all = uniq(all)
+	switch {
+	case len(keys) == 0:
+	case ok(k2, a2):
+		cs.add(cnsaSigName, "pass", "signs with ML-DSA-87, as CNSA 2.0 requires of US national security systems", refCNSA)
+	case ok(k1, a1):
+		d := "no ML-DSA-87 signing, which CNSA 2.0 requires of US national security systems (new acquisitions from 2027, everything by the end of 2031); "
+		if len(k2) > 0 {
+			d = "an ML-DSA-87 key is published, but the metadata lists no ML-DSA-87 signing algorithm; "
+		}
+		cs.add(cnsaSigName, "info", d+"CNSA 1.0, allowed until then: "+strings.Join(append(uniq(a1), uniq(k1)...), ", "), refCNSA)
+	default:
+		d := "neither CNSA 2.0 (ML-DSA-87) nor CNSA 1.0 (ECDSA P-384, RSA 3072 or more with SHA-384), which US national security systems need: keys " + strings.Join(all, ", ")
+		if algs != nil {
+			d += "; algorithms " + strings.Join(algs, ", ")
+		}
+		cs.add(cnsaSigName, "info", d, refCNSA)
 	}
 }
 
@@ -512,9 +618,21 @@ func pqcOIDC(c *Ctx, cs *Checks, issuer string, eps *[]pqcEndpoint) (M, []pqcAss
 		out["encryption"] = enc
 	}
 	if ju := str(meta["jwks_uri"]); ju != "" {
-		keys, kassets := pqcJWKS(c, cs, ju, pqcIssuedSigAlgs(meta))
+		issued := pqcIssuedSigAlgs(meta)
+		keys, kassets := pqcJWKS(c, cs, ju, issued)
 		out["jwks"] = keys
 		assets = append(assets, kassets...)
+		var sigKeys []M
+		for _, k := range keys {
+			if k["use"] != "enc" && k["kty"] != "oct" {
+				sigKeys = append(sigKeys, k)
+			}
+		}
+		var algs []string
+		if len(issued) > 0 {
+			algs = slices.Sorted(maps.Keys(issued))
+		}
+		cnsaSigningCheck(cs, sigKeys, algs)
 	}
 	return out, assets
 }
@@ -556,6 +674,9 @@ func pqcJWKS(c *Ctx, cs *Checks, u string, issued map[string]bool) ([]M, []pqcAs
 		}
 		use := str(k["use"])
 		e := M{"kid": str(k["kid"]), "kty": str(k["kty"]), "key": desc, "quantum_safety": q}
+		if l := cnsaJWK(k); l != "" && use != "enc" {
+			e["cnsa"] = l
+		}
 		for _, f := range []string{"alg", "use"} {
 			if s := str(k[f]); s != "" {
 				e[f] = s
@@ -676,6 +797,9 @@ func pqcMetadata(c *Ctx, cs *Checks, src string, eps *[]pqcEndpoint) (M, []pqcAs
 				q := certQuantum(cert)
 				e := M{"role": role.Tag, "subject": cert.Subject.String(), "key": keyDescription(certKey(cert)), "quantum_safety": q, "sha256_fingerprint": fp}
 				if use != "encryption" && !seen["s"+fp] {
+					if l := cnsaKey(certKey(cert)); l != "" {
+						e["cnsa"] = l
+					}
 					seen["s"+fp] = true
 					signing = append(signing, e)
 					assets = append(assets, pqcCertAssets(cert, "SAML signing ("+role.Tag+")")...)
@@ -726,6 +850,7 @@ func pqcMetadata(c *Ctx, cs *Checks, src string, eps *[]pqcEndpoint) (M, []pqcAs
 	case sigClassical > 0:
 		cs.add("metadata signing keys", "info", fmt.Sprintf("%d classical signing key(s): assertions are signed classically; XML Signature has no registered ML-DSA algorithm yet (draft-eastlake-rfc9231bis-xmlsec-uris proposes one)", sigClassical), refNIST8547)
 	}
+	cnsaSigningCheck(cs, signing, nil)
 	if encClassical > 0 {
 		cs.add("metadata encryption keys", "warn", fmt.Sprintf("%d classical encryption key(s): what partners encrypt to them can be recorded now and decrypted later", encClassical), refHNDL)
 	}
@@ -874,7 +999,7 @@ var pqcDeadlines = []M{
 func init() {
 	register(&Op{
 		Name:    "pqc.assess",
-		Summary: "Assess how ready an identity system is for post-quantum cryptography: TLS key exchange and certificates on every endpoint its metadata names, the signing and encryption algorithms it advertises, the keys in its JWKS and its SAML or WS-Federation metadata. Findings exposed today (key exchange and encryption that can be recorded now and decrypted later) are warnings; classical signatures are listed with the migration deadlines. matrix=true lists every TLS 1.3 group and signature algorithm each endpoint accepts. cbom=true adds a CycloneDX cryptographic bill of materials.",
+		Summary: "Assess how ready an identity system is for post-quantum cryptography: TLS key exchange and certificates on every endpoint its metadata names, the signing and encryption algorithms it advertises, the keys in its JWKS and its SAML or WS-Federation metadata, and which level of NSA's CNSA suite its signing keys reach. Findings exposed today (key exchange and encryption that can be recorded now and decrypted later) are warnings; classical signatures are listed with the migration deadlines. matrix=true lists every TLS 1.3 group and signature algorithm each endpoint accepts. cbom=true adds a CycloneDX cryptographic bill of materials.",
 		Params: []Param{
 			{Name: "issuer", Type: "string", Desc: "OAuth 2.0 / OpenID Connect issuer (or its metadata URL)"},
 			{Name: "metadata", Type: "string", Path: true, Desc: "SAML or WS-Federation metadata: a URL, inline XML, or a path from the CLI or a profile"},

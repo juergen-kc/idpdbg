@@ -1,6 +1,9 @@
 package main
 
 import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
@@ -248,4 +251,96 @@ func TestPQCClassify(t *testing.T) {
 			t.Errorf("XML %s: %s, want %s", uri, got, want)
 		}
 	}
+}
+
+func TestPQCCNSA(t *testing.T) {
+	jwk := func(pub any, kid string) M {
+		j, err := publicJWK(pub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		j["kid"], j["use"] = kid, "sig"
+		return j
+	}
+	m87, _ := mldsa.GenerateKey(mldsa.MLDSA87())
+	m65, _ := mldsa.GenerateKey(mldsa.MLDSA65())
+	p384, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	p256, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	r3072, _ := rsa.GenerateKey(rand.Reader, 3072)
+
+	assess := func(t *testing.T, algs []string, keys ...M) Check {
+		t.Helper()
+		srv := pqcIdP(t, nil, nil, M{"id_token_signing_alg_values_supported": algs}, keys)
+		res := run(t, "pqc.assess", M{"issuer": srv.URL, "insecure": true}, nil)
+		c := checkOf(res, cnsaSigName)
+		if c == nil {
+			t.Fatalf("no %s check: %v", cnsaSigName, res["checks"])
+		}
+		return *c
+	}
+
+	t.Run("ML-DSA-87", func(t *testing.T) {
+		c := assess(t, []string{"ES384", "ML-DSA-87"}, jwk(p384.Public(), "ec"), jwk(m87.Public(), "pq"))
+		if c.Status != "pass" {
+			t.Errorf("%+v", c)
+		}
+	})
+	t.Run("an ML-DSA-87 key not advertised, ES384 used", func(t *testing.T) {
+		c := assess(t, []string{"ES384"}, jwk(p384.Public(), "ec"), jwk(m87.Public(), "pq"))
+		if c.Status != "info" || !strings.Contains(c.Detail, "lists no ML-DSA-87") || !strings.Contains(c.Detail, "ES384, EC P-384") {
+			t.Errorf("%+v", c)
+		}
+	})
+	t.Run("CNSA 1.0: RS384 on RSA 3072", func(t *testing.T) {
+		c := assess(t, []string{"RS384"}, jwk(r3072.Public(), "rsa"))
+		if c.Status != "info" || !strings.Contains(c.Detail, "CNSA 1.0, allowed until then: RS384, RSA 3072") {
+			t.Errorf("%+v", c)
+		}
+	})
+	t.Run("neither: ML-DSA-65, ES256, RS256 on RSA 2048", func(t *testing.T) {
+		c := assess(t, []string{"ES256", "ML-DSA-65", "RS256"}, jwk(m65.Public(), "pq"), jwk(p256.Public(), "ec"), pqcRSAJWK(t, "sig"))
+		if c.Status != "info" || !strings.Contains(c.Detail, "neither CNSA 2.0") || !strings.Contains(c.Detail, "algorithms ES256, ML-DSA-65, RS256") {
+			t.Errorf("%+v", c)
+		}
+	})
+	t.Run("RS256 on RSA 3072 is not CNSA 1.0: SHA-256", func(t *testing.T) {
+		c := assess(t, []string{"RS256"}, jwk(r3072.Public(), "rsa"))
+		if !strings.Contains(c.Detail, "neither CNSA 2.0") {
+			t.Errorf("%+v", c)
+		}
+	})
+
+	t.Run("SAML metadata", func(t *testing.T) {
+		for _, tc := range []struct {
+			key    crypto.Signer
+			status string
+		}{{m87, "pass"}, {p384, "info"}, {p256, "info"}} {
+			cert := matrixCert(t, tc.key)
+			b64 := base64.StdEncoding.EncodeToString(cert.Certificate[0])
+			meta := `<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" entityID="https://idp.example">` +
+				`<md:IDPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">` +
+				`<md:KeyDescriptor use="signing"><ds:KeyInfo><ds:X509Data><ds:X509Certificate>` + b64 + `</ds:X509Certificate></ds:X509Data></ds:KeyInfo></md:KeyDescriptor>` +
+				`</md:IDPSSODescriptor></md:EntityDescriptor>`
+			res := run(t, "pqc.assess", M{"metadata": meta}, nil)
+			c := checkOf(res, cnsaSigName)
+			if c == nil || c.Status != tc.status {
+				t.Errorf("%T: %+v", tc.key, c)
+			} else if tc.key == crypto.Signer(p256) && !strings.Contains(c.Detail, "keys ECDSA P-256") {
+				t.Errorf("detail: %s", c.Detail)
+			}
+		}
+	})
+
+	t.Run("levels", func(t *testing.T) {
+		p521, _ := ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
+		for _, tc := range []struct {
+			k    M
+			want string
+		}{{jwk(m87.Public(), "a"), cnsa2}, {jwk(m65.Public(), "b"), ""}, {jwk(p521.Public(), "c"), cnsa1}, {jwk(p256.Public(), "d"), ""},
+			{jwk(r3072.Public(), "e"), cnsa1}, {pqcRSAJWK(t, "sig"), ""}, {M{"kty": "oct", "k": "AAAA"}, ""}} {
+			if got := cnsaJWK(tc.k); got != tc.want {
+				t.Errorf("%v %v: %q, want %q", tc.k["kty"], tc.k["crv"], got, tc.want)
+			}
+		}
+	})
 }
