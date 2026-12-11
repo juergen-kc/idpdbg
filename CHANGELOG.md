@@ -14,6 +14,16 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Added
+- A size check on JWTs in `jwt decode`, `jwt verify` and the tokens the
+  OIDC flows receive (`id_token: size`, `access_token: size`), as
+  post-quantum signatures make tokens large: an ML-DSA-65 signature alone
+  is 4412 base64url characters, an ML-DSA-87 one 6170. Over 4096 bytes a
+  token no longer fits in one browser cookie (RFC 6265 §6.1), an info
+  check; when its Authorization header would pass 8190 bytes, which Apache
+  httpd and nginx refuse by default, a warning. The detail says how much
+  of the token is the signature, and with which algorithm.
+
 ## [0.64.0] - 2026-12-10
 
 ### Added

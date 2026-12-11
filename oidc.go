@@ -200,6 +200,7 @@ func validateIDToken(c *Ctx, cs *Checks, meta M, idToken, accessToken, code, non
 	}
 	out := describeJWT(p)
 	alg := str(p.Header["alg"])
+	tokenSizeChecks(cs, "id_token: size", idToken, alg)
 	if jwksURI := str(meta["jwks_uri"]); jwksURI != "" && !strings.HasPrefix(alg, "HS") {
 		keys, err := fetchJWKS(c, jwksURI)
 		if err == nil {
@@ -331,6 +332,7 @@ func tokenCall(c *Ctx, meta M, form url.Values, cs *Checks, nonce string) (M, er
 	if looksLikeJWT(at) {
 		if p, err := parseJWT(at); err == nil {
 			out["access_token_decoded"] = describeJWT(p)
+			tokenSizeChecks(cs, "access_token: size", at, str(p.Header["alg"]))
 		}
 	} else if at != "" {
 		cs.add("access_token format", "info", "opaque (not a JWT); use oidc introspect to look inside", "RFC 7662")

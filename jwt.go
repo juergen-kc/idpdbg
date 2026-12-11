@@ -99,6 +99,36 @@ func contains(list []string, s string) bool {
 	return false
 }
 
+// The sizes a token has to fit on its way: one browser cookie, and one
+// request header line at common servers' defaults.
+const (
+	cookieLimit = 4096 // RFC 6265 §6.1: a cookie's name, value and attributes
+	headerLimit = 8190 // Apache httpd's LimitRequestFieldSize; nginx's large_client_header_buffers is 8k
+)
+
+// tokenSizeChecks reports a JWT too large for a cookie or a request header,
+// as post-quantum signatures make them: an ML-DSA-65 signature alone is
+// 4412 base64url characters, an ML-DSA-87 one 6170.
+func tokenSizeChecks(cs *Checks, name, tok, alg string) {
+	tok = strings.TrimSpace(tok)
+	n := len(tok)
+	if n <= cookieLimit {
+		return
+	}
+	detail := fmt.Sprintf("%d bytes", n)
+	if i := strings.LastIndexByte(tok, '.'); i >= 0 {
+		detail += fmt.Sprintf(", %d of them the signature", n-i-1)
+		if alg != "" {
+			detail += " (" + alg + ")"
+		}
+	}
+	if h := n + len("Authorization: Bearer "); h > headerLimit {
+		cs.add(name, "warn", fmt.Sprintf("%s: as a bearer token its Authorization header is %d bytes, more than Apache httpd (LimitRequestFieldSize 8190) and nginx (large_client_header_buffers 8k) accept by default, which refuse the request with a 400; it does not fit in one browser cookie either (4096 bytes)", detail, h), "RFC 6750 §2.1, RFC 6265 §6.1")
+		return
+	}
+	cs.add(name, "info", detail+": more than a browser keeps in one cookie (4096 bytes for the name, value and attributes), so an app or proxy that keeps it in a session cookie has to split it into chunks or store it on the server", "RFC 6265 §6.1")
+}
+
 // describeJWT is the decoded view shared by every operation that shows a token.
 func describeJWT(p *jwtParts) M {
 	out := M{"header": p.Header}
@@ -553,6 +583,7 @@ func init() {
 				if p.Claims != nil {
 					timeChecks(&cs, p.Claims, c.Int("leeway"))
 				}
+				tokenSizeChecks(&cs, "size", c.Str("token"), alg)
 				cs.add("signature", "info", "not verified; use jwt verify", "")
 				out["checks"] = cs
 				return out, nil
@@ -630,6 +661,7 @@ func runJWTVerify(c *Ctx) (M, error) {
 	out := describeJWT(p)
 	var cs Checks
 	alg := str(p.Header["alg"])
+	tokenSizeChecks(&cs, "size", c.Str("token"), alg)
 
 	var keys []M
 	var direct any
