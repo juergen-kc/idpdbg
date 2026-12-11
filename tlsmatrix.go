@@ -106,7 +106,7 @@ type tlsKeyShare struct {
 func ecdhShare(curve ecdh.Curve) (*ecdh.PrivateKey, error) { return curve.GenerateKey(rand.Reader) }
 
 // newTLSKeyShare makes a key share for the groups idpdbg can compute
-// (draft-ietf-tls-ecdhe-mlkem for the hybrids, draft-ietf-tls-mlkem for
+// (RFC 10024 for the hybrids, draft-ietf-tls-mlkem for
 // ML-KEM alone); nil for the others.
 func newTLSKeyShare(group uint16) (*tlsKeyShare, error) {
 	curves := map[uint16]ecdh.Curve{0x0017: ecdh.P256(), 0x0018: ecdh.P384(), 0x0019: ecdh.P521(), 0x001d: ecdh.X25519()}
@@ -746,7 +746,7 @@ func tlsMatrixChecks(cs *Checks, m *tlsMatrixResult) {
 		return
 	}
 	if len(m.PQGroups) > 0 {
-		cs.add("TLS 1.3 key exchange groups", "pass", "accepts "+strings.Join(m.Groups, ", ")+"; post-quantum: "+strings.Join(m.PQGroups, ", "), "draft-ietf-tls-ecdhe-mlkem")
+		cs.add("TLS 1.3 key exchange groups", "pass", "accepts "+strings.Join(m.Groups, ", ")+"; post-quantum: "+strings.Join(m.PQGroups, ", "), "RFC 10024")
 	} else {
 		cs.add("TLS 1.3 key exchange groups", "warn", "accepts "+strings.Join(m.Groups, ", ")+" and no ML-KEM group: traffic recorded today can be decrypted later", refHNDL)
 	}

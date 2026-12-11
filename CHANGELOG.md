@@ -14,6 +14,20 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Changed
+- `pqc assess` measures against the CNSA 2.0 dates of CNSSP 15, as NSA's
+  CNSA 2.0 FAQ (v2.2, October 2026) gives them: CNSA 2.0 in new
+  acquisitions for US national security systems from 1 January 2027,
+  equipment and services that cannot support it phased out by
+  31 December 2030, and CNSA 2.0 mandatory by 31 December 2031. They
+  replace the 2022 dates for web browsers, servers and cloud services
+  (support and prefer by 2025, exclusively by 2033). NSA's advisory of
+  2 December 2026 asks for the transition to be accelerated immediately,
+  without setting new dates.
+- The hybrid ML-KEM key exchange checks in `tls probe` and the TLS 1.3
+  support matrix cite RFC 10024 (August 2026) instead of its draft,
+  draft-ietf-tls-ecdhe-mlkem, as `pqc assess` already did.
+
 ### Added
 - A size check on JWTs in `jwt decode`, `jwt verify` and the tokens the
   OIDC flows receive (`id_token: size`, `access_token: size`), as

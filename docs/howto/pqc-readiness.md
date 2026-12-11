@@ -175,7 +175,7 @@ cap the size of a credential or of a form field reject them for that alone.
 | Source | What | When |
 |---|---|---|
 | NIST IR 8547 | Quantum-vulnerable signatures and key establishment | Deprecated after 2030, disallowed after 2035 |
-| CNSA 2.0 (NSA) | Web browsers, servers and cloud services in US national security systems | Support and prefer by 2025, exclusively by 2033 |
+| CNSA 2.0 (NSA, from CNSSP 15) | US national security systems: new acquisitions; equipment and services that cannot support CNSA 2.0; everything | 1 January 2027; phased out by 31 December 2030, when NSA expects encryption to be quantum-resistant by default; mandatory by 31 December 2031 |
 | EU coordinated roadmap | Start; high-risk use cases; as many systems as feasible | End of 2026; end of 2030; 2035 |
 
 ## Composite certificates

@@ -249,9 +249,9 @@ func runTLSProbe(c *Ctx) (M, error) {
 		out["key_exchange"] = st.CurveID.String()
 		if st.Version >= tls.VersionTLS13 {
 			if pqKeyExchange[st.CurveID] {
-				cs.add("post-quantum key exchange", "pass", st.CurveID.String()+": recorded traffic stays confidential against a future quantum computer", "draft-ietf-tls-ecdhe-mlkem")
+				cs.add("post-quantum key exchange", "pass", st.CurveID.String()+": recorded traffic stays confidential against a future quantum computer", "RFC 10024")
 			} else {
-				cs.add("post-quantum key exchange", "info", st.CurveID.String()+" only, although idpdbg offered X25519MLKEM768: traffic recorded today could be decrypted by a future quantum computer", "draft-ietf-tls-ecdhe-mlkem")
+				cs.add("post-quantum key exchange", "info", st.CurveID.String()+" only, although idpdbg offered X25519MLKEM768: traffic recorded today could be decrypted by a future quantum computer", "RFC 10024")
 			}
 		}
 	}

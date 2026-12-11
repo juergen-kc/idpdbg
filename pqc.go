@@ -865,7 +865,8 @@ func pqcSummary(cs *Checks, kx, certs map[string]int) M {
 // pqcDeadlines are the dates findings are measured against.
 var pqcDeadlines = []M{
 	{"source": "NIST IR 8547 (final, October 2026)", "what": "quantum-vulnerable signatures (RSA, ECDSA, EdDSA) and key establishment (RSA, DH, ECDH)", "deprecated_after": "2030", "disallowed_after": "2035"},
-	{"source": "CNSA 2.0 (NSA)", "what": "web browsers, servers and cloud services in US national security systems", "support_and_prefer_by": "2025", "exclusively_by": "2033"},
+	{"source": "CNSA 2.0 (NSA CNSA 2.0 FAQ v2.2, October 2026, from CNSSP 15)", "what": "US national security systems; NSA's advisory of December 2026 asks for the transition to be accelerated immediately, without new dates",
+		"new_acquisitions_by": "2027-01-01", "phase_out_unsupported_by": "2030-12-31", "mandatory_by": "2031-12-31"},
 	{"source": "EU coordinated implementation roadmap for the transition to PQC", "what": "start the transition; high-risk use cases migrated; as many systems as feasible", "start_by": "end of 2026", "high_risk_by": "end of 2030", "rest_by": "2035"},
 }
 
