@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.66.0] - 2026-12-11
+
 ### Added
 - With `--matrix`, `tls probe` and `pqc assess` check whether a server can
   do TLS 1.3 the way the CNSA 2.0 TLS profile allows
@@ -1469,7 +1471,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.65.0...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.66.0...HEAD
+[0.66.0]: https://github.com/juergen-kc/idpdbg/compare/v0.65.0...v0.66.0
 [0.65.0]: https://github.com/juergen-kc/idpdbg/compare/v0.64.0...v0.65.0
 [0.64.0]: https://github.com/juergen-kc/idpdbg/compare/v0.63.0...v0.64.0
 [0.63.0]: https://github.com/juergen-kc/idpdbg/compare/v0.62.0...v0.63.0
