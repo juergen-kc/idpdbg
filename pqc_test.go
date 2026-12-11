@@ -287,13 +287,13 @@ func TestPQCCNSA(t *testing.T) {
 	})
 	t.Run("an ML-DSA-87 key not advertised, ES384 used", func(t *testing.T) {
 		c := assess(t, []string{"ES384"}, jwk(p384.Public(), "ec"), jwk(m87.Public(), "pq"))
-		if c.Status != "info" || !strings.Contains(c.Detail, "lists no ML-DSA-87") || !strings.Contains(c.Detail, "ES384, EC P-384") {
+		if c.Status != "info" || !strings.Contains(c.Detail, "lists no ML-DSA-87") || !strings.Contains(c.Detail, "ES384 with EC P-384") {
 			t.Errorf("%+v", c)
 		}
 	})
 	t.Run("CNSA 1.0: RS384 on RSA 3072", func(t *testing.T) {
 		c := assess(t, []string{"RS384"}, jwk(r3072.Public(), "rsa"))
-		if c.Status != "info" || !strings.Contains(c.Detail, "CNSA 1.0, allowed until then: RS384, RSA 3072") {
+		if c.Status != "info" || !strings.Contains(c.Detail, "CNSA 1.0, allowed until then: RS384 with RSA 3072") {
 			t.Errorf("%+v", c)
 		}
 	})
@@ -307,6 +307,42 @@ func TestPQCCNSA(t *testing.T) {
 		c := assess(t, []string{"RS256"}, jwk(r3072.Public(), "rsa"))
 		if !strings.Contains(c.Detail, "neither CNSA 2.0") {
 			t.Errorf("%+v", c)
+		}
+	})
+
+	t.Run("a CNSA 1.0 key and a CNSA 1.0 algorithm that don't fit each other", func(t *testing.T) {
+		// RSA 3072 next to ES384, whose only EC key is P-256: neither.
+		c := assess(t, []string{"ES384", "RS256"}, jwk(r3072.Public(), "rsa"), jwk(p256.Public(), "ec"))
+		if !strings.Contains(c.Detail, "neither CNSA 2.0") {
+			t.Errorf("%+v", c)
+		}
+	})
+	t.Run("an RSA encryption key without use is not a signing key", func(t *testing.T) {
+		enc := jwk(r3072.Public(), "enc")
+		delete(enc, "use")
+		enc["alg"] = "RSA-OAEP-256"
+		srv := pqcIdP(t, nil, nil, M{"id_token_signing_alg_values_supported": []string{"RS384", "ES256"}}, []M{enc, jwk(p256.Public(), "ec")})
+		res := run(t, "pqc.assess", M{"issuer": srv.URL, "insecure": true}, nil)
+		if c := checkOf(res, cnsaSigName); c == nil || !strings.Contains(c.Detail, "neither CNSA 2.0") || !strings.Contains(c.Detail, "keys EC P-256;") {
+			t.Errorf("%+v", c)
+		}
+		wantStatus(t, res, "JWKS encryption keys", "warn")
+	})
+
+	t.Run("SAML SigningMethod", func(t *testing.T) {
+		cert := matrixCert(t, r3072)
+		b64 := base64.StdEncoding.EncodeToString(cert.Certificate[0])
+		for uri, want := range map[string]string{"http://www.w3.org/2001/04/xmldsig-more#rsa-sha256": "neither CNSA 2.0",
+			"http://www.w3.org/2001/04/xmldsig-more#rsa-sha384": "RS384 with RSA 3072"} {
+			meta := `<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:alg="urn:oasis:names:tc:SAML:metadata:algsupport" entityID="https://idp.example">` +
+				`<md:Extensions><alg:SigningMethod Algorithm="` + uri + `"/></md:Extensions>` +
+				`<md:IDPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">` +
+				`<md:KeyDescriptor use="signing"><ds:KeyInfo><ds:X509Data><ds:X509Certificate>` + b64 + `</ds:X509Certificate></ds:X509Data></ds:KeyInfo></md:KeyDescriptor>` +
+				`</md:IDPSSODescriptor></md:EntityDescriptor>`
+			res := run(t, "pqc.assess", M{"metadata": meta}, nil)
+			if c := checkOf(res, cnsaSigName); c == nil || !strings.Contains(c.Detail, want) {
+				t.Errorf("%s: %+v", uri, c)
+			}
 		}
 	})
 

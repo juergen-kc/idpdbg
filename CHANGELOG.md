@@ -14,6 +14,21 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Fixed
+- `pqc assess`'s `CNSA 2.0 signing` check pairs each key with an algorithm
+  that fits it: an RSA 3072 key next to an advertised ES384 whose only EC
+  key is P-256 no longer reads as CNSA 1.0. The detail names the pairs
+  ("ES384 with EC P-384").
+- For SAML and WS-Federation metadata it also takes the algorithm-support
+  extension's `SigningMethod` into account: an RSA 3072 key that signs
+  with rsa-sha256 is not CNSA 1.0.
+- A JWKS key without `use` but with a JWE algorithm (RSA-OAEP-256, say)
+  is an encryption key: it no longer counts as a signing key, and
+  `JWKS encryption keys` warns about it like one marked `enc`.
+- When the CNSA 2.0 TLS handshake fails, the check still grades the
+  ML-DSA-87 certificate the support matrix got, so a chain not signed with
+  ML-DSA-87 is named instead of only the failed handshake.
+
 ## [0.66.0] - 2026-12-11
 
 ### Added

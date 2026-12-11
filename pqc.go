@@ -168,6 +168,14 @@ func cnsaKey(pub any) string {
 	return ""
 }
 
+// jwkForEncryption reports whether a published JWK (or its entry in the
+// output, which keeps use and alg) is for encryption: use "enc", or no
+// use and a JWE key-management alg.
+func jwkForEncryption(k M) bool {
+	use := str(k["use"])
+	return use == "enc" || use == "" && joseKeyMgmt(str(k["alg"])) != qsUnknown
+}
+
 // cnsaJWK is the CNSA level of a published JWK.
 func cnsaJWK(k M) string {
 	switch str(k["kty"]) {
@@ -185,42 +193,86 @@ func cnsaJWK(k M) string {
 	return ""
 }
 
-// cnsaSigningCheck reports which CNSA level a server's signing keys (and,
-// for OAuth, the algorithms it says it signs with) reach. info, not warn,
+// cnsaAlgFits reports whether a JWS alg can be used with a key, by the
+// key's description ("RSA 3072", "EC P-384" or "ECDSA P-384", "ML-DSA-87").
+func cnsaAlgFits(alg, key string) bool {
+	switch {
+	case alg == "ML-DSA-87":
+		return key == "ML-DSA-87"
+	case alg == "ES384":
+		return strings.HasSuffix(key, " P-384")
+	case alg == "ES512":
+		return strings.HasSuffix(key, " P-521")
+	case strings.HasPrefix(alg, "RS"), strings.HasPrefix(alg, "PS"):
+		return strings.HasPrefix(key, "RSA")
+	}
+	return false
+}
+
+// cnsaXMLSigAlg names an XML Signature algorithm URI by its JWS
+// equivalent where it has a CNSA level; other URIs come back unchanged.
+func cnsaXMLSigAlg(uri string) string {
+	u := strings.ToLower(uri)
+	for suffix, alg := range map[string]string{"#ml-dsa-87": "ML-DSA-87", "#rsa-sha384": "RS384", "#rsa-sha512": "RS512", "#ecdsa-sha384": "ES384",
+		"#ecdsa-sha512": "ES512", "#sha384-rsa-mgf1": "PS384", "#sha512-rsa-mgf1": "PS512"} {
+		if strings.HasSuffix(u, suffix) {
+			return alg
+		}
+	}
+	return uri
+}
+
+// cnsaSigningCheck reports which CNSA level a server's signing keys reach.
+// algs, when not nil, are the algorithms the server says it signs with: a
+// level then needs a key of that level and an algorithm of that level
+// that fits it (ES384 on a P-384 key, not on an RSA one). info, not warn,
 // when short of CNSA 2.0: it binds US national security systems only.
 func cnsaSigningCheck(cs *Checks, keys []M, algs []string) {
-	level := func(want string) (keyDescs, algNames []string) {
+	uniq := func(s []string) []string { slices.Sort(s); return slices.Compact(s) }
+	// level lists what reaches want: "alg with key" pairs, or keys alone
+	// when algs is nil.
+	level := func(want string) []string {
+		var out []string
+		for _, k := range keys {
+			if k["cnsa"] != want {
+				continue
+			}
+			key := str(k["key"])
+			if algs == nil {
+				out = append(out, key)
+			}
+			for _, a := range algs {
+				if cnsaJOSEAlg(a) == want && cnsaAlgFits(a, key) {
+					out = append(out, a+" with "+key)
+				}
+			}
+		}
+		return uniq(out)
+	}
+	keyLevel := func(want string) bool {
 		for _, k := range keys {
 			if k["cnsa"] == want {
-				keyDescs = append(keyDescs, str(k["key"]))
+				return true
 			}
 		}
-		for _, a := range algs {
-			if cnsaJOSEAlg(a) == want {
-				algNames = append(algNames, a)
-			}
-		}
-		return
+		return false
 	}
-	k2, a2 := level(cnsa2)
-	k1, a1 := level(cnsa1)
-	ok := func(k, a []string) bool { return len(k) > 0 && (algs == nil || len(a) > 0) }
-	uniq := func(s []string) []string { slices.Sort(s); return slices.Compact(s) }
 	var all []string
 	for _, k := range keys {
 		all = append(all, str(k["key"]))
 	}
 	all = uniq(all)
+	l2, l1 := level(cnsa2), level(cnsa1)
 	switch {
 	case len(keys) == 0:
-	case ok(k2, a2):
+	case len(l2) > 0:
 		cs.add(cnsaSigName, "pass", "signs with ML-DSA-87, as CNSA 2.0 requires of US national security systems", refCNSA)
-	case ok(k1, a1):
+	case len(l1) > 0:
 		d := "no ML-DSA-87 signing, which CNSA 2.0 requires of US national security systems (new acquisitions from 2027, everything by the end of 2031); "
-		if len(k2) > 0 {
-			d = "an ML-DSA-87 key is published, but the metadata lists no ML-DSA-87 signing algorithm; "
+		if keyLevel(cnsa2) {
+			d = "an ML-DSA-87 key is published, but the server lists no ML-DSA-87 signing algorithm; "
 		}
-		cs.add(cnsaSigName, "info", d+"CNSA 1.0, allowed until then: "+strings.Join(append(uniq(a1), uniq(k1)...), ", "), refCNSA)
+		cs.add(cnsaSigName, "info", d+"CNSA 1.0, allowed until then: "+strings.Join(l1, ", "), refCNSA)
 	default:
 		d := "neither CNSA 2.0 (ML-DSA-87) nor CNSA 1.0 (ECDSA P-384, RSA 3072 or more with SHA-384), which US national security systems need: keys " + strings.Join(all, ", ")
 		if algs != nil {
@@ -624,7 +676,7 @@ func pqcOIDC(c *Ctx, cs *Checks, issuer string, eps *[]pqcEndpoint) (M, []pqcAss
 		assets = append(assets, kassets...)
 		var sigKeys []M
 		for _, k := range keys {
-			if k["use"] != "enc" && k["kty"] != "oct" {
+			if !jwkForEncryption(k) && k["kty"] != "oct" {
 				sigKeys = append(sigKeys, k)
 			}
 		}
@@ -666,15 +718,15 @@ func pqcJWKS(c *Ctx, cs *Checks, u string, issued map[string]bool) ([]M, []pqcAs
 	akp, pqUnused := 0, []string{}
 	for _, k := range jwksKeys(res.JSON) {
 		desc, q := jwkQuantum(k)
-		if use := str(k["use"]); (q == qsPQ || q == qsHybrid) && use != "enc" && issued != nil && !pqcAdvertised(str(k["alg"]), issued) {
+		enc := jwkForEncryption(k)
+		if (q == qsPQ || q == qsHybrid) && !enc && issued != nil && !pqcAdvertised(str(k["alg"]), issued) {
 			pqUnused = append(pqUnused, cmp.Or(str(k["alg"]), desc))
 		}
 		if str(k["kty"]) == "AKP" {
 			akp++
 		}
-		use := str(k["use"])
 		e := M{"kid": str(k["kid"]), "kty": str(k["kty"]), "key": desc, "quantum_safety": q}
-		if l := cnsaJWK(k); l != "" && use != "enc" {
+		if l := cnsaJWK(k); l != "" && !enc {
 			e["cnsa"] = l
 		}
 		for _, f := range []string{"alg", "use"} {
@@ -684,7 +736,7 @@ func pqcJWKS(c *Ctx, cs *Checks, u string, issued map[string]bool) ([]M, []pqcAs
 		}
 		keys = append(keys, e)
 		prim := "signature"
-		if use == "enc" {
+		if enc {
 			prim = "key-encapsulation"
 			if q == qsClassical {
 				encClassical = append(encClassical, desc+" "+str(k["kid"]))
@@ -850,7 +902,11 @@ func pqcMetadata(c *Ctx, cs *Checks, src string, eps *[]pqcEndpoint) (M, []pqcAs
 	case sigClassical > 0:
 		cs.add("metadata signing keys", "info", fmt.Sprintf("%d classical signing key(s): assertions are signed classically; XML Signature has no registered ML-DSA algorithm yet (draft-eastlake-rfc9231bis-xmlsec-uris proposes one)", sigClassical), refNIST8547)
 	}
-	cnsaSigningCheck(cs, signing, nil)
+	var cnsaAlgs []string // nil: no SigningMethod, keys alone
+	for _, a := range smAlgs {
+		cnsaAlgs = append(cnsaAlgs, cnsaXMLSigAlg(a))
+	}
+	cnsaSigningCheck(cs, signing, cnsaAlgs)
 	if encClassical > 0 {
 		cs.add("metadata encryption keys", "warn", fmt.Sprintf("%d classical encryption key(s): what partners encrypt to them can be recorded now and decrypted later", encClassical), refHNDL)
 	}

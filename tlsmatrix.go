@@ -668,8 +668,10 @@ func (p *tlsMatrixProbe) cnsa(ctx context.Context, res *tlsMatrixResult) (*cnsaT
 		c.Missing = append(c.Missing, "ML-DSA-87 handshake signature")
 	}
 	var chainAlgs []string
+	var chain []*x509.Certificate
 	if kem && sig {
-		chain, err := p.handshake(ctx, tlsHello{sni: p.sni, group: cnsaGroup, sigs: []uint16{cnsaScheme}, sigsCert: []uint16{cnsaScheme}, suites: []uint16{cnsaSuite}})
+		var err error
+		chain, err = p.handshake(ctx, tlsHello{sni: p.sni, group: cnsaGroup, sigs: []uint16{cnsaScheme}, sigsCert: []uint16{cnsaScheme}, suites: []uint16{cnsaSuite}})
 		if err != nil {
 			c.Err = err.Error()
 		}
@@ -680,7 +682,11 @@ func (p *tlsMatrixProbe) cnsa(ctx context.Context, res *tlsMatrixResult) (*cnsaT
 				c.Missing = append(c.Missing, fmt.Sprintf("certificate %d (%s) signed with ML-DSA-87; it is signed with %s", i, cert.Subject, alg))
 			}
 		}
-	} else if leaf := res.Certs["mldsa87"]; leaf != nil {
+	}
+	// No chain from that handshake (none tried, or it failed, perhaps
+	// because no chain fits signature_algorithms_cert): grade the leaf
+	// the matrix got for mldsa87.
+	if leaf := res.Certs["mldsa87"]; chain == nil && leaf != nil {
 		chainAlgs = []string{certSigAlg(leaf)}
 		if chainAlgs[0] != "ML-DSA-87" {
 			c.Missing = append(c.Missing, "certificate signed with ML-DSA-87; the ML-DSA-87 one is signed with "+chainAlgs[0])

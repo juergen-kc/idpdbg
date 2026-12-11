@@ -234,6 +234,20 @@ func TestTLSMatrixCNSA(t *testing.T) {
 		}
 	})
 
+	t.Run("the CNSA handshake fails: the matrix's leaf is graded", func(t *testing.T) {
+		// The matrix saw ML-KEM-1024 and an ML-DSA-87 leaf signed with
+		// ML-DSA-65; the CNSA handshake itself fails (this server has no
+		// ML-KEM-1024), as a server finding no chain for
+		// signature_algorithms_cert would refuse it.
+		addr, _ := matrixServer(t, &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{by65}, CurvePreferences: []tls.CurveID{tls.X25519}})
+		p := &tlsMatrixProbe{dial: func(ctx context.Context) (net.Conn, error) { return (&net.Dialer{}).DialContext(ctx, "tcp", addr) }, sni: "localhost", timeout: 5 * time.Second}
+		leaf, _ := x509.ParseCertificate(leafDER)
+		c, _ := p.cnsa(context.Background(), &tlsMatrixResult{Groups: []string{"MLKEM1024"}, Schemes: []string{"mldsa87"}, Certs: map[string]*x509.Certificate{"mldsa87": leaf}})
+		if c.OK || c.Err == "" || len(c.Missing) != 1 || !strings.Contains(c.Missing[0], "signed with ML-DSA-65") {
+			t.Errorf("%+v", c)
+		}
+	})
+
 	t.Run("pqc.assess", func(t *testing.T) {
 		addr, _ := matrixServer(t, &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{self87}, CurvePreferences: []tls.CurveID{tls.MLKEM1024}})
 		res := run(t, "pqc.assess", M{"hosts": addr, "matrix": true, "timeout": 5}, nil)
