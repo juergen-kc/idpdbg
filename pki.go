@@ -546,12 +546,22 @@ func runPKIVerify(c *Ctx) (M, error) {
 	leaf := o.Certs[0]
 	var chains [][]*x509.Certificate
 	var verr error
-	if chainUsesComposite(append(append([]*x509.Certificate{}, o.Certs...), roots...)) {
-		// Go's verifier knows no composite ML-DSA: idpdbg's own path check.
-		chains, verr = compositePath(leaf, o.Certs[1:], roots, opts)
-		cs.ok(verr == nil, "chain verifies against "+rootsFrom, detailOr(verr, "1 path found by idpdbg's own path check (composite ML-DSA, which Go's verifier does not know): signatures, validity, CA constraints and path length, hostname, extended key usage; not name constraints or policies"), "RFC 5280 §6, RFC 10073")
+	chains, verr = leaf.Verify(opts)
+	// Go's verifier knows no composite ML-DSA: idpdbg's own, narrower
+	// path check stands in, but only for a path that has a composite
+	// certificate on it. A composite certificate elsewhere in the input
+	// must not swap Go's verdict on a classical path for the weaker one.
+	composite := false
+	if verr != nil && chainUsesComposite(append(append([]*x509.Certificate{}, o.Certs...), roots...)) {
+		if cp, err := compositePath(leaf, o.Certs[1:], roots, opts); err == nil && chainUsesComposite(cp[0]) {
+			chains, verr, composite = cp, nil, true
+		} else if err != nil && chainUsesComposite([]*x509.Certificate{leaf}) {
+			verr = err
+		}
+	}
+	if composite {
+		cs.ok(true, "chain verifies against "+rootsFrom, "1 path found by idpdbg's own path check (composite ML-DSA, which Go's verifier does not know): signatures, validity, CA constraints and path length, hostname, extended key usage, critical extensions; not policies", "RFC 5280 §6, RFC 10073")
 	} else {
-		chains, verr = leaf.Verify(opts)
 		cs.ok(verr == nil, "chain verifies against "+rootsFrom, detailOr(verr, fmt.Sprintf("%d path(s) found", len(chains))), "RFC 5280 §6")
 	}
 	var paths [][]string

@@ -535,6 +535,7 @@ func runMdocDecode(c *Ctx) (M, error) {
 		docType      string
 		issuerSigned map[any]any
 		deviceSigned map[any]any
+		wrapped      bool // in a Document, which must name its docType
 	}
 	var docs []doc
 	switch {
@@ -549,7 +550,7 @@ func runMdocDecode(c *Ctx) (M, error) {
 		for _, d := range list {
 			dm := mapOf(d)
 			dt, _ := dm["docType"].(string)
-			docs = append(docs, doc{dt, mapOf(dm["issuerSigned"]), mapOf(dm["deviceSigned"])})
+			docs = append(docs, doc{dt, mapOf(dm["issuerSigned"]), mapOf(dm["deviceSigned"]), true})
 		}
 		if errs, ok := m["documentErrors"].([]any); ok && len(errs) > 0 {
 			cs.add("document errors", "info", fmt.Sprint(mdocJSON(errs)), mdocRef+" §8.3.2.1.2.3")
@@ -557,10 +558,10 @@ func runMdocDecode(c *Ctx) (M, error) {
 	case m["issuerSigned"] != nil:
 		out["kind"] = "Document"
 		dt, _ := m["docType"].(string)
-		docs = append(docs, doc{dt, mapOf(m["issuerSigned"]), mapOf(m["deviceSigned"])})
+		docs = append(docs, doc{dt, mapOf(m["issuerSigned"]), mapOf(m["deviceSigned"]), true})
 	case m["issuerAuth"] != nil:
 		out["kind"] = "IssuerSigned"
-		docs = append(docs, doc{c.Str("doc_type"), m, nil})
+		docs = append(docs, doc{c.Str("doc_type"), m, nil, false})
 	default:
 		return nil, errors.New("not an mdoc: expected a DeviceResponse, a Document or IssuerSigned")
 	}
@@ -577,11 +578,19 @@ func runMdocDecode(c *Ctx) (M, error) {
 		if want := c.Str("doc_type"); want != "" && d.docType != "" {
 			cs.ok(d.docType == want, p+"docType is the expected one", d.docType, mdocRef+" §8.3.2.1.2.2")
 		}
+		if d.docType == "" && d.wrapped {
+			cs.add(p+"docType present", "fail", "a Document must name its docType", mdocRef+" §8.3.2.1.2.2")
+		}
 		if d.issuerSigned == nil {
 			cs.add(p+"issuerSigned present", "fail", "", mdocRef+" §8.3.2.1.2.2")
 			continue
 		}
-		e := checkIssuerSigned(&cs, p, d.issuerSigned, d.docType, roots, now, leeway)
+		// Without a docType, the MSO is held to the expected one instead.
+		dt := d.docType
+		if dt == "" {
+			dt = c.Str("doc_type")
+		}
+		e := checkIssuerSigned(&cs, p, d.issuerSigned, dt, roots, now, leeway)
 		if d.docType != "" {
 			e["doc_type"] = d.docType
 		} else if mso, _ := e["mso"].(M); mso != nil {

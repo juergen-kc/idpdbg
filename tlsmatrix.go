@@ -3,12 +3,18 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdh"
+	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/hkdf"
+	"crypto/hmac"
+	"crypto/mldsa"
 	"crypto/mlkem"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/sha512"
 	"crypto/x509"
@@ -288,6 +294,7 @@ type tlsReader struct {
 	iv      []byte
 	seq     uint64
 	records int
+	inner   bool // the last record was decrypted
 }
 
 func (r *tlsReader) record() (typ byte, body []byte, err error) {
@@ -310,7 +317,9 @@ func (r *tlsReader) record() (typ byte, body []byte, err error) {
 		return 0, nil, err
 	}
 	typ = hdr[0]
+	r.inner = false
 	if typ == 23 && r.aead != nil {
+		r.inner = true
 		nonce := append([]byte{}, r.iv...)
 		var s [8]byte
 		binary.BigEndian.PutUint64(s[:], r.seq)
@@ -348,6 +357,9 @@ func (r *tlsReader) message() ([]byte, error) {
 		switch typ {
 		case 20: // change_cipher_spec, for middlebox compatibility
 		case 22:
+			if r.aead != nil && !r.inner {
+				return nil, errors.New("the server sent a handshake message in plaintext after the handshake keys were set")
+			}
 			if r.hs = append(r.hs, body...); len(r.hs) > 1<<20 {
 				return nil, errors.New("handshake too long")
 			}
@@ -488,7 +500,9 @@ func (p *tlsMatrixProbe) signature(ctx context.Context, g uint16, scheme uint16)
 }
 
 // handshake runs a handshake offering one group and one signature scheme
-// (h.sigs[0]) up to the server's CertificateVerify, and returns the chain.
+// (h.sigs[0]) up to the server's Finished, checking its CertificateVerify
+// and Finished, and returns the chain. With a key idpdbg cannot verify a
+// signature with, it returns the chain and errCVUnverified.
 func (p *tlsMatrixProbe) handshake(ctx context.Context, h tlsHello) ([]*x509.Certificate, error) {
 	g, scheme := h.group, h.sigs[0]
 	ks, err := newTLSKeyShare(g)
@@ -521,7 +535,7 @@ func (p *tlsMatrixProbe) handshake(ctx context.Context, h tlsHello) ([]*x509.Cer
 	default:
 		return nil, fmt.Errorf("the server chose cipher suite 0x%04x, which was not offered", sh.suite)
 	}
-	key, iv, err := tls13ServerHandshakeKeys(newHash, secret, transcript, keyLen)
+	key, iv, trafficSecret, err := tls13ServerHandshakeKeys(newHash, secret, transcript, keyLen)
 	if err != nil {
 		return nil, err
 	}
@@ -533,7 +547,11 @@ func (p *tlsMatrixProbe) handshake(ctx context.Context, h tlsHello) ([]*x509.Cer
 		return nil, err
 	}
 	r.iv = iv
+	th := newHash()
+	th.Write(transcript)
 	var chain []*x509.Certificate
+	var cvErr error
+	verified := false
 	for {
 		m, err := r.message()
 		if err != nil {
@@ -545,19 +563,43 @@ func (p *tlsMatrixProbe) handshake(ctx context.Context, h tlsHello) ([]*x509.Cer
 				return nil, err
 			}
 		case 15: // CertificateVerify
-			if len(m) < 6 {
+			s := cryptobyte.String(m[4:])
+			var got uint16
+			var sig []byte
+			var sigBytes cryptobyte.String
+			if !s.ReadUint16(&got) || !s.ReadUint16LengthPrefixed(&sigBytes) || !s.Empty() {
 				return nil, errors.New("malformed CertificateVerify")
 			}
-			if got := binary.BigEndian.Uint16(m[4:]); got != scheme {
+			sig = sigBytes
+			if got != scheme {
 				return nil, fmt.Errorf("the server signed with 0x%04x, which was not offered", got)
 			}
 			if len(chain) == 0 {
 				return nil, errors.New("no certificate before CertificateVerify")
 			}
-			return chain, nil
-		case 20: // Finished: no certificate (a PSK can't happen here)
-			return nil, errors.New("the server finished without a certificate")
+			cvErr = verifyTLS13CertificateVerify(chain[0], scheme, th.Sum(nil), sig)
+			if cvErr != nil && cvErr != errCVUnverified {
+				return nil, cvErr
+			}
+			verified = true
+		case 20: // Finished
+			if !verified {
+				return nil, errors.New("the server finished without a certificate")
+			}
+			// The Finished MAC proves the server derived the same handshake
+			// secret, so the key exchange really happened (RFC 8446 §4.4.4).
+			fk, err := tls13Expand(newHash, trafficSecret, "finished", nil, newHash().Size())
+			if err != nil {
+				return nil, err
+			}
+			mac := hmac.New(newHash, fk)
+			mac.Write(th.Sum(nil))
+			if !hmac.Equal(mac.Sum(nil), m[4:]) {
+				return nil, errors.New("the server's Finished does not verify")
+			}
+			return chain, cvErr // errCVUnverified comes with the chain
 		}
+		th.Write(m)
 	}
 }
 
@@ -584,7 +626,7 @@ func parseTLS13Certificate(b []byte) ([]*x509.Certificate, error) {
 
 // tls13ServerHandshakeKeys derives server_handshake_traffic_secret's key
 // and IV (RFC 8446 §7.1, §7.3).
-func tls13ServerHandshakeKeys(newHash func() hash.Hash, shared, transcript []byte, keyLen int) (key, iv []byte, err error) {
+func tls13ServerHandshakeKeys(newHash func() hash.Hash, shared, transcript []byte, keyLen int) (key, iv, shs []byte, err error) {
 	hl := newHash().Size()
 	sum := func(b []byte) []byte { h := newHash(); h.Write(b); return h.Sum(nil) }
 	expand := func(secret []byte, label string, ctx []byte, n int) ([]byte, error) {
@@ -600,25 +642,95 @@ func tls13ServerHandshakeKeys(newHash func() hash.Hash, shared, transcript []byt
 	}
 	early, err := hkdf.Extract(newHash, make([]byte, hl), nil)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	derived, err := expand(early, "derived", sum(nil), hl)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	hs, err := hkdf.Extract(newHash, shared, derived)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	shs, err := expand(hs, "s hs traffic", sum(transcript), hl)
-	if err != nil {
-		return nil, nil, err
+	if shs, err = expand(hs, "s hs traffic", sum(transcript), hl); err != nil {
+		return nil, nil, nil, err
 	}
 	if key, err = expand(shs, "key", nil, keyLen); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	iv, err = expand(shs, "iv", nil, 12)
-	return key, iv, err
+	return key, iv, shs, err
+}
+
+// tls13Expand is HKDF-Expand-Label (RFC 8446 §7.1).
+func tls13Expand(newHash func() hash.Hash, secret []byte, label string, ctx []byte, n int) ([]byte, error) {
+	var b cryptobyte.Builder
+	b.AddUint16(uint16(n))
+	b.AddUint8LengthPrefixed(func(b *cryptobyte.Builder) { b.AddBytes([]byte("tls13 " + label)) })
+	b.AddUint8LengthPrefixed(func(b *cryptobyte.Builder) { b.AddBytes(ctx) })
+	info, err := b.Bytes()
+	if err != nil {
+		return nil, err
+	}
+	return hkdf.Expand(newHash, secret, string(info), n)
+}
+
+// errCVUnverified: the leaf's key is one Go cannot parse (Ed448, an
+// RSASSA-PSS public key), so its CertificateVerify could not be checked.
+var errCVUnverified = errors.New("the handshake signature was not verified: idpdbg cannot check a signature with this certificate's key")
+
+// verifyTLS13CertificateVerify checks the server's handshake signature
+// over the transcript hash with the leaf's public key (RFC 8446 §4.4.3):
+// a server that sends someone else's certificate cannot make it.
+func verifyTLS13CertificateVerify(leaf *x509.Certificate, scheme uint16, transcriptHash, sig []byte) error {
+	msg := append(bytes.Repeat([]byte{0x20}, 64), "TLS 1.3, server CertificateVerify\x00"...)
+	msg = append(msg, transcriptHash...)
+	digest := func(h crypto.Hash) []byte { d := h.New(); d.Write(msg); return d.Sum(nil) }
+	hashes := map[uint16]crypto.Hash{0x0804: crypto.SHA256, 0x0805: crypto.SHA384, 0x0806: crypto.SHA512,
+		0x0809: crypto.SHA256, 0x080a: crypto.SHA384, 0x080b: crypto.SHA512,
+		0x0403: crypto.SHA256, 0x0503: crypto.SHA384, 0x0603: crypto.SHA512}
+	mldsaParams := map[uint16]mldsa.Parameters{0x0904: mldsa.MLDSA44(), 0x0905: mldsa.MLDSA65(), 0x0906: mldsa.MLDSA87()}
+	bad := errors.New("the server's CertificateVerify signature does not verify with its certificate's key")
+	switch pub := leaf.PublicKey.(type) {
+	case *rsa.PublicKey:
+		h, ok := hashes[scheme]
+		if !ok || scheme>>8 != 0x08 {
+			break
+		}
+		if rsa.VerifyPSS(pub, h, digest(h), sig, &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash}) != nil {
+			return bad
+		}
+		return nil
+	case *ecdsa.PublicKey:
+		h, ok := hashes[scheme]
+		curves := map[uint16]string{0x0403: "P-256", 0x0503: "P-384", 0x0603: "P-521"}
+		if !ok || curves[scheme] != pub.Curve.Params().Name {
+			break
+		}
+		if !ecdsa.VerifyASN1(pub, digest(h), sig) {
+			return bad
+		}
+		return nil
+	case ed25519.PublicKey:
+		if scheme != 0x0807 {
+			break
+		}
+		if !ed25519.Verify(pub, msg, sig) {
+			return bad
+		}
+		return nil
+	case *mldsa.PublicKey:
+		if p, ok := mldsaParams[scheme]; !ok || p != pub.Parameters() {
+			break
+		}
+		if mldsa.Verify(pub, msg, sig, nil) != nil {
+			return bad
+		}
+		return nil
+	default:
+		return errCVUnverified
+	}
+	return fmt.Errorf("the server signed with 0x%04x, which does not fit its certificate's %s key", scheme, leaf.PublicKeyAlgorithm)
 }
 
 // ---- the matrix ----
@@ -731,9 +843,10 @@ func runTLSMatrix(ctx context.Context, dial tlsMatrixDial, sni string, timeout t
 	p := &tlsMatrixProbe{dial: dial, sni: sni, timeout: timeout}
 	res := &tlsMatrixResult{Certs: map[string]*x509.Certificate{}}
 	type answer struct {
-		ok    bool
-		chain []*x509.Certificate
-		err   error
+		ok         bool
+		chain      []*x509.Certificate
+		err        error
+		unverified bool // the handshake signature could not be checked
 	}
 	each := func(n int, f func(i int) answer) []answer {
 		out := make([]answer, n)
@@ -809,6 +922,9 @@ func runTLSMatrix(ctx context.Context, dial tlsMatrixDial, sni string, timeout t
 	}
 	sigAns := each(len(tlsMatrixSchemes), func(i int) answer {
 		chain, err := p.signature(ctx, kx, tlsMatrixSchemes[i].ID)
+		if err == errCVUnverified {
+			return answer{ok: true, chain: chain, unverified: true}
+		}
 		return answer{ok: err == nil, chain: chain, err: err}
 	})
 	var sigs []M
@@ -820,6 +936,9 @@ func runTLSMatrix(ctx context.Context, dial tlsMatrixDial, sni string, timeout t
 		case a.ok:
 			leaf := a.chain[0]
 			e["certificate"] = M{"subject": leaf.Subject.String(), "key": keyDescription(certKey(leaf)), "signature_algorithm": certSigAlg(leaf)}
+			if a.unverified {
+				e["signature_verified"] = false
+			}
 			res.Schemes = append(res.Schemes, s.Name)
 			res.Certs[s.Name] = leaf
 			if s.Q != qsClassical {

@@ -897,7 +897,7 @@ func init() {
 			Params: []Param{
 				{Name: "alg", Type: "string", Desc: "Key management: RSA-OAEP-256, RSA-OAEP, ECDH-ES, ECDH-ES+A128KW, ECDH-ES+A256KW, A128KW, A256KW, dir, PBES2-HS256+A128KW…, or HPKE: HPKE-0 to HPKE-4 and HPKE-7 (classical), HPKE-8, HPKE-9, HPKE-10, HPKE-12, HPKE-13 (ML-KEM), each but HPKE-4 also as -KE", Default: "RSA-OAEP-256"},
 				{Name: "enc", Type: "string", Enum: []string{"A128GCM", "A192GCM", "A256GCM", "A128CBC-HS256", "A192CBC-HS384", "A256CBC-HS512"}, Desc: "Content encryption (not used by integrated HPKE-n, which encrypts the content itself)", Default: "A256GCM"},
-				{Name: "key", Type: "string", Path: true, Desc: "Recipient key: public PEM or certificate, a public JWK (AKP for HPKE-8 to HPKE-13), or an oct JWK"},
+				{Name: "key", Type: "string", Path: true, Explicit: true, Desc: "Recipient key: public PEM or certificate, a public JWK (AKP for HPKE-8 to HPKE-13), or an oct JWK"},
 				{Name: "password", Type: "string", Secret: true, Explicit: true, Desc: "Password for PBES2"},
 				{Name: "payload", Type: "string", File: true, Desc: "Plaintext to encrypt (or use claims)"},
 				{Name: "claims", Type: "json", Desc: "JSON claims to encrypt"},

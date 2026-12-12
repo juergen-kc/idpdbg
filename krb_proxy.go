@@ -4,13 +4,73 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"sync"
 	"time"
 
 	"github.com/jcmturner/gokrb5/v8/config"
+	"github.com/jcmturner/gokrb5/v8/iana/errorcode"
+	"github.com/jcmturner/gokrb5/v8/iana/nametype"
+	"github.com/jcmturner/gokrb5/v8/iana/patype"
+	"github.com/jcmturner/gokrb5/v8/messages"
+	"github.com/jcmturner/gokrb5/v8/types"
 )
+
+// maxS2KIterations caps the PBKDF2 iteration count a KDC may ask for in
+// PA-ETYPE-INFO2 s2kparams (RFC 3962 §4, RFC 8009 §4). The KDC picks it,
+// so without a cap a hostile one could stall idpdbg for hours per request;
+// real KDCs use 4096 (AES) or 32768 (aes-sha2).
+const maxS2KIterations = 1_000_000
+
+// checkS2KParams refuses PA-ETYPE-INFO2 entries whose s2kparams ask for
+// more than maxS2KIterations, or for 0, which RFC 3962 reads as 2^32.
+func checkS2KParams(pas types.PADataSequence) error {
+	for _, pa := range pas {
+		if pa.PADataType != patype.PA_ETYPE_INFO2 {
+			continue
+		}
+		var info types.ETypeInfo2
+		if info.Unmarshal(pa.PADataValue) != nil {
+			continue
+		}
+		for _, e := range info {
+			if len(e.S2KParams) != 4 {
+				continue
+			}
+			n := uint64(binary.BigEndian.Uint32(e.S2KParams))
+			if n == 0 {
+				n = 1 << 32
+			}
+			if n > maxS2KIterations {
+				return fmt.Errorf("the KDC asks for %d PBKDF2 iterations (s2kparams), more than the %d idpdbg will run", n, maxS2KIterations)
+			}
+		}
+	}
+	return nil
+}
+
+// krbReplyS2KError checks the PA-ETYPE-INFO2 in a KDC reply (a KRB-ERROR's
+// e-data or an AS-REP's padata), which gokrb5 turns into a password key.
+func krbReplyS2KError(rep []byte) error {
+	if len(rep) < 5 {
+		return nil
+	}
+	var ke messages.KRBError
+	if ke.Unmarshal(rep[4:]) == nil {
+		var pas types.PADataSequence
+		if len(ke.EData) > 0 && pas.Unmarshal(ke.EData) == nil {
+			return checkS2KParams(pas)
+		}
+		return nil
+	}
+	var as messages.ASRep
+	if as.Unmarshal(rep[4:]) == nil {
+		return checkS2KParams(as.PAData)
+	}
+	return nil
+}
 
 // krbReplyLimit caps a KDC reply. gokrb5's own TCP transport allocates
 // whatever length the KDC announces (up to 4 GiB), so its exchanges go
@@ -101,6 +161,15 @@ func relayKRB(conn net.Conn, target string, timeout time.Duration) {
 	rep, err := readKRBFrame(kdc)
 	if err != nil {
 		return // too large or cut short: the client sees the connection close
+	}
+	if err := krbReplyS2KError(rep); err != nil {
+		// Answer with a KRB-ERROR of our own, so the client reports why.
+		e := messages.NewKRBError(types.NewPrincipalName(nametype.KRB_NT_SRV_INST, "krbtgt"), "", errorcode.KRB_ERR_GENERIC, "idpdbg refused the KDC's reply: "+err.Error())
+		if b, merr := e.Marshal(); merr == nil {
+			conn.Write(binary.BigEndian.AppendUint32(nil, uint32(len(b))))
+			conn.Write(b)
+		}
+		return
 	}
 	conn.Write(rep)
 }

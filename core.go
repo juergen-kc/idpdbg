@@ -467,6 +467,7 @@ var notDestinations = map[string]bool{
 	"sp_entity_id": true, "filter": true, "username": true, "login_hint": true,
 	"endpoint_url": true, "applies_to": true, "wtrealm": true, "events": true, // where others send data, or identifiers
 	"bundle_endpoint_url": true, "endpoint_spiffe_id": true, // where a SPIRE server fetches a federated bundle
+	"expected_aud": true, "origin": true, "expected_origin": true, // compared with what a token or ceremony names, never fetched
 }
 
 // credentialParams hold private keys. They are not Secret (they carry no
@@ -854,10 +855,10 @@ func withheldTrace(items []*Exchange) []Exchange {
 }
 
 // mintedKeys name result fields that hold credentials an operation obtained:
-// OAuth and GNAP tokens (GNAP nests them as {"value": ...}), and security
-// tokens shown as XML.
+// OAuth and GNAP tokens (GNAP nests them as {"value": ...}), a client secret
+// issued at registration, and security tokens shown as XML.
 var mintedKeys = map[string]bool{"access_token": true, "refresh_token": true, "id_token": true,
-	"registration_access_token": true, "issued_token": true, "device_code": true,
+	"registration_access_token": true, "issued_token": true, "device_code": true, "client_secret": true,
 	"decrypted_token_xml": true, "decrypted_assertion_xml": true, "wresult_xml": true}
 
 // collectMinted gathers the values of minted-credential fields in v.

@@ -237,8 +237,10 @@ func chainUsesComposite(certs []*x509.Certificate) bool {
 // compositePath stands in for x509.Verify when a chain has composite keys
 // or signatures, which Go's verifier rejects. It builds one path from the
 // leaf through intermediates to a root and checks each signature, validity
-// at the verification time, CA constraints, path length, the hostname and
-// the extended key usage; not name constraints or policies.
+// at the verification time, CA constraints, path length, the hostname, the
+// extended key usage of every certificate and unhandled critical
+// extensions. It does not evaluate name constraints, so a path with any
+// fails, and not policies.
 func compositePath(leaf *x509.Certificate, inter, roots []*x509.Certificate, opts x509.VerifyOptions) ([][]*x509.Certificate, error) {
 	if len(roots) == 0 {
 		return nil, errors.New("pass roots: the system trust store has no composite ML-DSA roots")
@@ -259,6 +261,15 @@ func compositePath(leaf *x509.Certificate, inter, roots []*x509.Certificate, opt
 	for cur := leaf; ; {
 		if cur.NotBefore.After(now) || now.After(cur.NotAfter) {
 			return nil, x509.CertificateInvalidError{Cert: cur, Reason: x509.Expired, Detail: "outside its validity at " + now.UTC().Format(time.RFC3339)}
+		}
+		if len(cur.UnhandledCriticalExtensions) > 0 {
+			return nil, x509.UnhandledCriticalExtension{}
+		}
+		if hasNameConstraints(cur) {
+			return nil, x509.CertificateInvalidError{Cert: cur, Reason: x509.CANotAuthorizedForThisName, Detail: "it has name constraints, which idpdbg's composite path check does not evaluate"}
+		}
+		if cur != leaf && !ekuAllows(cur, opts.KeyUsages) {
+			return nil, x509.CertificateInvalidError{Cert: cur, Reason: x509.IncompatibleUsage, Detail: "a CA's extended key usage does not allow the leaf's"}
 		}
 		for _, r := range roots {
 			if bytes.Equal(cur.Raw, r.Raw) {
@@ -293,6 +304,11 @@ func compositePath(leaf *x509.Certificate, inter, roots []*x509.Certificate, opt
 		}
 		cur = next
 	}
+}
+
+func hasNameConstraints(c *x509.Certificate) bool {
+	return len(c.PermittedDNSDomains)+len(c.ExcludedDNSDomains)+len(c.PermittedIPRanges)+len(c.ExcludedIPRanges)+
+		len(c.PermittedEmailAddresses)+len(c.ExcludedEmailAddresses)+len(c.PermittedURIDomains)+len(c.ExcludedURIDomains) > 0
 }
 
 func containsCert(list []*x509.Certificate, c *x509.Certificate) bool {

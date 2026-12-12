@@ -535,11 +535,16 @@ func fetchJWKS(c *Ctx, u string) ([]M, error) {
 	if res.Status != 200 {
 		return nil, fmt.Errorf("JWKS %s returned HTTP %d", u, res.Status)
 	}
+	return publishedKeys(c, "JWKS "+u, res.JSON)
+}
+
+// publishedKeys are the keys of a JWKS someone published, without its
+// symmetric ones: a published symmetric key is no secret, since anyone
+// could sign with it, so it never verifies anything.
+func publishedKeys(c *Ctx, src string, v any) ([]M, error) {
 	var keys []M
 	oct := 0
-	for _, k := range jwksKeys(res.JSON) {
-		// A published symmetric key is no secret: anyone could sign with
-		// it, so it never verifies anything.
+	for _, k := range jwksKeys(v) {
 		if str(k["kty"]) == "oct" {
 			oct++
 			continue
@@ -547,13 +552,13 @@ func fetchJWKS(c *Ctx, u string) ([]M, error) {
 		keys = append(keys, k)
 	}
 	if oct > 0 {
-		c.Log("JWKS %s publishes %d symmetric (oct) key(s); they are not used", u, oct)
+		c.Log("%s publishes %d symmetric (oct) key(s); they are not used", src, oct)
 	}
 	if len(keys) == 0 {
 		if oct > 0 {
-			return nil, fmt.Errorf("JWKS %s publishes only symmetric (oct) keys: a published HMAC key is no secret, so it never verifies a token", u)
+			return nil, fmt.Errorf("%s publishes only symmetric (oct) keys: a published HMAC key is no secret, so it never verifies a token", src)
 		}
-		return nil, fmt.Errorf("JWKS %s contains no keys", u)
+		return nil, fmt.Errorf("%s contains no keys", src)
 	}
 	return keys, nil
 }

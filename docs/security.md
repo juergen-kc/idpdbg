@@ -50,11 +50,12 @@ explicitly is always used as given.
 ## What an MCP caller can and can't do
 
 - What a stored credential produces does not reach the caller either. Tokens
-  minted with a stored secret (OAuth and GNAP tokens, and security tokens
-  shown as XML) are withheld from the result, the trace shows no response
-  bodies, a Kerberos Negotiate header is
-  not returned, and `jar` only signs a request object with a `client_key`
-  passed in the call. Decoded claims and checks are still shown.
+  minted with a stored secret (OAuth and GNAP tokens, a client secret issued
+  at dynamic registration, and security tokens shown as XML) are withheld
+  from the result, the trace shows no response bodies, a Kerberos Negotiate
+  header and a SPIRE join token are not returned, and `jar` only signs a
+  request object with a `client_key` passed in the call. Decoded claims and
+  checks are still shown.
 - Changing a security key or smart card cannot be undone, so the secrets
   that authorize it must be in the call: `fido_credential_delete` needs the
   PIN and `confirm`, and `card_piv_generate` and `card_piv_import` need the
@@ -92,6 +93,9 @@ explicitly is always used as given.
   port), and loopback when it was a loopback address, but not the rest of
   the private network; over MCP only an address literal or a `localhost`
   name counts, since a name's DNS is its owner's to answer.
+  Parameters that are only compared with what a token or ceremony names
+  (`expected_aud`, `origin`, `expected_origin`, `audience` and the like)
+  are never fetched, so they do not count as the URL the caller passed.
   `allow_private_urls` lifts the rule entirely, and is the only way for
   certificate URLs. These requests never go through an HTTP proxy, which
   would resolve the name again out of reach of the check. A host the

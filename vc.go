@@ -864,6 +864,9 @@ func presentSDJWT(c *Ctx, cs *Checks, out M, r *vpRequest, cred string) ([]byte,
 	if a := str(ip.Claims["_sd_alg"]); a != "" {
 		alg = a
 	}
+	if n := len(parts) - 2; n > maxSDDisclosures {
+		return nil, fmt.Errorf("credential has %d disclosures: more than the %d idpdbg processes", n, maxSDDisclosures)
+	}
 	var ds []*disclosure
 	sp := &sdProcessor{byDigest: map[string]*disclosure{}, seen: map[string]bool{}, cs: &Checks{}}
 	for _, raw := range parts[1 : len(parts)-1] {

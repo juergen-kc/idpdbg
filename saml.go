@@ -637,6 +637,12 @@ func describeAssertion(cs *Checks, a *etree.Element, ex *samlExpect) M {
 		} else if len(auds) == 0 {
 			cs.add("assertion: AudienceRestriction present", "warn", "no audience restriction", samlProfiles)
 		}
+	} else if ex.Audience != "" {
+		// No Conditions means no AudienceRestriction: an assertion made for
+		// any SP would be accepted here.
+		cs.add("assertion: audience includes the SP entity ID", "fail", "the assertion has no Conditions, so no AudienceRestriction names "+ex.Audience, "SAML Core §2.5.1.4")
+	} else {
+		cs.add("assertion: Conditions present", "warn", "no Conditions: no validity window and no audience restriction", samlProfiles)
 	}
 	if as := kid(a, "AuthnStatement"); as != nil {
 		out["authn_statement"] = M{"authn_instant": as.SelectAttrValue("AuthnInstant", ""), "session_index": as.SelectAttrValue("SessionIndex", ""),

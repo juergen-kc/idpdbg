@@ -28,7 +28,7 @@ MCP tool: `jwe_encrypt`.
 |---|---|---|
 | `--alg` | string | Key management: RSA-OAEP-256, RSA-OAEP, ECDH-ES, ECDH-ES+A128KW, ECDH-ES+A256KW, A128KW, A256KW, dir, PBES2-HS256+A128KW…, or HPKE: HPKE-0 to HPKE-4 and HPKE-7 (classical), HPKE-8, HPKE-9, HPKE-10, HPKE-12, HPKE-13 (ML-KEM), each but HPKE-4 also as -KE. Default `RSA-OAEP-256`. |
 | `--enc` | string | Content encryption (not used by integrated HPKE-n, which encrypts the content itself). Default `A256GCM`. One of `A128GCM`, `A192GCM`, `A256GCM`, `A128CBC-HS256`, `A192CBC-HS384`, `A256CBC-HS512`. |
-| `--key` | string | Recipient key: public PEM or certificate, a public JWK (AKP for HPKE-8 to HPKE-13), or an oct JWK. May be a file path (CLI or profile only). |
+| `--key` | string | Recipient key: public PEM or certificate, a public JWK (AKP for HPKE-8 to HPKE-13), or an oct JWK. May be a file path (CLI or profile only). Over MCP it must be passed in the call, never taken from a profile or the environment. |
 | `--password` | string | Password for PBES2. Secret: falls back to `IDPDBG_PASSWORD`, redacted in traces. Over MCP it must be passed in the call, never taken from a profile or the environment. |
 | `--payload` | string | Plaintext to encrypt (or use claims). CLI: `@path` reads a file, `-` reads stdin. |
 | `--claims` | json | JSON claims to encrypt. |

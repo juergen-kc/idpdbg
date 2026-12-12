@@ -14,6 +14,66 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Security
+Fixes from a second security audit, scoped to signature and token
+verification, binary protocol parsers, server-supplied URLs and secret
+handling. Each has a regression test.
+
+- `tls probe --matrix` (and `pqc assess --matrix`) verifies the server's
+  CertificateVerify signature with its certificate's key, and its
+  Finished. A server that sent a copied certificate without the key, such
+  as an ML-DSA-87 one, was counted as signing with that scheme and could
+  pass `CNSA 2.0 TLS`. Plaintext handshake records after the handshake keys
+  are set are refused. A key Go cannot parse (Ed448, an RSASSA-PSS public
+  key) is reported as supported with `signature_verified: false`.
+- `spnego http` asks for mutual authentication and passes it only when the
+  server's AP-REP decrypts with the session key and echoes this request's
+  authenticator time. A made-up NegTokenResp passed before. Without an
+  AP-REP it warns; a reject or an AP-REP that does not verify fails.
+- `radius eap` no longer passes `access` on an Access-Accept with
+  EAP-Success sent before the EAP method ran: the method must have
+  completed its TLS handshake, and the inner method must have succeeded.
+  MPPE keys with no MSK to compare them with warn.
+- Over MCP, a client secret issued by `oidc register` (and
+  `register_manage`) with a stored initial access token, and a SPIRE join
+  token created with a stored client SVID, are withheld like other minted
+  credentials.
+- Over MCP, `jwe encrypt` takes `key` only from the call, as `jwe decrypt`
+  and `jwt sign` do: a stored oct key could otherwise mint JWEs that
+  authenticate under it.
+- `expected_aud`, `origin` and `expected_origin` are identifiers: a
+  localhost value no longer lets a token-named loopback URL past the
+  public-address rule.
+- `saml decode` fails `audience includes the SP entity ID` when the
+  assertion has no Conditions (and so no AudienceRestriction), and warns
+  without `sp_entity_id`.
+- `sdjwt decode` ignores symmetric (oct) keys in inline `jwt-vc-issuer`
+  metadata, as it does through `jwks_uri`, and a KB-JWT made with a
+  symmetric `cnf.jwk` or an HMAC algorithm no longer counts as holder
+  binding (also in `vp dc_response`).
+- `sdjwt decode` and `vp present` refuse more than 1024 disclosures, and
+  claims stop at 32 levels of nesting: a long chain of nested disclosures
+  cost memory quadratic in its length.
+- `mdoc decode` holds a Document or DeviceResponse without `docType` to
+  the expected `doc_type` through its MSO, and fails the missing `docType`.
+- `pki verify` uses Go's verifier first and its own composite path check
+  only for a path with a composite certificate on it: an unrelated
+  composite certificate in the input no longer swaps Go's verdict for the
+  narrower check. The composite check now also refuses unhandled critical
+  extensions, name constraints (which it does not evaluate) and a CA whose
+  extended key usage does not allow the leaf's.
+- `krb fast` with anonymous PKINIT armor warns that the armor does not
+  authenticate the KDC when the KDC's certificate is neither a KDC
+  certificate (id-pkinit-KPKdc) nor names krbtgt/REALM, even if it names
+  the KDC's host.
+- The PBKDF2 iteration count a KDC asks for in PA-ETYPE-INFO2 s2kparams is
+  capped at 1,000,000 (0, which means 2^32, is refused), for `krb kinit`
+  and every other exchange that derives a key from a password. A hostile
+  KDC could stall idpdbg for hours per request.
+- WS-Trust `issue` and `renew` judge proof of possession and renewal on
+  the token the RSTR carries, not on a decoy RequestedSecurityToken
+  elsewhere in the message, such as the SOAP header.
+
 ## [0.66.1] - 2026-12-11
 
 ### Fixed

@@ -413,7 +413,14 @@ func armorTicket(c *Ctx, s *krbSetup, cs *Checks, out M) (*fastTunnel, error) {
 		// Anonymous armor only protects the password exchange if the KDC
 		// was authenticated: its chain, its name and its signed nonce.
 		var why []string
+		purposeKDC, sanNamed := false, false
 		for _, ck := range *cs {
+			switch {
+			case strings.HasPrefix(ck.Name, "anonymous PKINIT: KDC certificate purpose") && ck.Status == "pass":
+				purposeKDC = true
+			case strings.HasPrefix(ck.Name, "anonymous PKINIT: KDC certificate names the realm's KDC") && ck.Status == "pass" && strings.Contains(ck.Detail, "(id-pkinit-san)"):
+				sanNamed = true
+			}
 			switch {
 			case strings.HasPrefix(ck.Name, "anonymous PKINIT: KDC certificate chain verifies") && ck.Status == "fail":
 				why = append(why, "its certificate did not verify (pass the KDC's CA as ca_cert)")
@@ -422,6 +429,12 @@ func armorTicket(c *Ctx, s *krbSetup, cs *Checks, out M) (*fastTunnel, error) {
 			case strings.HasPrefix(ck.Name, "anonymous PKINIT: KDCDHKeyInfo nonce") && ck.Status == "fail":
 				why = append(why, "its signed DH reply does not bind this request")
 			}
+		}
+		// A host name match alone also fits a workstation or web server
+		// certificate from the same CA: it takes the KDC purpose or the
+		// realm's krbtgt name to show the certificate is a KDC's.
+		if !purposeKDC && !sanNamed {
+			why = append(why, "its certificate is not a KDC certificate (neither id-pkinit-KPKdc nor id-pkinit-san krbtgt/"+s.realm+")")
 		}
 		if len(why) > 0 {
 			cs.add("armor authenticates the KDC", "warn", "not established: "+strings.Join(why, "; ")+". This armor does not keep an attacker posing as the KDC from attacking the password exchange", "RFC 8062 §4.1")
@@ -620,6 +633,9 @@ func longTermKey(c *Ctx, s *krbSetup, pas types.PADataSequence) (types.Encryptio
 	}
 	if c.Str("password") == "" {
 		return types.EncryptionKey{}, errors.New("pass password (or IDPDBG_PASSWORD) or keytab")
+	}
+	if err := checkS2KParams(pas); err != nil {
+		return types.EncryptionKey{}, err
 	}
 	k, _, err := crypto.GetKeyFromPassword(c.Str("password"), s.cname, s.realm, etype, pas)
 	return k, err

@@ -853,6 +853,11 @@ func (r *eapRun) run(cfg *tls.Config) error {
 		}
 	}
 	if e == nil || e.Code != eapRequest {
+		if r.final != nil && r.final.Code == eapSuccess {
+			// A supplicant ignores EAP-Success before its method has run:
+			// otherwise anyone answering for the server could let it in.
+			r.cs.add("EAP method", "fail", fmt.Sprintf("the server sent EAP-Success before EAP-%s ran: no server certificate was checked and no keys were derived", eapTypeName(r.eapType)), eapRef+" §4.2")
+		}
 		if r.final != nil && r.final.Code == eapFailure {
 			r.cs.add("EAP method negotiation", "fail", fmt.Sprintf("the server ended with EAP-Failure instead of starting EAP-%s: it is not enabled for this user or realm, or the outer identity is not accepted", eapTypeName(r.eapType)), eapRef+" §5.3.1")
 		}
@@ -1066,7 +1071,18 @@ func (r *eapRun) finish() {
 	switch p.Code {
 	case radAccessAccept:
 		good := r.final != nil && r.final.Code == eapSuccess
-		r.cs.ok(good, "access", map[bool]string{true: "Access-Accept with EAP-Success", false: "Access-Accept without EAP-Success, which the supplicant needs to finish"}[good], eapRadRef+" §2.6")
+		switch {
+		case !good:
+			r.cs.add("access", "fail", "Access-Accept without EAP-Success, which the supplicant needs to finish", eapRadRef+" §2.6")
+		case r.out["tls"] == nil:
+			r.cs.add("access", "fail", "Access-Accept with EAP-Success, but the EAP-"+eapTypeName(r.eapType)+" method never completed: a supplicant would not connect", eapRef+" §4.2")
+		case r.innerResult != "" && r.innerResult != "success":
+			r.cs.add("access", "fail", "Access-Accept with EAP-Success, but the inner method reported "+r.innerResult, eapRef+" §4.2")
+		case r.msk == nil:
+			r.cs.add("access", "warn", "Access-Accept with EAP-Success, but no MSK was derived on this side, so nothing ties the success to this method run", eapRef+" §4.2")
+		default:
+			r.cs.add("access", "pass", "Access-Accept with EAP-Success", eapRadRef+" §2.6")
+		}
 		r.mppeChecks(p)
 	case radAccessReject:
 		d := "Access-Reject"
@@ -1099,6 +1115,7 @@ func (r *eapRun) mppeChecks(p *radPacket) {
 		return
 	}
 	if r.msk == nil {
+		r.cs.add("MPPE keys match the MSK", "warn", "the server sent MPPE keys, but no EAP method derived an MSK on this side to compare them with", mppeRef)
 		return
 	}
 	rk, err1 := mppeKey(recv, r.secret, r.lastReq.Auth[:])

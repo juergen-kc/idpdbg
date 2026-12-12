@@ -21,7 +21,11 @@ import (
 	"github.com/jcmturner/gofork/encoding/asn1"
 	"github.com/jcmturner/gokrb5/v8/client"
 	"github.com/jcmturner/gokrb5/v8/config"
+	krbcrypto "github.com/jcmturner/gokrb5/v8/crypto"
+	"github.com/jcmturner/gokrb5/v8/gssapi"
 	"github.com/jcmturner/gokrb5/v8/iana/errorcode"
+	"github.com/jcmturner/gokrb5/v8/iana/flags"
+	"github.com/jcmturner/gokrb5/v8/iana/keyusage"
 	"github.com/jcmturner/gokrb5/v8/iana/nametype"
 	"github.com/jcmturner/gokrb5/v8/iana/patype"
 	"github.com/jcmturner/gokrb5/v8/keytab"
@@ -930,9 +934,18 @@ func runSPNEGOHTTP(c *Ctx) (M, error) {
 		return out, nil
 	}
 	req, _ := http.NewRequestWithContext(c, "GET", u.String(), nil)
-	if err := spnego.SetSPNEGOHeader(cl, req, spn); !cs.ok(err == nil, "service ticket for "+spn, detailOr(err, ""), "RFC 4559 §4.2") {
+	// Mutual authentication is requested, and the AP-REQ's authenticator
+	// and session key kept, so the server's AP-REP can be checked.
+	tkt, key, err := cl.GetServiceTicket(spn)
+	var header string
+	var auth types.Authenticator
+	if err == nil {
+		header, auth, err = spnegoMutualHeader(cl, tkt, key)
+	}
+	if !cs.ok(err == nil, "service ticket for "+spn, detailOr(err, ""), "RFC 4559 §4.2") {
 		return out, nil
 	}
+	req.Header.Set("Authorization", header)
 	res, err := c.client().Do(req)
 	if err != nil {
 		return out, err
@@ -947,14 +960,80 @@ func runSPNEGOHTTP(c *Ctx) (M, error) {
 	if h := res.Header.Get("WWW-Authenticate"); strings.HasPrefix(h, "Negotiate ") {
 		b, _ := base64.StdEncoding.DecodeString(strings.TrimPrefix(h, "Negotiate "))
 		var tok spnego.SPNEGOToken
-		if tok.Unmarshal(b) == nil && tok.Resp {
-			out["mutual_auth"] = M{"neg_state": int(tok.NegTokenResp.NegState), "has_ap_rep": len(tok.NegTokenResp.ResponseToken) > 0}
-			cs.add("mutual authentication token returned", "pass", "", "RFC 4559 §5")
+		if tok.Unmarshal(b) != nil || !tok.Resp {
+			cs.add("mutual authentication", "fail", "the Negotiate token in the response is not a NegTokenResp", "RFC 4178 §4.2.2")
+			return out, nil
+		}
+		out["mutual_auth"] = M{"neg_state": int(tok.NegTokenResp.NegState), "has_ap_rep": len(tok.NegTokenResp.ResponseToken) > 0}
+		switch err := verifySPNEGOAPRep(tok.NegTokenResp, key, auth); {
+		case err == nil:
+			cs.add("mutual authentication", "pass", "the server's AP-REP decrypts with the session key and echoes the authenticator's time: it holds the service key", "RFC 4120 §3.2.5, RFC 4559 §5")
+		case errors.Is(err, errNoAPRep):
+			cs.add("mutual authentication", "warn", err.Error(), "RFC 4120 §3.2.5, RFC 4559 §5")
+		default:
+			cs.add("mutual authentication", "fail", err.Error(), "RFC 4120 §3.2.5, RFC 4559 §5")
 		}
 	} else if res.StatusCode < 400 {
-		cs.add("mutual authentication token returned", "info", "the server did not prove its identity back (no Negotiate token in the response)", "RFC 4559 §5")
+		cs.add("mutual authentication", "warn", "mutual authentication was requested, but the server did not prove its identity back (no Negotiate token in the response)", "RFC 4559 §5")
 	}
 	return out, nil
+}
+
+// spnegoMutualHeader makes a Negotiate header whose AP-REQ asks for mutual
+// authentication, and returns its authenticator for checking the AP-REP.
+func spnegoMutualHeader(cl *client.Client, tkt messages.Ticket, key types.EncryptionKey) (string, types.Authenticator, error) {
+	mt, err := spnego.NewKRB5TokenAPREQ(cl, tkt, key, []int{gssapi.ContextFlagInteg, gssapi.ContextFlagConf, gssapi.ContextFlagMutual}, []int{flags.APOptionMutualRequired})
+	if err != nil {
+		return "", types.Authenticator{}, err
+	}
+	if err := mt.APReq.DecryptAuthenticator(key); err != nil {
+		return "", types.Authenticator{}, err
+	}
+	mtb, err := mt.Marshal()
+	if err != nil {
+		return "", types.Authenticator{}, err
+	}
+	tok := spnego.SPNEGOToken{Init: true, NegTokenInit: spnego.NegTokenInit{MechTypes: []asn1.ObjectIdentifier{gssapi.OIDKRB5.OID()}, MechTokenBytes: mtb}}
+	b, err := tok.Marshal()
+	if err != nil {
+		return "", types.Authenticator{}, err
+	}
+	return "Negotiate " + base64.StdEncoding.EncodeToString(b), mt.APReq.Authenticator, nil
+}
+
+var errNoAPRep = errors.New("mutual authentication was requested, but the server completed the context without an AP-REP: nothing proves it holds the service key")
+
+// verifySPNEGOAPRep checks that a NegTokenResp completes the context with
+// an AP-REP only the holder of the service key could make: its encrypted
+// part opens with the session key from the ticket (key usage 12) and
+// carries the ctime and cusec of this request's authenticator.
+func verifySPNEGOAPRep(r spnego.NegTokenResp, key types.EncryptionKey, auth types.Authenticator) error {
+	switch r.State() {
+	case spnego.NegStateAcceptCompleted:
+	case spnego.NegStateReject:
+		return errors.New("the server rejected the context (neg-state reject)")
+	default:
+		return fmt.Errorf("neg-state %d: the context is not complete", int(r.NegState))
+	}
+	if len(r.ResponseToken) == 0 {
+		return errNoAPRep
+	}
+	var mt spnego.KRB5Token
+	if err := mt.Unmarshal(r.ResponseToken); err != nil || !mt.IsAPRep() {
+		return fmt.Errorf("the response token is not a Kerberos AP-REP: %v", err)
+	}
+	pt, err := krbcrypto.DecryptEncPart(mt.APRep.EncPart, key, keyusage.AP_REP_ENCPART)
+	if err != nil {
+		return errors.New("the AP-REP does not decrypt with the session key: the server does not hold the service key")
+	}
+	var part messages.EncAPRepPart
+	if err := part.Unmarshal(pt); err != nil {
+		return err
+	}
+	if part.CTime.Unix() != auth.CTime.Unix() || part.Cusec != auth.Cusec {
+		return errors.New("the AP-REP's ctime and cusec are not this request's: a replayed reply")
+	}
+	return nil
 }
 
 func containsFold(list []string, s string) bool {

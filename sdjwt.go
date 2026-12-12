@@ -63,14 +63,33 @@ func parseDisclosure(alg, raw string) (*disclosure, error) {
 	return d, nil
 }
 
+// Bounds on what an SD-JWT may make idpdbg do: each disclosure's path is
+// kept, so a long chain of nested disclosures costs memory quadratic in its
+// length. Real credentials stay far below both.
+const (
+	maxSDDisclosures = 1024
+	maxSDDepth       = 32
+)
+
 type sdProcessor struct {
 	byDigest map[string]*disclosure
 	seen     map[string]bool
 	decoys   int
+	depth    int
+	deep     bool // maxSDDepth was reached
 	cs       *Checks
 }
 
 func (sp *sdProcessor) process(v any, path string) any {
+	if sp.depth >= maxSDDepth {
+		if !sp.deep {
+			sp.deep = true
+			sp.cs.add("nesting depth", "fail", fmt.Sprintf("claims nest deeper than %d levels; the rest is not processed", maxSDDepth), "RFC 9901 §7.1")
+		}
+		return nil
+	}
+	sp.depth++
+	defer func() { sp.depth-- }()
 	switch t := v.(type) {
 	case map[string]any:
 		out := M{}
@@ -172,7 +191,8 @@ func issuerKeys(c *Ctx, p *jwtParts, cs *Checks) (keys []M, direct any, source s
 				cs.add("jwt-vc-issuer metadata: issuer matches", "fail", "metadata issuer="+str(md["issuer"]), "SD-JWT VC §4")
 			}
 			if j, ok := md["jwks"]; ok {
-				return jwksKeys(j), nil, mu, nil
+				k, err := publishedKeys(c, "jwt-vc-issuer metadata "+mu, j)
+				return k, nil, mu, err
 			}
 			if ju := str(md["jwks_uri"]); ju != "" {
 				k, err := fetchJWKS(c, ju)
@@ -196,6 +216,9 @@ func runSDJWT(c *Ctx) (M, error) {
 	parts := strings.Split(in, "~")
 	kb := parts[len(parts)-1]
 	discRaw := parts[1 : len(parts)-1]
+	if len(discRaw) > maxSDDisclosures {
+		return nil, fmt.Errorf("%d disclosures: more than the %d idpdbg processes", len(discRaw), maxSDDisclosures)
+	}
 	ip, err := parseJWT(parts[0])
 	if err != nil {
 		return nil, fmt.Errorf("issuer-signed JWT: %w", err)
@@ -323,7 +346,12 @@ func runSDJWT(c *Ctx) (M, error) {
 	cs.ok(str(kp.Header["typ"]) == "kb+jwt", "KB-JWT typ is kb+jwt", "typ="+str(kp.Header["typ"]), "RFC 9901 §4.3")
 	if jwk, _ := cnf["jwk"].(map[string]any); jwk != nil {
 		pub, err := jwkPublicKey(jwk)
-		if err == nil {
+		// A symmetric holder key is not a holder key: the issuer and
+		// every verifier that sees the credential know it, so anyone can
+		// make a KB-JWT with it (RFC 9901 §4.1.2 asks for an asymmetric key).
+		if str(jwk["kty"]) == "oct" || strings.HasPrefix(str(kp.Header["alg"]), "HS") {
+			err = errors.New("cnf.jwk is a symmetric (oct) key or the KB-JWT uses an HMAC alg: anyone who sees the credential can make this binding")
+		} else if err == nil {
 			err = verifySig(str(kp.Header["alg"]), pub, kp.SigningInput, kp.Sig)
 		}
 		cs.ok(err == nil, "KB-JWT signed by the holder key in cnf.jwk", detailOr(err, ""), "RFC 9901 §7.3")

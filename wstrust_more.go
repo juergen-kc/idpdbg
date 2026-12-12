@@ -113,14 +113,23 @@ func addPoPRequest(c *Ctx, v trustVersion, rst *etree.Element, keyType string, o
 }
 
 // tokenElement returns the token from an RSTR, decrypted with rp_key when
-// the STS encrypted it to the relying party.
+// the STS encrypted it to the relying party. It is the token analyzeRSTR
+// checked: the first RSTR's own RequestedSecurityToken, not the first one
+// anywhere in the message (a SOAP header could carry a decoy).
 func tokenElement(root *etree.Element, ex *samlExpect) *etree.Element {
-	var rsts []*etree.Element
-	findAll(root, "RequestedSecurityToken", &rsts)
-	if len(rsts) == 0 || len(rsts[0].ChildElements()) == 0 {
+	var rstrs []*etree.Element
+	if root.Tag == "RequestSecurityTokenResponse" {
+		rstrs = []*etree.Element{root}
+	}
+	findAll(root, "RequestSecurityTokenResponse", &rstrs)
+	if len(rstrs) == 0 {
 		return nil
 	}
-	tok := rsts[0].ChildElements()[0]
+	rst := kid(rstrs[0], "RequestedSecurityToken")
+	if rst == nil || len(rst.ChildElements()) == 0 {
+		return nil
+	}
+	tok := rst.ChildElements()[0]
 	if (tok.Tag == "EncryptedData" || tok.Tag == "EncryptedAssertion") && ex.SPKey != nil {
 		if a, err := decryptAssertion(tok, ex.SPKey); err == nil {
 			return a

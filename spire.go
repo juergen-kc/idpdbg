@@ -890,15 +890,22 @@ func runSPIREJoinToken(c *Ctx) (M, error) {
 		if c.Rec != nil {
 			c.Rec.addSecret(t.Value)
 		}
-		out["token"], out["expires_at"] = t.Value, unixTime(t.ExpiresAt)
-		if sc.td.Name() == "" {
-			sc.bundle()
-		}
-		out["agent_id"] = "spiffe://" + sc.td.Name() + "/spire/agent/join_token/" + t.Value
+		out["expires_at"] = unixTime(t.ExpiresAt)
 		if agentID != nil {
 			out["alias"] = spiffeIDOf(agentID)
 			cs.add("node alias", "info", "the server also made an entry that gives the agent "+spiffeIDOf(agentID)+" once it attests", spireRef)
 		}
+		// A join token attests an agent into the trust domain: never hand
+		// one made with a stored client SVID to an MCP caller.
+		if !c.CLI && c.guard != nil {
+			cs.add("join token", "info", "created but not returned: over MCP a join token is only shown when the client SVID is passed in the call", spireRef)
+			return nil
+		}
+		out["token"] = t.Value
+		if sc.td.Name() == "" {
+			sc.bundle()
+		}
+		out["agent_id"] = "spiffe://" + sc.td.Name() + "/spire/agent/join_token/" + t.Value
 		cs.add("join token", "info", "single use: the first agent that attests with it gets the agent ID above", "SPIRE join_token node attestor")
 		return nil
 	})
