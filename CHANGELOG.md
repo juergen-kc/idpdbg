@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.67.0] - 2026-12-12
+
 ### Security
 Fixes from a second security audit, scoped to signature and token
 verification, binary protocol parsers, server-supplied URLs and secret
@@ -1548,7 +1550,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.66.1...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.67.0...HEAD
+[0.67.0]: https://github.com/juergen-kc/idpdbg/compare/v0.66.1...v0.67.0
 [0.66.1]: https://github.com/juergen-kc/idpdbg/compare/v0.66.0...v0.66.1
 [0.66.0]: https://github.com/juergen-kc/idpdbg/compare/v0.65.0...v0.66.0
 [0.65.0]: https://github.com/juergen-kc/idpdbg/compare/v0.64.0...v0.65.0
