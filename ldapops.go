@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/base64"
 	"errors"
@@ -18,7 +19,7 @@ var ldapParams = []Param{
 	{Name: "url", Type: "string", Required: true, Desc: "Directory URL, e.g. ldaps://ldap.example.com:636 or ldap://host:389"},
 	{Name: "starttls", Type: "bool", Desc: "Upgrade an ldap:// connection with StartTLS before binding"},
 	{Name: "bind_dn", Type: "string", Desc: "DN to bind as; omit for an anonymous bind"},
-	{Name: "ldap_password", Type: "string", Secret: true, Desc: "Bind password (prefer env IDPDBG_LDAP_PASSWORD or a profile)"},
+	{Name: "ldap_password", Type: "string", Secret: true, Desc: "Bind password (prefer env IDPDBG_LDAP_PASSWORD or a profile; over MCP, changes to the directory need it in the call)"},
 }
 
 var ldapOIDs = map[string]string{
@@ -280,14 +281,19 @@ func init() {
 				var res *ldap.SearchResult
 				if ps := c.Int("page_size"); ps > 0 {
 					req.SizeLimit = 0 // the limit is applied below; paging needs an unlimited request
-					res, err = s.conn.SearchWithPaging(req, uint32(ps))
+					res, err = ldapPagedSearch(c, s.conn, req, uint32(ps), limit)
 					s.step(fmt.Sprintf("paged search (%d per page) %s %s", ps, c.Str("base_dn"), c.Str("filter")), t, err)
-					if res != nil && limit > 0 && len(res.Entries) > limit {
-						res.Entries, err = res.Entries[:limit], ldap.NewError(ldap.LDAPResultSizeLimitExceeded, errors.New("limit reached"))
-					}
 				} else {
+					// Stop reading past limit even if the server ignores it.
+					req.EnforceSizeLimit = limit > 0
 					res, err = s.conn.Search(req)
+					if errors.Is(err, ldap.ErrSizeLimitExceeded) {
+						err = ldap.NewError(ldap.LDAPResultSizeLimitExceeded, errors.New("limit reached"))
+					}
 					s.step("search "+c.Str("base_dn")+" "+c.Str("filter"), t, err)
+				}
+				if c.Context != nil && c.Err() != nil {
+					return out, c.Err()
 				}
 				truncated := err != nil && ldap.IsErrorWithCode(err, ldap.LDAPResultSizeLimitExceeded)
 				if err != nil && !truncated {
@@ -317,6 +323,9 @@ func init() {
 				Param{Name: "dn", Type: "string", Required: true, Desc: "DN of the entry to modify"},
 				Param{Name: "changes", Type: "json", Required: true, Desc: `JSON array of changes, e.g. [{"op":"replace","attr":"description","values":["new"]}]; op is add, replace or delete`}),
 			Run: func(c *Ctx) (M, error) {
+				if err := refuseStoredBindWrite(c); err != nil {
+					return nil, err
+				}
 				changes, ok := c.Args["changes"].([]any)
 				if !ok || len(changes) == 0 {
 					return nil, errors.New("changes must be a non-empty JSON array")
@@ -362,6 +371,68 @@ func init() {
 	)
 }
 
+// ldapPagedSearch runs a search with the paged results control (RFC 2696).
+// Unlike go-ldap's SearchWithPaging it stops asking for pages once limit
+// entries are in, and a cancelled call closes the connection, so a server
+// that keeps offering pages cannot keep the call going.
+func ldapPagedSearch(c *Ctx, conn *ldap.Conn, req *ldap.SearchRequest, size uint32, limit int) (*ldap.SearchResult, error) {
+	if c.Context != nil {
+		stop := context.AfterFunc(c.Context, func() { conn.Close() })
+		defer stop()
+	}
+	ctl := ldap.NewControlPaging(size)
+	req.Controls = append(req.Controls, ctl)
+	res := &ldap.SearchResult{}
+	for {
+		if c.Context != nil && c.Err() != nil {
+			return res, c.Err()
+		}
+		r, err := conn.Search(req)
+		if r != nil {
+			res.Entries = append(res.Entries, r.Entries...)
+			res.Referrals = append(res.Referrals, r.Referrals...)
+		}
+		if err != nil {
+			return res, err
+		}
+		p, _ := ldap.FindControl(r.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
+		if p == nil || len(p.Cookie) == 0 {
+			break
+		}
+		ctl.SetCookie(p.Cookie)
+		if limit > 0 && len(res.Entries) >= limit {
+			// Abandon the paged search: a page size of 0 with the cookie.
+			ctl.PagingSize = 0
+			conn.Search(req)
+			break
+		}
+	}
+	if limit > 0 && len(res.Entries) >= limit {
+		more := len(res.Entries) > limit
+		res.Entries = res.Entries[:limit]
+		if more || ctl.PagingSize == 0 {
+			return res, ldap.NewError(ldap.LDAPResultSizeLimitExceeded, errors.New("limit reached"))
+		}
+	}
+	return res, nil
+}
+
+// ldapStoredBind reports whether an MCP call binds with an ldap_password
+// from a profile or the environment rather than from the call.
+func ldapStoredBind(c *Ctx) bool {
+	return !c.CLI && c.Str("ldap_password") != "" && !c.fromCall("ldap_password")
+}
+
+// refuseStoredBindWrite stops an MCP caller from changing the directory
+// with the operator's stored ldap_password: like a security key's PIN, the
+// authority to write must come in the call. Reads may use the stored bind.
+func refuseStoredBindWrite(c *Ctx) error {
+	if ldapStoredBind(c) {
+		return errors.New("refusing to change the directory with the stored ldap_password over MCP: pass ldap_password in the call, or use the CLI")
+	}
+	return nil
+}
+
 // ldapWrite connects, binds and runs one change, recording it as a check.
 func ldapWrite(c *Ctx, out M, name, ref string, do func(*ldap.Conn) (string, error)) (M, error) {
 	return ldapWriteStep(c, out, func(conn *ldap.Conn) (string, string, string, error) {
@@ -405,6 +476,9 @@ func init() {
 				Param{Name: "dn", Type: "string", Required: true, Desc: "DN of the new entry"},
 				Param{Name: "attributes", Type: "json", Required: true, Desc: `Attributes as a JSON object of name to value or list of values, e.g. {"objectClass":["inetOrgPerson"],"cn":"Jane","sn":"Doe"}`}),
 			Run: func(c *Ctx) (M, error) {
+				if err := refuseStoredBindWrite(c); err != nil {
+					return nil, err
+				}
 				attrs, ok := c.Args["attributes"].(map[string]any)
 				if !ok || len(attrs) == 0 {
 					return nil, errors.New("attributes must be a non-empty JSON object")
@@ -427,6 +501,9 @@ func init() {
 			Params: append(append([]Param{}, ldapParams...),
 				Param{Name: "dn", Type: "string", Required: true, Desc: "DN of the entry to delete (it must have no children)"}),
 			Run: func(c *Ctx) (M, error) {
+				if err := refuseStoredBindWrite(c); err != nil {
+					return nil, err
+				}
 				return ldapWrite(c, M{"dn": c.Str("dn")}, "delete", "RFC 4511 §4.8", func(conn *ldap.Conn) (string, error) {
 					return "deleted", conn.Del(ldap.NewDelRequest(c.Str("dn"), nil))
 				})
@@ -442,6 +519,9 @@ func init() {
 				Param{Name: "delete_old_rdn", Type: "bool", Desc: "Remove the old RDN value from the entry", Default: true},
 				Param{Name: "new_superior", Type: "string", Desc: "DN of the new parent, to move the entry"}),
 			Run: func(c *Ctx) (M, error) {
+				if err := refuseStoredBindWrite(c); err != nil {
+					return nil, err
+				}
 				newDN := c.Str("new_rdn") + ","
 				if sup := c.Str("new_superior"); sup != "" {
 					newDN += sup
@@ -490,6 +570,9 @@ func init() {
 				Param{Name: "new_password", Type: "string", Secret: true, Desc: "New password; omit to have the server generate one (prefer env IDPDBG_NEW_PASSWORD)"},
 				Param{Name: "method", Type: "string", Default: "auto", Enum: []string{"auto", "extended", "unicodepwd"}, Desc: "extended (RFC 3062), unicodepwd (Active Directory), or auto: chosen from the root DSE"}),
 			Run: func(c *Ctx) (M, error) {
+				if err := refuseStoredBindWrite(c); err != nil {
+					return nil, err
+				}
 				out := M{}
 				if u := c.Str("user_dn"); u != "" {
 					out["user_dn"] = u

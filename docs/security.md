@@ -53,14 +53,28 @@ explicitly is always used as given.
   minted with a stored secret (OAuth and GNAP tokens, a client secret issued
   at dynamic registration, and security tokens shown as XML) are withheld
   from the result, the trace shows no response bodies, a Kerberos Negotiate
-  header and a SPIRE join token are not returned, and `jar` only signs a
-  request object with a `client_key` passed in the call. Decoded claims and
-  checks are still shown.
+  header and a SPIRE join token are not returned, `vci.issue`
+  returns neither the credential issued for a stored `tx_code` nor its
+  holder key, and `jar` only signs a request object with a `client_key`
+  passed in the call. A stored value a server echoes back is removed from
+  the whole result. Decoded claims and checks are still shown.
+- A stored LDAP password binds for reads only over MCP. Changing the
+  directory (`ldap.modify`, `ldap.add`, `ldap.delete`, `ldap.rename`,
+  `ldap.passwd`) with the operator's authority could hand the caller a
+  password, a key mapped to an account or a group membership, so it needs
+  `ldap_password` passed in the call; from the CLI a stored one is used.
 - Changing a security key or smart card cannot be undone, so the secrets
   that authorize it must be in the call: `fido_credential_delete` needs the
   PIN and `confirm`, and `card_piv_generate` and `card_piv_import` need the
   PIV PIN, the management key (unless it is PIN-protected on the card) and,
-  to replace a key, `overwrite`.
+  to replace a key, `overwrite`. The PIV PIN is presented even when the
+  card still reports it verified from an earlier session.
+- One security-key session runs at a time, so concurrent calls cannot
+  get past the PIN retry floor together. Over MCP, `webauthn_login` with
+  `tamper=no_user_present` is refused with a real security key (it would
+  make the key answer without a touch), and `fido_credentials
+  device=windows` shows only how many passkeys there are and for which
+  sites unless `confirm` is passed.
 
 - `oidc_login` and `saml_login` open the browser on the machine running the
   server and block until sign-in completes (default 180 s). For a fully manual
@@ -108,7 +122,18 @@ explicitly is always used as given.
   (`service_keytab`, `target_keytab`, the `keytab` of `krb.decode` and
   `krb.pac`) count as such keys. Keys that authenticate idpdbg to a server
   (`client_key`, `mtls_key`, `dpop_key`, a client keytab) may come from a
-  profile, and then only go to the profile's origins.
+  profile, and then only go to the profile's origins. SCIM `headers` from a
+  profile (an `Authorization: Basic` header, say) count as such a
+  credential. A profile's origins are those of the URLs it names as
+  servers: parameters that are never fetched (`endpoint_url` and
+  `redirect_uri` are this tool's own listeners, `audience` and `origin`
+  identifiers) do not count. A stored SSF `push_authorization` is a secret
+  too, and over MCP is only handed to an `endpoint_url` from the profile or
+  at one of its origins.
+- `pki.crl` with `bind_dn` reads an LDAP distribution point named in a
+  certificate under the operator's identity, so it only reads a CRL
+  attribute of the entry the URL names (base scope, a fixed filter);
+  other URLs are refused before the bind.
 - Credential management on a security key has no relying party to bind a
   stored PIN to. Over MCP, `fido.credentials` (every site's accounts) and
   `fido.credential_delete` take the key's PIN only from the call, never a
@@ -153,6 +178,12 @@ explicitly is always used as given.
   or ciphertext and only use idpdbg's own test values, and the test
   signature is not returned. From the CLI any data may be signed or
   decrypted.
+- `ssf receive` accepts a pushed SET only with the expected `Authorization`
+  header: without `expected_authorization` it makes a random Bearer token
+  for the run, announces it before listening and returns it as
+  `push_authorization`. Other methods than POST are refused, and with the
+  transmitter's keys only SETs they verify count, so another local process
+  can neither end the run nor plant a result.
 - `ssf transmit` serves only on localhost. Over MCP it pushes events only to
   a loopback push endpoint, so a receiver cannot make idpdbg post to other
   hosts; it refuses push endpoints that are not https.

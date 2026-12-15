@@ -441,7 +441,8 @@ func hwRegister(c *Ctx, cs *Checks, api *rpAPI, out, o M, origin, rpID string, c
 	out["key_attestation"] = info
 	if c.Bool("metadata") {
 		stmt, _ := att["attStmt"].(map[any]any)
-		out["metadata"] = mdsForAttestation(c, cs, ad, attestationCerts(stmt), certSigned)
+		fmtName, _ := att["fmt"].(string)
+		out["metadata"] = mdsForAttestation(c, cs, ad, attestationCerts(stmt), certSigned, fmtName)
 	}
 
 	// What goes to the server: like a browser, honour attestation "none"
@@ -527,6 +528,9 @@ func hwLogin(c *Ctx, cs *Checks, api *rpAPI, out, o M, sc *softCredential, origi
 	discoverable := sc.ID == ""
 	if discoverable && tamper == "no_user_present" {
 		return nil, 0, errors.New("tamper no_user_present is not allowed with passkey: without a touch the key would reveal which accounts it holds for the site")
+	}
+	if !c.CLI && tamper == "no_user_present" {
+		return nil, 0, errors.New("tamper no_user_present with a security key is only available from the CLI: without a touch the key would reveal whether it holds a credential")
 	}
 	var credID []byte
 	allow := []any{}

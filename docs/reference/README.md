@@ -74,6 +74,8 @@ A secret parameter falls back to the environment variable `IDPDBG_` plus its nam
 - `--uri` → `IDPDBG_URI`
 - `--aes-key` → `IDPDBG_AES_KEY`
 - `--ssf-token` → `IDPDBG_SSF_TOKEN`
+- `--push-authorization` → `IDPDBG_PUSH_AUTHORIZATION`
+- `--expected-authorization` → `IDPDBG_EXPECTED_AUTHORIZATION`
 - `--receiver-token` → `IDPDBG_RECEIVER_TOKEN`
 - `--continue-token` → `IDPDBG_CONTINUE_TOKEN`
 - `--token` → `IDPDBG_TOKEN`

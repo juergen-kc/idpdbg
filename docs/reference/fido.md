@@ -12,9 +12,10 @@ MCP tool: `fido_credentials`.
 
 | Parameter | Type | Description |
 |---|---|---|
-| `--device` | string | Which key: index or path from fido.devices (default: the only one on USB); nfc, or nfc:&lt;part of the reader name&gt;, for a key on an NFC reader; windows for the passkeys Windows itself keeps (Windows Hello, phones), which needs no administrator rights or PIN. |
+| `--device` | string | Which key: index or path from fido.devices (default: the only one on USB); nfc, or nfc:&lt;part of the reader name&gt;, for a key on an NFC reader; windows for the passkeys Windows itself keeps (Windows Hello, phones). Over MCP that list shows only how many there are and their relying parties unless confirm is passed. |
 | `--pin` | string | Security key PIN (from a terminal idpdbg asks; over MCP only from the call). Never retried: a wrong PIN costs one of the key's attempts. Secret: falls back to `IDPDBG_PIN`, redacted in traces. Over MCP it must be passed in the call, never taken from a profile or the environment. |
 | `--rp-id` | string | Show only this relying party's passkeys. |
+| `--confirm` | bool | device windows over MCP: also show the account names, user handles and credential IDs (the person's to read; without it they are withheld). Over MCP it must be passed in the call, never taken from a profile or the environment. |
 
 Plus the [common parameters](README.md#common-parameters).
 

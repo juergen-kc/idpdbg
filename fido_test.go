@@ -370,7 +370,11 @@ func TestWebAuthnFakeKeyAgainstRP(t *testing.T) {
 		noFailures(t, login)
 		wantStatus(t, login, "server accepts the assertion", "pass")
 		wantStatus(t, login, "assertion signature verifies with the registered key", "pass")
-		bad := run(t, "webauthn.login", M{"server": rp.url, "username": user, "credential": login["credential"], "tamper": "no_user_present"}, nil)
+		// From the CLI only: over MCP a touchless assertion is refused.
+		bad, err := runOp(context.Background(), findOp("webauthn.login"), M{"server": rp.url, "username": user, "credential": login["credential"], "tamper": "no_user_present"}, true, nil)
+		if err != nil {
+			t.Fatalf("no_user_present from the CLI: %v", err)
+		}
 		wantStatus(t, bad, "server rejects "+tamperWhat["no_user_present"], "pass")
 	}
 
@@ -706,7 +710,7 @@ func TestFIDOWindowsWithoutAdmin(t *testing.T) {
 		t.Errorf("windows_webauthn %v", res["windows_webauthn"])
 	}
 
-	res = run(t, "fido.credentials", M{"device": "windows", "rp_id": "example.com"}, nil)
+	res = run(t, "fido.credentials", M{"device": "windows", "rp_id": "example.com", "confirm": true}, nil)
 	if asked != "example.com" || res["count"] != 1 || res["passkeys"].([]M)[0]["user_name"] != "alice" {
 		t.Errorf("passkeys %v (asked for %q)", res, asked)
 	}

@@ -473,6 +473,42 @@ func init() {
 	})
 }
 
+// crlCurrent reports whether l is current at now, as checkCRL judges it.
+func crlCurrent(l *x509.RevocationList, now time.Time) bool {
+	return !l.ThisUpdate.After(now.Add(ocspSkew)) && !l.NextUpdate.IsZero() && now.Before(l.NextUpdate.Add(ocspSkew))
+}
+
+// crlIncomplete says why l alone cannot show that a serial is unrevoked
+// when the certificate itself is not at hand: a delta CRL, an
+// issuingDistributionPoint that narrows (or, indirect, widens) its scope,
+// or a critical extension checkCRL does not process. "" if none applies.
+func crlIncomplete(l *x509.RevocationList) string {
+	for _, e := range l.Extensions {
+		if e.Critical && !crlExtensionKnown(e.Id) {
+			return "unrecognized critical extension " + e.Id.String()
+		}
+	}
+	for _, e := range l.Extensions {
+		switch {
+		case e.Id.Equal(oidDeltaCRLIndicator):
+			return "it is a delta CRL, which only lists changes since a base CRL"
+		case e.Id.Equal(oidIssuingDistributionPoint):
+			idp, err := parseIDP(e.Value)
+			switch {
+			case err != nil:
+				return "its issuingDistributionPoint does not parse: " + err.Error()
+			case idp.OnlyUser || idp.OnlyCA || idp.OnlyAttr:
+				return "its issuingDistributionPoint limits it to some kinds of certificate"
+			case idp.SomeReasons:
+				return "it covers only some revocation reasons (onlySomeReasons)"
+			case idp.Indirect:
+				return "it is an indirect CRL, whose entries are matched by the issuer they name"
+			}
+		}
+	}
+	return ""
+}
+
 // crlExtensionKnown lists the CRL extensions checkCRL processes or that
 // carry no status semantics it could get wrong.
 func crlExtensionKnown(id asn1.ObjectIdentifier) bool {

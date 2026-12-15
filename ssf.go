@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -331,6 +332,15 @@ func runSSFStream(c *Ctx) (M, error) {
 				listDetail("TLS MUST protect pushed SETs, so transmitters that follow RFC 8935 refuse this: ", []string{c.Str("endpoint_url")}, ""), "RFC 8935 §5.3")
 			d := M{"method": ssfPush, "endpoint_url": c.Str("endpoint_url")}
 			if a := c.Str("push_authorization"); a != "" {
+				// A stored value is a credential the transmitter will present
+				// to endpoint_url: over MCP it only goes to an origin the
+				// profile or IDPDBG_ALLOWED_HOSTS names, or with the profile's
+				// own endpoint_url.
+				if !c.CLI && !c.fromCall("push_authorization") && c.fromCall("endpoint_url") {
+					if err := c.allowDestination("the stored push_authorization", c.Str("endpoint_url")); err != nil {
+						return out, err
+					}
+				}
 				d["authorization_header"] = a
 			}
 			body["delivery"] = d
@@ -550,6 +560,16 @@ func runSSFPoll(c *Ctx) (M, error) {
 	return out, nil
 }
 
+// setVerified reports whether checkSET verified a SET's signature.
+func setVerified(cs Checks) bool {
+	for _, ck := range cs {
+		if ck.Name == "SET signature" {
+			return ck.Status == "pass"
+		}
+	}
+	return false
+}
+
 // mustParseCert parses a certificate idpdbg made itself.
 func mustParseCert(der []byte) *x509.Certificate {
 	c, err := x509.ParseCertificate(der)
@@ -569,15 +589,31 @@ func runSSFReceive(c *Ctx) (M, error) {
 		token, auth, ctype string
 	}
 	ch := make(chan arrival, 32)
+	out := M{}
+	// Only the transmitter under test may fill or end the run: any local
+	// process can reach a loopback port. Without an expected value, a
+	// per-run token is required, announced now because the result only
+	// arrives after the listener has closed.
+	want := c.Str("expected_authorization")
+	if want == "" {
+		want = "Bearer " + randToken(24)
+		out["push_authorization"] = want
+		c.Log("The push receiver requires Authorization: %s (configure it as the stream's authorization_header, e.g. ssf stream push_authorization)", want)
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-		if want := c.Str("expected_authorization"); want != "" && r.Header.Get("Authorization") != want {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte(want)) != 1 {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(401)
 			fmt.Fprint(w, `{"err":"authentication_failed","description":"unexpected Authorization"}`)
 			return
 		}
+		b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 		w.WriteHeader(http.StatusAccepted)
 		select {
 		case ch <- arrival{strings.TrimSpace(string(b)), r.Header.Get("Authorization"), r.Header.Get("Content-Type")}:
@@ -589,7 +625,6 @@ func runSSFReceive(c *Ctx) (M, error) {
 	// localhost by default (the transmitter has to be told to trust it), the
 	// person's own, or plain HTTP for a lenient test transmitter.
 	var cs Checks
-	out := M{}
 	var cert *tls.Certificate
 	scheme := "https"
 	switch {
@@ -634,7 +669,9 @@ func runSSFReceive(c *Ctx) (M, error) {
 		cs.ok(res.Status == 204 || res.Status == 200, "verification requested", fmt.Sprintf("HTTP %d", res.Status), ssfRef+" §8.1.4")
 		out["verification_state"] = state
 	}
-	var got []M
+	var got, rejected []M
+	// With the transmitter's keys at hand, only a SET they verify counts.
+	haveKeys := len(keys) > 0 || direct != nil
 	ourVerification := false
 	deadline := time.After(time.Duration(c.Int("wait")) * time.Second)
 loop:
@@ -642,6 +679,7 @@ loop:
 		select {
 		case a := <-ch:
 			var sc Checks
+			ourSET := false
 			sc.ok(strings.HasPrefix(a.ctype, "application/secevent+jwt"), "Content-Type is application/secevent+jwt", a.ctype, "RFC 8935 §2")
 			d := checkSET(&sc, a.token, keys, direct, c.Str("issuer"), c.Str("audience"))
 			if c.Bool("caep_interop") {
@@ -657,16 +695,24 @@ loop:
 						case ev["state"] == nil:
 							sc.add("verification event", "info", "sent by the transmitter on its own (no state)", ssfRef+" §8.1.4")
 						case st != "":
-							ourVerification = ourVerification || str(ev["state"]) == st
+							ourSET = str(ev["state"]) == st
 							sc.ok(str(ev["state"]) == st, "verification event echoes our state", "state="+str(ev["state"]), ssfRef+" §8.1.4")
 						}
 					}
 				}
 			}
+			if haveKeys && !setVerified(sc) {
+				rejected = append(rejected, M{"set": d, "checks": sc})
+				cs.add(fmt.Sprintf("rejected arrival %d", len(rejected)), "warn", "its signature does not verify with the transmitter's keys, so it is not counted; still listening", "RFC 8417 §5")
+				continue
+			}
 			n := len(got) + 1
 			for _, ck := range sc {
 				ck.Name = fmt.Sprintf("SET %d: %s", n, ck.Name)
 				cs = append(cs, ck)
+			}
+			if ourSET {
+				ourVerification = true
 			}
 			got = append(got, M{"set": d, "authorization_sent": a.auth != ""})
 		case <-deadline:
@@ -676,6 +722,9 @@ loop:
 		}
 	}
 	out["received"] = got
+	if len(rejected) > 0 {
+		out["rejected"] = rejected
+	}
 	cs.ok(len(got) > 0, "events received", fmt.Sprintf("%d SET(s) in %ds", len(got), c.Int("wait")), "RFC 8935 §2")
 	if str(out["verification_state"]) != "" && len(got) > 0 {
 		detail := "state " + str(out["verification_state"]) + " echoed"
@@ -715,7 +764,7 @@ func init() {
 				{Name: "stream_id", Type: "string", Desc: "Stream to act on"},
 				{Name: "delivery", Type: "string", Enum: []string{"push", "poll"}, Desc: "Delivery method for create/update"},
 				{Name: "endpoint_url", Type: "string", Desc: "Push receiver URL the transmitter should POST to"},
-				{Name: "push_authorization", Type: "string", Desc: "Authorization header value the transmitter should send to the push receiver"},
+				{Name: "push_authorization", Type: "string", Secret: true, Desc: "Authorization header value the transmitter should send to the push receiver (ssf receive announces one when it is not given expected_authorization)"},
 				{Name: "events", Type: "list", Desc: "Event type URIs to request, e.g. " + caepBase + "session-revoked"},
 				{Name: "description", Type: "string", Desc: "Stream description"},
 				{Name: "status", Type: "string", Enum: []string{"enabled", "paused", "disabled"}, Desc: "New status for set_status"},
@@ -750,8 +799,8 @@ func init() {
 				{Name: "tls_cert", Type: "string", Path: true, Desc: "Instead: the push endpoint's certificate chain (PEM)"},
 				{Name: "tls_key", Type: "string", Path: true, Desc: "Its private key (PEM)"},
 				{Name: "path", Type: "string", Desc: "Path", Default: "/ssf/events"},
-				{Name: "expected_authorization", Type: "string", Desc: "Authorization header value to require from the transmitter"},
-				{Name: "max_events", Type: "int", Desc: "Stop after this many events", Default: 1},
+				{Name: "expected_authorization", Type: "string", Secret: true, Desc: "Authorization header value to require from the transmitter; default a random per-run Bearer token, announced at once and returned as push_authorization"},
+				{Name: "max_events", Type: "int", Desc: "Stop after this many events (with the transmitter's keys, SETs they verify)", Default: 1},
 				{Name: "wait", Type: "int", Desc: "Seconds to listen", Default: 60}}, keys),
 			Run: runSSFReceive,
 		},

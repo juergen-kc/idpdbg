@@ -15,7 +15,7 @@ MCP tool: `ldap_rootdse`.
 | `--url` | string | Directory URL, e.g. ldaps://ldap.example.com:636 or ldap://host:389. **Required.** |
 | `--starttls` | bool | Upgrade an ldap:// connection with StartTLS before binding. |
 | `--bind-dn` | string | DN to bind as; omit for an anonymous bind. |
-| `--ldap-password` | string | Bind password (prefer env IDPDBG_LDAP_PASSWORD or a profile). Secret: falls back to `IDPDBG_LDAP_PASSWORD`, redacted in traces. |
+| `--ldap-password` | string | Bind password (prefer env IDPDBG_LDAP_PASSWORD or a profile; over MCP, changes to the directory need it in the call). Secret: falls back to `IDPDBG_LDAP_PASSWORD`, redacted in traces. |
 
 Plus the [common parameters](README.md#common-parameters).
 
@@ -30,7 +30,7 @@ MCP tool: `ldap_bind`.
 | `--url` | string | Directory URL, e.g. ldaps://ldap.example.com:636 or ldap://host:389. **Required.** |
 | `--starttls` | bool | Upgrade an ldap:// connection with StartTLS before binding. |
 | `--bind-dn` | string | DN to bind as; omit for an anonymous bind. |
-| `--ldap-password` | string | Bind password (prefer env IDPDBG_LDAP_PASSWORD or a profile). Secret: falls back to `IDPDBG_LDAP_PASSWORD`, redacted in traces. |
+| `--ldap-password` | string | Bind password (prefer env IDPDBG_LDAP_PASSWORD or a profile; over MCP, changes to the directory need it in the call). Secret: falls back to `IDPDBG_LDAP_PASSWORD`, redacted in traces. |
 
 Plus the [common parameters](README.md#common-parameters).
 
@@ -45,7 +45,7 @@ MCP tool: `ldap_search`.
 | `--url` | string | Directory URL, e.g. ldaps://ldap.example.com:636 or ldap://host:389. **Required.** |
 | `--starttls` | bool | Upgrade an ldap:// connection with StartTLS before binding. |
 | `--bind-dn` | string | DN to bind as; omit for an anonymous bind. |
-| `--ldap-password` | string | Bind password (prefer env IDPDBG_LDAP_PASSWORD or a profile). Secret: falls back to `IDPDBG_LDAP_PASSWORD`, redacted in traces. |
+| `--ldap-password` | string | Bind password (prefer env IDPDBG_LDAP_PASSWORD or a profile; over MCP, changes to the directory need it in the call). Secret: falls back to `IDPDBG_LDAP_PASSWORD`, redacted in traces. |
 | `--base-dn` | string | Search base DN. **Required.** |
 | `--filter` | string | LDAP filter. Default `(objectClass=*)`. |
 | `--scope` | string | Search scope. Default `sub`. One of `base`, `one`, `sub`. |
@@ -66,7 +66,7 @@ MCP tool: `ldap_modify`. **Changes data at the remote system.**
 | `--url` | string | Directory URL, e.g. ldaps://ldap.example.com:636 or ldap://host:389. **Required.** |
 | `--starttls` | bool | Upgrade an ldap:// connection with StartTLS before binding. |
 | `--bind-dn` | string | DN to bind as; omit for an anonymous bind. |
-| `--ldap-password` | string | Bind password (prefer env IDPDBG_LDAP_PASSWORD or a profile). Secret: falls back to `IDPDBG_LDAP_PASSWORD`, redacted in traces. |
+| `--ldap-password` | string | Bind password (prefer env IDPDBG_LDAP_PASSWORD or a profile; over MCP, changes to the directory need it in the call). Secret: falls back to `IDPDBG_LDAP_PASSWORD`, redacted in traces. |
 | `--dn` | string | DN of the entry to modify. **Required.** |
 | `--changes` | json | JSON array of changes, e.g. [{"op":"replace","attr":"description","values":["new"]}]; op is add, replace or delete. **Required.** |
 
@@ -83,7 +83,7 @@ MCP tool: `ldap_add`. **Changes data at the remote system.**
 | `--url` | string | Directory URL, e.g. ldaps://ldap.example.com:636 or ldap://host:389. **Required.** |
 | `--starttls` | bool | Upgrade an ldap:// connection with StartTLS before binding. |
 | `--bind-dn` | string | DN to bind as; omit for an anonymous bind. |
-| `--ldap-password` | string | Bind password (prefer env IDPDBG_LDAP_PASSWORD or a profile). Secret: falls back to `IDPDBG_LDAP_PASSWORD`, redacted in traces. |
+| `--ldap-password` | string | Bind password (prefer env IDPDBG_LDAP_PASSWORD or a profile; over MCP, changes to the directory need it in the call). Secret: falls back to `IDPDBG_LDAP_PASSWORD`, redacted in traces. |
 | `--dn` | string | DN of the new entry. **Required.** |
 | `--attributes` | json | Attributes as a JSON object of name to value or list of values, e.g. {"objectClass":["inetOrgPerson"],"cn":"Jane","sn":"Doe"}. **Required.** |
 
@@ -100,7 +100,7 @@ MCP tool: `ldap_delete`. **Changes data at the remote system.**
 | `--url` | string | Directory URL, e.g. ldaps://ldap.example.com:636 or ldap://host:389. **Required.** |
 | `--starttls` | bool | Upgrade an ldap:// connection with StartTLS before binding. |
 | `--bind-dn` | string | DN to bind as; omit for an anonymous bind. |
-| `--ldap-password` | string | Bind password (prefer env IDPDBG_LDAP_PASSWORD or a profile). Secret: falls back to `IDPDBG_LDAP_PASSWORD`, redacted in traces. |
+| `--ldap-password` | string | Bind password (prefer env IDPDBG_LDAP_PASSWORD or a profile; over MCP, changes to the directory need it in the call). Secret: falls back to `IDPDBG_LDAP_PASSWORD`, redacted in traces. |
 | `--dn` | string | DN of the entry to delete (it must have no children). **Required.** |
 
 Plus the [common parameters](README.md#common-parameters).
@@ -116,7 +116,7 @@ MCP tool: `ldap_rename`. **Changes data at the remote system.**
 | `--url` | string | Directory URL, e.g. ldaps://ldap.example.com:636 or ldap://host:389. **Required.** |
 | `--starttls` | bool | Upgrade an ldap:// connection with StartTLS before binding. |
 | `--bind-dn` | string | DN to bind as; omit for an anonymous bind. |
-| `--ldap-password` | string | Bind password (prefer env IDPDBG_LDAP_PASSWORD or a profile). Secret: falls back to `IDPDBG_LDAP_PASSWORD`, redacted in traces. |
+| `--ldap-password` | string | Bind password (prefer env IDPDBG_LDAP_PASSWORD or a profile; over MCP, changes to the directory need it in the call). Secret: falls back to `IDPDBG_LDAP_PASSWORD`, redacted in traces. |
 | `--dn` | string | DN of the entry to rename. **Required.** |
 | `--new-rdn` | string | New RDN, e.g. uid=jane.doe. **Required.** |
 | `--delete-old-rdn` | bool | Remove the old RDN value from the entry. Default `true`. |
@@ -135,7 +135,7 @@ MCP tool: `ldap_compare`.
 | `--url` | string | Directory URL, e.g. ldaps://ldap.example.com:636 or ldap://host:389. **Required.** |
 | `--starttls` | bool | Upgrade an ldap:// connection with StartTLS before binding. |
 | `--bind-dn` | string | DN to bind as; omit for an anonymous bind. |
-| `--ldap-password` | string | Bind password (prefer env IDPDBG_LDAP_PASSWORD or a profile). Secret: falls back to `IDPDBG_LDAP_PASSWORD`, redacted in traces. |
+| `--ldap-password` | string | Bind password (prefer env IDPDBG_LDAP_PASSWORD or a profile; over MCP, changes to the directory need it in the call). Secret: falls back to `IDPDBG_LDAP_PASSWORD`, redacted in traces. |
 | `--dn` | string | DN of the entry. **Required.** |
 | `--attribute` | string | Attribute to compare. **Required.** |
 | `--value` | string | Value to compare against. **Required.** |
@@ -153,7 +153,7 @@ MCP tool: `ldap_passwd`. **Changes data at the remote system.**
 | `--url` | string | Directory URL, e.g. ldaps://ldap.example.com:636 or ldap://host:389. **Required.** |
 | `--starttls` | bool | Upgrade an ldap:// connection with StartTLS before binding. |
 | `--bind-dn` | string | DN to bind as; omit for an anonymous bind. |
-| `--ldap-password` | string | Bind password (prefer env IDPDBG_LDAP_PASSWORD or a profile). Secret: falls back to `IDPDBG_LDAP_PASSWORD`, redacted in traces. |
+| `--ldap-password` | string | Bind password (prefer env IDPDBG_LDAP_PASSWORD or a profile; over MCP, changes to the directory need it in the call). Secret: falls back to `IDPDBG_LDAP_PASSWORD`, redacted in traces. |
 | `--user-dn` | string | Whose password to change; default is the bound user. |
 | `--old-password` | string | Current password, if the server requires it (prefer env IDPDBG_OLD_PASSWORD). Secret: falls back to `IDPDBG_OLD_PASSWORD`, redacted in traces. |
 | `--new-password` | string | New password; omit to have the server generate one (prefer env IDPDBG_NEW_PASSWORD). Secret: falls back to `IDPDBG_NEW_PASSWORD`, redacted in traces. |

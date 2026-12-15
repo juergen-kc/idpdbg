@@ -232,10 +232,10 @@ func TestSSF(t *testing.T) {
 		// made and when it receives.
 		port = freePort(t)
 		plain := run(t, "ssf.stream", with(M{"action": "create", "delivery": "push", "events": []string{caepBase + "session-revoked"},
-			"endpoint_url": fmt.Sprintf("http://localhost:%d/ssf/events", port)}), nil)
+			"endpoint_url": fmt.Sprintf("http://localhost:%d/ssf/events", port), "push_authorization": "Bearer plain"}), nil)
 		wantStatus(t, plain, "push endpoint_url uses https", "warn")
 		sid = str(plain["response"].(map[string]any)["stream_id"])
-		res = run(t, "ssf.receive", with(M{"stream_id": sid, "trigger_verification": true, "port": port, "tls": "off",
+		res = run(t, "ssf.receive", with(M{"stream_id": sid, "trigger_verification": true, "port": port, "tls": "off", "expected_authorization": "Bearer plain",
 			"audience": "https://receiver.example", "wait": 5}), nil)
 		wantStatus(t, res, "push endpoint uses TLS", "warn")
 		wantStatus(t, res, "SET 1: SET signature", "pass")

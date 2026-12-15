@@ -114,7 +114,9 @@ func TestPKI(t *testing.T) {
 		for _, form := range []string{serial, strings.Join(colons, ":"), strings.ToUpper(serial)} {
 			wantStatus(t, run(t, "pki.decode", M{"input": crl, "check_serial": form}, nil), "not revoked", "fail")
 		}
-		wantStatus(t, run(t, "pki.decode", M{"input": crl, "check_serial": "01"}, nil), "not revoked", "pass")
+		// Absence vouches only for a CRL verified against issuer_cert.
+		wantStatus(t, run(t, "pki.decode", M{"input": crl, "check_serial": "01"}, nil), "not revoked", "warn")
+		wantStatus(t, run(t, "pki.decode", M{"input": crl, "issuer_cert": str(issuing["cert_pem"]), "check_serial": "01"}, nil), "not revoked", "pass")
 
 		csrKey, _ := generateKey("ecdsa-p256")
 		csrDER, _ := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "svc"}, DNSNames: []string{"svc.example"}}, csrKey)

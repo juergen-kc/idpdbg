@@ -123,7 +123,7 @@ func TestWebAuthnThroughWindowsAPI(t *testing.T) {
 	if _, err := tryOp(t, "webauthn.register", M{"server": rp.url, "username": "x", "authenticator": "usb", "ctap": "u2f"}); err == nil || !strings.Contains(err.Error(), "talks to the key directly") {
 		t.Errorf("ctap=u2f: %v", err)
 	}
-	_, err := runOp(context.Background(), findOp("webauthn.login"), M{"server": rp.url, "username": "win", "credential": login["credential"], "tamper": "no_user_present"}, false, nil)
+	_, err := runOp(context.Background(), findOp("webauthn.login"), M{"server": rp.url, "username": "win", "credential": login["credential"], "tamper": "no_user_present"}, true, nil)
 	if err == nil || !strings.Contains(err.Error(), "always asks for a touch") {
 		t.Errorf("no_user_present: %v", err)
 	}

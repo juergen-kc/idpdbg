@@ -349,7 +349,15 @@ func runVCIIssue(c *Ctx) (M, error) {
 	if !cs.ok(len(creds) > 0, "credential issued", fmt.Sprintf("%d", len(creds)), vciRef+" §8.3") {
 		return out, nil
 	}
-	out["credentials"] = creds
+	// Over MCP, a credential obtained with a stored secret is withheld like
+	// a minted token, and so is the private key it is bound to: the caller
+	// could present them anywhere. The decoded claims and checks stay.
+	withhold := !c.CLI && c.guard != nil && c.guard.active
+	if withhold {
+		cs.add("credentials", "info", "not returned: over MCP, credentials obtained with a stored credential (tx_code, say) are withheld with their holder key (pass it in the call to see them)", "")
+	} else {
+		out["credentials"] = creds
+	}
 	holderThumb := jwkThumbprint(jwk)
 	for i, cred := range creds {
 		if str(conf["format"]) == "mso_mdoc" {
@@ -382,7 +390,7 @@ func runVCIIssue(c *Ctx) (M, error) {
 		}
 		out[fmt.Sprintf("credential_%d", i+1)] = M{"claims": a["claims"], "disclosures": a["disclosures"]}
 	}
-	if ephemeral {
+	if ephemeral && !withhold {
 		out["holder_key"] = privateJWK(hk)
 		cs.add("holder key", "info", "a new P-256 key was generated; holder_key in this result is needed to present the credential (vp present)", vciRef)
 	}

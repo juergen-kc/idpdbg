@@ -237,7 +237,7 @@ func runFIDOInfo(c *Ctx) (M, error) {
 		}
 		if c.Bool("metadata") {
 			if b, ok := m[int64(3)].([]byte); ok {
-				out["metadata"] = mdsForAttestation(c, &cs, &authData{AAGUID: b}, nil, false)
+				out["metadata"] = mdsForAttestation(c, &cs, &authData{AAGUID: b}, nil, false, "")
 			}
 		}
 		if aa, _ := info["aaguid"].(string); aa == "00000000-0000-0000-0000-000000000000" {

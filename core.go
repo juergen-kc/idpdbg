@@ -470,10 +470,12 @@ var notDestinations = map[string]bool{
 	"expected_aud": true, "origin": true, "expected_origin": true, // compared with what a token or ceremony names, never fetched
 }
 
-// credentialParams hold private keys. They are not Secret (they carry no
-// environment fallback and may be file paths), but whatever they sign is a
-// credential, so when they come from a profile they are guarded like secrets.
-var credentialParams = map[string]bool{"client_key": true, "mtls_key": true, "dpop_key": true, "sp_key": true, "keytab": true, "armor_keytab": true, "pkinit_key": true, "holder_key": true, "svid_key": true, "tls_key": true, "eap_key": true}
+// credentialParams hold private keys or other credentials. They are not
+// Secret (they carry no environment fallback and may be file paths or JSON),
+// but they are credentials or sign them, so when they come from a profile
+// they are guarded like secrets.
+var credentialParams = map[string]bool{"client_key": true, "mtls_key": true, "dpop_key": true, "sp_key": true, "keytab": true, "armor_keytab": true, "pkinit_key": true, "holder_key": true, "svid_key": true, "tls_key": true, "eap_key": true,
+	"headers": true} // SCIM request headers, e.g. Authorization: Basic ...
 
 // guardStoredSecrets stops a stored secret (profile or environment) from being
 // sent anywhere the caller picked. A profile's secrets only go to the exact
@@ -531,6 +533,9 @@ func guardStoredSecrets(op *Op, args, raw, prof M, stored map[string]string, cli
 	}
 	allowed := map[string]bool{}
 	for k, v := range prof {
+		if notDestinations[k] {
+			continue // identifiers and this tool's own listeners are never where a stored secret goes
+		}
 		if o := targetOrigin(v); o != "" {
 			allowed[o] = true
 		}
@@ -777,6 +782,12 @@ func runOp(ctx context.Context, op *Op, raw M, cli bool, log func(string, ...any
 		if s, ok := args[p.Name].(string); ok && (p.Secret || p.Explicit) {
 			c.Rec.addSecret(s)
 		}
+		// Header values from a profile may be credentials under any name.
+		if h, ok := args[p.Name].(map[string]any); ok && credentialParams[p.Name] && stored[p.Name] != "" {
+			for _, v := range h {
+				c.Rec.addSecret(fmt.Sprint(v))
+			}
+		}
 	}
 	if err := applyMTLS(c); err != nil {
 		return nil, err
@@ -809,9 +820,12 @@ func runOp(ctx context.Context, op *Op, raw M, cli bool, log func(string, ...any
 	if res != nil && !cli && guard != nil {
 		var minted []string
 		collectMinted(res, &minted)
-		if withheld = len(minted); withheld > 0 {
-			c.Rec.addSecret(minted...)
-			res = scrubValues(res, c.Rec.scrub).(M)
+		withheld = len(minted)
+		c.Rec.addSecret(minted...)
+		// A server may echo a stored credential (a stream's
+		// authorization_header, say) anywhere in what it returns.
+		res = scrubValues(res, c.Rec.scrub).(M)
+		if withheld > 0 {
 			if cs, ok := res["checks"].(Checks); ok {
 				cs.add("tokens", "info", "not returned: over MCP, tokens minted with a stored credential are withheld (pass the credential in the call to see them)", "")
 				res["checks"] = cs

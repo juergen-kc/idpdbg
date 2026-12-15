@@ -188,7 +188,8 @@ func certSignedBy(c, parent *x509.Certificate) error {
 }
 
 // crlSignedBy is l.CheckSignatureFrom(issuer) that knows composite
-// signatures.
+// signatures. As Go does, it requires a CA issuer (basicConstraints, and
+// cRLSign when keyUsage is present).
 func crlSignedBy(l *x509.RevocationList, issuer *x509.Certificate) error {
 	handled, err := verifyCompositeSigned(l.Raw, issuer.RawSubjectPublicKeyInfo)
 	if !handled {
@@ -196,6 +197,9 @@ func crlSignedBy(l *x509.RevocationList, issuer *x509.Certificate) error {
 	}
 	if err != nil {
 		return err
+	}
+	if issuer.Version == 3 && !issuer.BasicConstraintsValid || issuer.BasicConstraintsValid && !issuer.IsCA {
+		return errors.New("the issuer is not a CA (basicConstraints)")
 	}
 	if issuer.KeyUsage != 0 && issuer.KeyUsage&x509.KeyUsageCRLSign == 0 {
 		return errors.New("the issuer's keyUsage lacks cRLSign")
@@ -294,6 +298,12 @@ func compositePath(leaf *x509.Certificate, inter, roots []*x509.Certificate, opt
 				return nil, fmt.Errorf("%s: %w", cur.Subject, lastErr)
 			}
 			return nil, x509.UnknownAuthorityError{Cert: cur}
+		}
+		// certSignedBy, like Go, lets a v1 parent through; as Go's verifier
+		// does for intermediates, every issuer that is not a supplied root
+		// must be a CA.
+		if !containsCert(roots, next) && (!next.BasicConstraintsValid || !next.IsCA || next.KeyUsage != 0 && next.KeyUsage&x509.KeyUsageCertSign == 0) {
+			return nil, x509.CertificateInvalidError{Cert: next, Reason: x509.NotAuthorizedToSign}
 		}
 		if next.BasicConstraintsValid && (next.MaxPathLen > 0 || next.MaxPathLenZero) && len(path)-1 > next.MaxPathLen {
 			return nil, x509.CertificateInvalidError{Cert: next, Reason: x509.TooManyIntermediates}

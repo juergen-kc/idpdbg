@@ -391,16 +391,16 @@ func init() {
 		for _, d := range unsafe.Slice(list.Details, list.Count) {
 			e := M{"credential_id": b64url(goBytes(d.ID, d.IDLen)), "removable": d.Removable != 0}
 			if d.RP != nil {
-				e["rp_id"], e["rp_name"] = wanString(d.RP.ID), wanString(d.RP.Name)
+				e["rp_id"], e["rp_name"] = safeText(wanString(d.RP.ID)), safeText(wanString(d.RP.Name))
 			}
 			if d.User != nil {
-				e["user_handle"], e["user_name"], e["user_display_name"] = b64url(goBytes(d.User.ID, d.User.IDLen)), wanString(d.User.Name), wanString(d.User.DisplayName)
+				e["user_handle"], e["user_name"], e["user_display_name"] = b64url(goBytes(d.User.ID, d.User.IDLen)), safeText(wanString(d.User.Name)), safeText(wanString(d.User.DisplayName))
 			}
 			if d.Version >= 2 {
 				e["backed_up"] = d.BackedUp != 0
 			}
 			if d.Version >= 3 && d.AuthenticatorName != nil {
-				e["authenticator"] = wanString(d.AuthenticatorName)
+				e["authenticator"] = safeText(wanString(d.AuthenticatorName))
 			}
 			out = append(out, e)
 		}

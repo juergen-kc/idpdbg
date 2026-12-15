@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -168,7 +169,9 @@ func compileXPath(path string, resolve func(prefix string) (string, bool)) ([]xp
 		if (st.axis == "attr" || st.axis == "text") && len(p) > 0 {
 			return nil, fmt.Errorf("%q must be the last step", raw)
 		}
-		steps = append(steps, st)
+		if steps = append(steps, st); len(steps) > xpMaxSteps {
+			return nil, fmt.Errorf("the path has more than %d steps", xpMaxSteps)
+		}
 		desc = nextDesc
 	}
 	return steps, nil
@@ -245,10 +248,55 @@ func xpPredOK(e *etree.Element, pr xpPred) bool {
 	return false
 }
 
-func evalXPath(ctx *etree.Element, steps []xpStep) []xpNode {
+// Limits on AttributeSelector evaluation: the number of location steps, the
+// nodes one step may select, and the elements visited in all.
+const (
+	xpMaxSteps = 64
+	xpMaxNodes = 100000
+	xpMaxWork  = 1000000
+)
+
+// preorder calls f on e and its descendants in document order, without
+// recursion, so deeply nested content cannot exhaust the stack.
+func preorder(e *etree.Element, f func(*etree.Element)) {
+	stack := []*etree.Element{e}
+	for len(stack) > 0 {
+		x := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		f(x)
+		kids := x.ChildElements()
+		for i := len(kids) - 1; i >= 0; i-- {
+			stack = append(stack, kids[i])
+		}
+	}
+}
+
+// evalXPath evaluates steps from ctx. Each step yields a node-set: no node
+// twice, in document order.
+func evalXPath(ctx *etree.Element, steps []xpStep) ([]xpNode, error) {
+	if len(steps) > xpMaxSteps {
+		return nil, fmt.Errorf("the path has more than %d steps", xpMaxSteps)
+	}
+	// Document order: a pre-order index over the whole tree, so that parent
+	// steps above ctx sort too.
+	top := ctx
+	for top.Parent() != nil {
+		top = top.Parent()
+	}
+	order := map[*etree.Element]int{}
+	preorder(top, func(e *etree.Element) { order[e] = len(order) })
+	work := 0
 	cur := []xpNode{{el: ctx}}
 	for _, st := range steps {
 		var next []xpNode
+		// cur holds each element once, so attribute and text results, one
+		// per element, are distinct as well.
+		seen := map[*etree.Element]bool{}
+		walked := map[*etree.Element]bool{}
+		positional := false
+		for _, pr := range st.preds {
+			positional = positional || pr.pos > 0
+		}
 		for _, n := range cur {
 			if n.el == nil {
 				continue
@@ -262,16 +310,22 @@ func evalXPath(ctx *etree.Element, steps []xpStep) []xpNode {
 					}
 				}
 			case "descendant":
-				var walk func(e *etree.Element)
-				walk = func(e *etree.Element) {
-					for _, c := range e.ChildElements() {
-						if xpNameMatch(c, st.name, st.ns) {
-							cand = append(cand, c)
-						}
-						walk(c)
-					}
+				// Without a position predicate the result does not depend on
+				// the context node, so a subtree already walked from an
+				// ancestor adds nothing.
+				if !positional && walked[n.el] {
+					continue
 				}
-				walk(n.el)
+				preorder(n.el, func(c *etree.Element) {
+					if c == n.el {
+						return
+					}
+					work++
+					walked[c] = true
+					if xpNameMatch(c, st.name, st.ns) {
+						cand = append(cand, c)
+					}
+				})
 			case "self":
 				cand = []*etree.Element{n.el}
 			case "parent":
@@ -280,15 +334,18 @@ func evalXPath(ctx *etree.Element, steps []xpStep) []xpNode {
 				}
 			case "attr":
 				if v, ok := xpAttr(n.el, st.name, st.ns); ok {
-					next = append(next, xpNode{str: &v})
+					next = append(next, xpNode{el: n.el, str: &v})
 				}
 				continue
 			case "text":
 				t := n.el.Text()
 				if t != "" {
-					next = append(next, xpNode{str: &t})
+					next = append(next, xpNode{el: n.el, str: &t})
 				}
 				continue
+			}
+			if work += len(cand); work > xpMaxWork {
+				return nil, fmt.Errorf("the path visits more than %d elements", xpMaxWork)
 			}
 			for _, pr := range st.preds {
 				var keep []*etree.Element
@@ -300,12 +357,19 @@ func evalXPath(ctx *etree.Element, steps []xpStep) []xpNode {
 				cand = keep
 			}
 			for _, c := range cand {
-				next = append(next, xpNode{el: c})
+				if !seen[c] {
+					seen[c] = true
+					next = append(next, xpNode{el: c})
+				}
 			}
 		}
+		if len(next) > xpMaxNodes {
+			return nil, fmt.Errorf("a step selects more than %d nodes", xpMaxNodes)
+		}
+		sort.SliceStable(next, func(i, j int) bool { return order[next[i].el] < order[next[j].el] })
 		cur = next
 	}
-	return cur
+	return cur, nil
 }
 
 // nsResolver resolves prefixes through the namespace declarations in scope
@@ -335,7 +399,11 @@ func (e *xeval) selector(el *etree.Element) (*xbag, *xerr) {
 	}
 	b := &xbag{T: t}
 	if content := e.req.content[cat]; content != nil {
-		for _, n := range evalXPath(content, steps) {
+		nodes, err := evalXPath(content, steps)
+		if err != nil {
+			return nil, perr("AttributeSelector %s: %s", path, err)
+		}
+		for _, n := range nodes {
 			v, err := parseXV(t, strings.TrimSpace(n.value()))
 			if err != nil {
 				return nil, &xerr{stSyntax, "AttributeSelector " + path + ": " + err.Error()}

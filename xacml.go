@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -307,13 +308,54 @@ func parseXACMLRequest(s string) (*xrequest, error) {
 // ---- evaluation ----
 
 type xeval struct {
-	req     *xrequest
-	trace   []M
-	missing []M
-	firstEr *xerr
-	vars    map[string]*etree.Element
-	refs    map[string]*etree.Element
-	depth   int
+	req      *xrequest
+	trace    []M
+	traceCut int // trace entries dropped past xacmlMaxTrace
+	missing  []M
+	firstEr  *xerr
+	vars     map[string]*etree.Element
+	refs     map[string]*etree.Element
+	depth    int
+	ctx      context.Context
+	steps    int
+	halt     *xerr                     // the budget ran out or ctx was cancelled
+	memo     map[*etree.Element]*xmemo // VariableDefinition values
+}
+
+// Limits on one evaluation, independent of nesting depth: a policy whose
+// references or variables form a DAG would otherwise do exponential work.
+const (
+	xacmlMaxSteps  = 100000 // expression, rule and policy evaluations
+	xacmlMaxString = 1 << 20
+	xacmlMaxTrace  = 10000
+)
+
+type xmemo struct {
+	v    any
+	err  *xerr
+	done bool
+}
+
+// tick counts one unit of work and stops the evaluation once the budget is
+// spent or the call is cancelled.
+func (e *xeval) tick() *xerr {
+	if e.halt != nil {
+		return e.halt
+	}
+	if e.steps++; e.steps > xacmlMaxSteps {
+		e.halt = perr("evaluation stopped after %d steps (the policy's references or variables expand too far)", xacmlMaxSteps)
+	} else if e.ctx != nil && e.ctx.Err() != nil {
+		e.halt = perr("evaluation cancelled: %v", e.ctx.Err())
+	}
+	return e.halt
+}
+
+func (e *xeval) addTrace(m M) {
+	if len(e.trace) >= xacmlMaxTrace {
+		e.traceCut++
+		return
+	}
+	e.trace = append(e.trace, m)
 }
 
 type xres struct {
@@ -344,6 +386,9 @@ func (e *xeval) designator(el *etree.Element) (*xbag, *xerr) {
 }
 
 func (e *xeval) expr(el *etree.Element) (any, *xerr) {
+	if err := e.tick(); err != nil {
+		return nil, err
+	}
 	switch el.Tag {
 	case "AttributeValue":
 		v, err := parseXV(shortType(el.SelectAttrValue("DataType", "")), el.Text())
@@ -362,12 +407,23 @@ func (e *xeval) expr(el *etree.Element) (any, *xerr) {
 		if def == nil || len(def.ChildElements()) == 0 {
 			return nil, &xerr{stSyntax, "unknown variable " + el.SelectAttrValue("VariableId", "")}
 		}
+		// Each definition is evaluated once per request.
+		if m := e.memo[def]; m != nil {
+			if !m.done {
+				return nil, &xerr{stSyntax, "variable " + el.SelectAttrValue("VariableId", "") + " refers to itself"}
+			}
+			return m.v, m.err
+		}
 		if e.depth > 64 {
 			return nil, &xerr{stSyntax, "variable references nest too deeply (a cycle?)"}
 		}
+		m := &xmemo{}
+		e.memo[def] = m
 		e.depth++
-		defer func() { e.depth-- }()
-		return e.expr(def.ChildElements()[0])
+		m.v, m.err = e.expr(def.ChildElements()[0])
+		e.depth--
+		m.done = true
+		return m.v, m.err
 	case "Apply":
 		return e.apply(fnName(el.SelectAttrValue("FunctionId", "")), el.ChildElements())
 	}
@@ -526,6 +582,13 @@ func callFn(name string, a []any) (any, *xerr) {
 		p, err := prims()
 		if err != nil {
 			return nil, err
+		}
+		n := 0
+		for _, v := range p {
+			n += len(v.S)
+		}
+		if n > xacmlMaxString {
+			return nil, perr("%s: the result would be %d bytes, more than %d", name, n, xacmlMaxString)
 		}
 		var b strings.Builder
 		for _, v := range p {
@@ -1069,8 +1132,13 @@ func (e *xeval) assignments(el *etree.Element, effect string, tag, idAttr, onAtt
 func (e *xeval) rule(r *etree.Element) xres {
 	effect := r.SelectAttrValue("Effect", "")
 	tr := M{"type": "Rule", "id": r.SelectAttrValue("RuleId", ""), "effect": effect}
-	defer func() { e.trace = append(e.trace, tr) }()
+	defer func() { e.addTrace(tr) }()
 	indFor := map[string]string{"Permit": dIndP, "Deny": dIndD}[effect]
+	if err := e.tick(); err != nil {
+		e.note(err)
+		tr["decision"], tr["error"] = indFor, err.msg
+		return xres{D: indFor}
+	}
 	t, err := e.target(kid(r, "Target"))
 	tr["target"] = t
 	if t == "NoMatch" {
@@ -1211,6 +1279,12 @@ func (e *xeval) policy(p *etree.Element) xres {
 		idAttr, algAttr = "PolicySetId", "PolicyCombiningAlgId"
 	}
 	tr := M{"type": p.Tag, "id": p.SelectAttrValue(idAttr, "")}
+	if err := e.tick(); err != nil {
+		e.note(err)
+		tr["decision"], tr["error"] = dIndDP, err.msg
+		e.addTrace(tr)
+		return xres{D: dIndDP}
+	}
 	if !isSet {
 		for _, vd := range kids(p, "VariableDefinition") {
 			e.vars[vd.SelectAttrValue("VariableId", "")] = vd
@@ -1220,7 +1294,7 @@ func (e *xeval) policy(p *etree.Element) xres {
 	tr["target"] = t
 	if t == "NoMatch" {
 		tr["decision"] = dNA
-		e.trace = append(e.trace, tr)
+		e.addTrace(tr)
 		return xres{D: dNA}
 	}
 	var children []*etree.Element
@@ -1242,7 +1316,7 @@ func (e *xeval) policy(p *etree.Element) xres {
 	alg := p.SelectAttrValue(algAttr, "")
 	if e.depth > 32 {
 		tr["decision"], tr["error"] = dIndDP, "policy references nest too deeply (a cycle?)"
-		e.trace = append(e.trace, tr)
+		e.addTrace(tr)
 		return xres{D: dIndDP}
 	}
 	e.depth++
@@ -1255,7 +1329,7 @@ func (e *xeval) policy(p *etree.Element) xres {
 		case "PolicyIdReference", "PolicySetIdReference":
 			err := perr("unresolved %s %s", ch.Tag, text(ch))
 			e.note(err)
-			e.trace = append(e.trace, M{"type": ch.Tag, "id": text(ch), "decision": dIndDP, "error": err.msg})
+			e.addTrace(M{"type": ch.Tag, "id": text(ch), "decision": dIndDP, "error": err.msg})
 			return xres{D: dIndDP}
 		}
 		return e.policy(ch)
@@ -1282,7 +1356,7 @@ func (e *xeval) policy(p *etree.Element) xres {
 		r.Adv = append(r.Adv, e.assignments(kid(p, "AdviceExpressions"), r.D, "AdviceExpression", "AdviceId", "AppliesTo")...)
 	}
 	tr["algorithm"], tr["decision"] = alg[strings.LastIndex(alg, ":")+1:], r.D
-	e.trace = append(e.trace, tr)
+	e.addTrace(tr)
 	return r
 }
 
@@ -1389,7 +1463,7 @@ func runXACML(c *Ctx) (M, error) {
 	if err != nil {
 		return nil, err
 	}
-	e := &xeval{req: req, vars: map[string]*etree.Element{}, refs: map[string]*etree.Element{}}
+	e := &xeval{req: req, vars: map[string]*etree.Element{}, refs: map[string]*etree.Element{}, ctx: c.Context, memo: map[*etree.Element]*xmemo{}}
 	var ps []*etree.Element
 	findAll(root, "Policy", &ps)
 	findAll(root, "PolicySet", &ps)
@@ -1397,6 +1471,10 @@ func runXACML(c *Ctx) (M, error) {
 		e.refs[p.SelectAttrValue("PolicyId", p.SelectAttrValue("PolicySetId", ""))] = p
 	}
 	r := e.policy(root)
+	if e.halt != nil {
+		// An evaluation cut short decides nothing.
+		r, e.firstEr = xres{D: dIndDP}, e.halt
+	}
 	status := M{"code": "urn:oasis:names:tc:xacml:1.0:status:ok"}
 	if isInd(r.D) && e.firstEr != nil {
 		status = M{"code": e.firstEr.code, "message": e.firstEr.msg}
@@ -1416,6 +1494,9 @@ func runXACML(c *Ctx) (M, error) {
 		out["advice"] = r.Adv
 	}
 	out["trace"] = e.trace
+	if e.traceCut > 0 {
+		cs.add("trace", "warn", fmt.Sprintf("%d more entries not shown (the trace keeps the first %d)", e.traceCut, xacmlMaxTrace), "")
+	}
 	// What a PEP does with the decision (§7.2).
 	pep := M{"deny_biased": map[bool]string{true: "permit", false: "deny"}[decision == dPermit], "permit_biased": map[bool]string{true: "deny", false: "permit"}[decision == dDeny]}
 	if len(r.Obl) > 0 {

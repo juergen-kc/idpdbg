@@ -31,7 +31,7 @@ MCP tool: `ssf_stream`. **Changes data at the remote system.**
 | `--stream-id` | string | Stream to act on. |
 | `--delivery` | string | Delivery method for create/update. One of `push`, `poll`. |
 | `--endpoint-url` | string | Push receiver URL the transmitter should POST to. |
-| `--push-authorization` | string | Authorization header value the transmitter should send to the push receiver. |
+| `--push-authorization` | string | Authorization header value the transmitter should send to the push receiver (ssf receive announces one when it is not given expected_authorization). Secret: falls back to `IDPDBG_PUSH_AUTHORIZATION`, redacted in traces. |
 | `--events` | list | Event type URIs to request, e.g. https://schemas.openid.net/secevent/caep/event-type/session-revoked. |
 | `--description` | string | Stream description. |
 | `--status` | string | New status for set_status. One of `enabled`, `paused`, `disabled`. |
@@ -80,8 +80,8 @@ MCP tool: `ssf_receive`. **Changes data at the remote system.**
 | `--tls-cert` | string | Instead: the push endpoint's certificate chain (PEM). May be a file path (CLI or profile only). |
 | `--tls-key` | string | Its private key (PEM). May be a file path (CLI or profile only). |
 | `--path` | string | Path. Default `/ssf/events`. |
-| `--expected-authorization` | string | Authorization header value to require from the transmitter. |
-| `--max-events` | int | Stop after this many events. Default `1`. |
+| `--expected-authorization` | string | Authorization header value to require from the transmitter; default a random per-run Bearer token, announced at once and returned as push_authorization. Secret: falls back to `IDPDBG_EXPECTED_AUTHORIZATION`, redacted in traces. |
+| `--max-events` | int | Stop after this many events (with the transmitter's keys, SETs they verify). Default `1`. |
 | `--wait` | int | Seconds to listen. Default `60`. |
 | `--jwks` | string | Transmitter JWKS instead of discovery. May be a file path (CLI or profile only). |
 | `--pem` | string | Transmitter public key (PEM) instead of discovery. May be a file path (CLI or profile only). |

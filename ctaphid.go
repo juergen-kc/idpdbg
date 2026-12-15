@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -311,9 +312,17 @@ func pickFIDO(sel string) (hidInfo, error) {
 	return hidInfo{}, fmt.Errorf("no security key %q (fido devices lists them)", sel)
 }
 
+// fidoSessionMu lets one security-key session run at a time in this process
+// (MCP runs tool calls concurrently), so pinToken's retry check and the PIN
+// attempt that follows it cannot interleave with another session's. f must
+// not call withFIDO again.
+var fidoSessionMu sync.Mutex
+
 // withFIDO opens a key, runs f, and closes it, all on one OS thread (macOS
 // delivers input reports to the run loop of the thread that opened it).
 func withFIDO(c *Ctx, sel string, f func(*ctapDevice) error) error {
+	fidoSessionMu.Lock()
+	defer fidoSessionMu.Unlock()
 	if isNFCSelector(sel) {
 		d, err := openNFC(sel)
 		if err != nil {

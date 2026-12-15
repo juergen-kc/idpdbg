@@ -28,6 +28,10 @@ var revocationReasons = map[int]string{0: "unspecified", 1: "keyCompromise", 2: 
 
 const ocspSkew = 5 * time.Minute
 
+// ocspNoNextUpdateMaxAge bounds how old thisUpdate may be in a response
+// without nextUpdate before it no longer counts as current.
+const ocspNoNextUpdateMaxAge = 24 * time.Hour
+
 // queryOCSP sends a request for cert to its responder (or url) and returns
 // the raw response.
 // A url the caller gave is fetched as is; one taken from the certificate is
@@ -87,17 +91,23 @@ func checkOCSPResponse(cs *Checks, prefix string, raw []byte, cert, issuer *x509
 	}
 
 	// A delegated responder must be issued by the CA for OCSP signing
-	// (x/crypto/ocsp checks the issuer's signature, not the purpose).
+	// (x/crypto/ocsp checks the issuer's signature, not the purpose). One
+	// that is not authorized, or not valid now, cannot vouch for anything.
+	authorized := true
 	if rc := resp.Certificate; rc != nil && !bytes.Equal(rc.Raw, issuer.Raw) {
 		out["responder"] = certSummary(rc)
 		ekuOK := false
 		for _, u := range rc.ExtKeyUsage {
 			ekuOK = ekuOK || u == x509.ExtKeyUsageOCSPSigning
 		}
-		cs.ok(ekuOK, prefix+"delegated responder authorized (id-kp-OCSPSigning)", rc.Subject.String(), "RFC 6960 §4.2.2.2")
+		if !cs.ok(ekuOK, prefix+"delegated responder authorized (id-kp-OCSPSigning)", rc.Subject.String(), "RFC 6960 §4.2.2.2") {
+			authorized = false
+		}
 		now := time.Now()
-		cs.ok(!now.Before(rc.NotBefore) && !now.After(rc.NotAfter), prefix+"delegated responder certificate valid now",
-			fmt.Sprintf("%s to %s", rc.NotBefore.UTC().Format(time.RFC3339), rc.NotAfter.UTC().Format(time.RFC3339)), "RFC 6960 §4.2.2.2")
+		if !cs.ok(!now.Before(rc.NotBefore) && !now.After(rc.NotAfter), prefix+"delegated responder certificate valid now",
+			fmt.Sprintf("%s to %s", rc.NotBefore.UTC().Format(time.RFC3339), rc.NotAfter.UTC().Format(time.RFC3339)), "RFC 6960 §4.2.2.2") {
+			authorized = false
+		}
 		noCheck := false
 		for _, e := range rc.Extensions {
 			noCheck = noCheck || e.Id.String() == "1.3.6.1.5.5.7.48.1.5"
@@ -108,9 +118,15 @@ func checkOCSPResponse(cs *Checks, prefix string, raw []byte, cert, issuer *x509
 	}
 
 	now := time.Now()
-	fresh := !resp.ThisUpdate.After(now.Add(ocspSkew)) && (resp.NextUpdate.IsZero() || now.Before(resp.NextUpdate.Add(ocspSkew)))
-	switch resp.Status {
-	case ocsp.Good:
+	// Without nextUpdate only a recent thisUpdate is current.
+	fresh := !resp.ThisUpdate.After(now.Add(ocspSkew)) &&
+		(resp.NextUpdate.IsZero() && now.Sub(resp.ThisUpdate) <= ocspNoNextUpdateMaxAge ||
+			!resp.NextUpdate.IsZero() && now.Before(resp.NextUpdate.Add(ocspSkew)))
+	switch {
+	case !authorized:
+		out["cert_status"] = "undetermined"
+		cs.add(prefix+"certificate status", "warn", "the responder is not authorized to answer for this CA, so the answer cannot vouch for the certificate (see above)", "RFC 6960 §4.2.2.2")
+	case resp.Status == ocsp.Good:
 		if fresh {
 			out["cert_status"] = "good"
 			cs.add(prefix+"certificate status", "pass", "good", "RFC 6960 §2.2")
@@ -118,7 +134,7 @@ func checkOCSPResponse(cs *Checks, prefix string, raw []byte, cert, issuer *x509
 			out["cert_status"] = "undetermined"
 			cs.add(prefix+"certificate status", "warn", "good, but the response is not current, so it cannot vouch for the certificate (see below)", "RFC 6960 §3.2")
 		}
-	case ocsp.Revoked:
+	case resp.Status == ocsp.Revoked:
 		out["cert_status"] = "revoked"
 		out["revoked_at"] = resp.RevokedAt.UTC().Format(time.RFC3339)
 		reason := revocationReasons[resp.RevocationReason]
@@ -134,6 +150,8 @@ func checkOCSPResponse(cs *Checks, prefix string, raw []byte, cert, issuer *x509
 	cs.ok(!resp.ThisUpdate.After(now.Add(ocspSkew)), prefix+"OCSP thisUpdate not in the future", "this update "+relTime(resp.ThisUpdate), "RFC 6960 §3.2")
 	if resp.NextUpdate.IsZero() {
 		cs.add(prefix+"OCSP nextUpdate", "warn", "absent: the responder claims newer information is always available, so clients cannot cache it", "RFC 6960 §4.2.2.1")
+		cs.ok(now.Sub(resp.ThisUpdate) <= ocspNoNextUpdateMaxAge, prefix+"OCSP response recent (no nextUpdate)",
+			fmt.Sprintf("this update %s; without nextUpdate an answer counts as current for %s", relTime(resp.ThisUpdate), ocspNoNextUpdateMaxAge), "RFC 6960 §4.2.2.1")
 	} else {
 		out["next_update"] = resp.NextUpdate.UTC().Format(time.RFC3339)
 		if cs.ok(now.Before(resp.NextUpdate.Add(ocspSkew)), prefix+"OCSP response fresh (before nextUpdate)", "next update "+relTime(resp.NextUpdate), "RFC 6960 §3.2") {

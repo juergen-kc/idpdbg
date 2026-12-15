@@ -439,8 +439,10 @@ func attestationCerts(stmt map[any]any) []*x509.Certificate {
 }
 
 // mdsForAttestation looks the authenticator up (AAGUID, or for U2F the
-// attestation key ID) and checks status and attestation trust.
-func mdsForAttestation(c *Ctx, cs *Checks, ad *authData, certs []*x509.Certificate, attested bool) M {
+// attestation key ID) and checks status and attestation trust. fmtName is the
+// attestation format: a fido-u2f signature does not cover the authenticator
+// data, so its AAGUID is never used to pick the entry.
+func mdsForAttestation(c *Ctx, cs *Checks, ad *authData, certs []*x509.Certificate, attested bool, fmtName string) M {
 	blob, info, err := loadMDS(c, cs, false)
 	if err != nil {
 		return M{"error": err.Error()}
@@ -448,14 +450,18 @@ func mdsForAttestation(c *Ctx, cs *Checks, ad *authData, certs []*x509.Certifica
 	out := M{"blob": info}
 	var e *mdsEntry
 	key := ""
+	u2f := fmtName == "fido-u2f"
 	switch {
-	case ad != nil && !allZero(ad.AAGUID):
+	case !u2f && ad != nil && !allZero(ad.AAGUID):
 		key = "AAGUID " + uuidString(ad.AAGUID)
 		e = blob.byAAGUID(uuidString(ad.AAGUID))
 	case len(certs) > 0 && attested:
 		kid := attestationKeyID(certs[0])
 		key = "attestation key ID " + kid
 		e = blob.byKeyID(kid)
+	case u2f:
+		cs.add("authenticator in the FIDO metadata", "info", "nothing to look up: a fido-u2f model is found by its attestation key ID, and no attestation certificate verifiably signed this registration", "FIDO MDS3 §3.1")
+		return out
 	default:
 		cs.add("authenticator in the FIDO metadata", "info", "nothing to look up: the AAGUID is zero and there is no attestation certificate", "FIDO MDS3 §3.1")
 		return out

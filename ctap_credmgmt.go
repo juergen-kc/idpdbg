@@ -363,7 +363,7 @@ func runFIDOCredentialDelete(c *Ctx) (M, error) {
 func init() {
 	device := Param{Name: "device", Type: "string", Desc: "Which key: index or path from fido.devices (default: the only one on USB); nfc, or nfc:<part of the reader name>, for a key on an NFC reader"}
 	listDevice := device
-	listDevice.Desc += "; windows for the passkeys Windows itself keeps (Windows Hello, phones), which needs no administrator rights or PIN"
+	listDevice.Desc += "; windows for the passkeys Windows itself keeps (Windows Hello, phones). Over MCP that list shows only how many there are and their relying parties unless confirm is passed"
 	pin := Param{Name: "pin", Type: "string", Secret: true, Desc: "Security key PIN (prefer env IDPDBG_PIN or a profile; from a terminal idpdbg asks). Never retried: a wrong PIN costs one of the key's attempts"}
 	// Credential management has no relying party to bind a stored PIN to:
 	// listing shows every site's accounts, deleting cannot be undone. Over
@@ -377,6 +377,7 @@ func init() {
 			Summary: "List the passkeys (discoverable credentials) stored on a FIDO security key with CTAP 2.1 credential management: per relying party the credential ID, user handle and name, public key and credProtect level, plus how many are stored and how much room is left. Needs the key's PIN; needs no touch.",
 			Params: joinParams([]Param{listDevice, callPIN}, []Param{
 				{Name: "rp_id", Type: "string", Desc: "Show only this relying party's passkeys"},
+				{Name: "confirm", Type: "bool", Explicit: true, Desc: "device windows over MCP: also show the account names, user handles and credential IDs (the person's to read; without it they are withheld)"},
 			}),
 			Run: runFIDOCredentials,
 		},
@@ -409,6 +410,16 @@ func runWindowsPasskeys(c *Ctx) (M, error) {
 	var cs Checks
 	cs.add("passkeys Windows keeps", "info", fmt.Sprint(len(list)), "")
 	cs.add("security key passkeys", "info", "not listed: the Windows WebAuthn API cannot manage a security key's passkeys; run idpdbg as administrator and pass the key's device, or use Settings > Accounts > Sign-in options > Security key", "")
+	if !c.CLI && !c.Bool("confirm") {
+		// No PIN guards this list: over MCP the accounts stay withheld
+		// unless the call asks for them.
+		for _, p := range list {
+			for _, k := range []string{"user_name", "user_display_name", "user_handle", "credential_id"} {
+				delete(p, k)
+			}
+		}
+		cs.add("accounts", "info", "withheld over MCP: the account names, user handles and credential IDs are the person's to read; pass confirm to show them", "")
+	}
 	if list == nil {
 		list = []M{}
 	}

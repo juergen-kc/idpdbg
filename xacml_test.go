@@ -269,8 +269,8 @@ func TestXACMLAttributeSelector(t *testing.T) {
 	}
 	d := etree.NewDocument()
 	d.ReadFromString(`<Content><md:record xmlns:md="urn:example:med:schemas:record"><md:patient status="active"><md:patient-number>555555</md:patient-number></md:patient></md:record></Content>`)
-	if got := evalXPath(d.Root(), steps); len(got) != 1 || got[0].value() != "active" {
-		t.Errorf("descendant: %v", got)
+	if got, err := evalXPath(d.Root(), steps); err != nil || len(got) != 1 || got[0].value() != "active" {
+		t.Errorf("descendant: %v %v", got, err)
 	}
 }
 

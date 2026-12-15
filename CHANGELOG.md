@@ -14,6 +14,77 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Security
+Fixes from a third security audit, scoped to revocation and PKI, LDAP and
+SCIM, security keys and smart cards, and GNAP, SSF, OID4VCI and XACML. Each
+has a regression test.
+
+- `pki ocsp` and `tls probe`: an answer from a delegated responder without
+  id-kp-OCSPSigning, or whose certificate is not valid now, gives
+  `cert_status: undetermined`; it was taken as good (or revoked) with a
+  failing check beside it. An answer without nextUpdate counts as current
+  for 24 hours after its thisUpdate only.
+- `pki verify`: the composite path check requires every issuer below the
+  root to be a CA, so a version 1 end-entity certificate is no longer
+  accepted as an intermediate. Composite CRLs must be signed by a CA.
+- `pki decode`: with `issuer_cert` a CRL is verified only against it and
+  must name it as issuer, and failure is a fail; a certificate in the input
+  only makes a CRL "self-consistent" (info). `check_serial` reports "not
+  revoked" only for a CRL that is verified, current, complete (no delta,
+  no partitioned scope) and without unknown critical extensions; otherwise
+  the status is undetermined.
+- `pki crl` with `bind_dn`: an LDAP distribution point from a certificate
+  is read bound only at base scope, for a CRL attribute, with a fixed
+  filter. Other URLs are refused before the bind.
+- `webauthn decode` and `webauthn register`: fido-u2f attestation requires
+  a zero AAGUID, since its signature does not cover it, and its metadata
+  entry is chosen only by the attestation key ID. A rewritten AAGUID could
+  claim another model's certification. User verification on fido-u2f is
+  reported as info.
+- Security-key sessions run one at a time in the process, so concurrent
+  MCP calls with a wrong PIN can no longer get past the retry floor
+  together and block the PIN.
+- Over MCP, `webauthn login tamper=no_user_present` with a real security
+  key is refused (the CLI is unchanged), and `fido credentials
+  device=windows` withholds account names, user handles and credential IDs
+  unless `confirm` is passed. Names from Windows are sanitized.
+- Over MCP, `card piv_generate` and `card piv_import` present the PIN from
+  the call even when the card still reports it verified (they reset the
+  PIN status first), so a session left verified cannot stand in for it.
+- SCIM `headers` from a profile are a stored credential: over MCP they only
+  go to the profile's origins and are scrubbed from traces and results.
+- Profile values that are never fetched (`endpoint_url`, `redirect_uri`,
+  `audience`, `origin` and the like) no longer count as origins a stored
+  secret may go to.
+- SSF: `push_authorization` and `expected_authorization` are secrets (with
+  `IDPDBG_PUSH_AUTHORIZATION` and `IDPDBG_EXPECTED_AUTHORIZATION`), and a
+  stored `push_authorization` only goes with an `endpoint_url` from the
+  profile or at one of its origins. With a stored credential over MCP, a
+  stored value echoed anywhere in a result is removed.
+- `ssf receive` requires an Authorization header by default: without
+  `expected_authorization` it makes a per-run Bearer token, announces it
+  before listening and returns it as `push_authorization`. It answers 405
+  to anything but POST and, with the transmitter's keys, counts only SETs
+  they verify (others are listed under `rejected`). Configure the token as
+  the stream's authorization header.
+- `vci issue` over MCP with a stored `tx_code` withholds the issued
+  credential and the generated holder key; decoded claims are shown.
+- Over MCP, a stored `ldap_password` binds for reads only: `ldap modify`,
+  `ldap add`, `ldap delete`, `ldap rename` and `ldap passwd` need
+  `ldap_password` in the call. `ldap passwd` handed the caller a password
+  the server generated with the operator's authority, and writes could set
+  a password, a key credential or a group membership. The CLI is unchanged.
+- `ldap search` with paging stops at `limit` and abandons the paged
+  search, and stops when the call is cancelled; without paging `limit` is
+  enforced on the client too.
+- `xacml evaluate`: ALFA nesting is limited to 256 levels and policy
+  references to 100,000 inlined tokens (a deeply nested policy crashed the
+  process); variables are evaluated once; evaluation has a 100,000-step
+  budget, a 1 MiB string limit and a 10,000-entry trace, and stops when the
+  call is cancelled. A cut-short evaluation is Indeterminate.
+  AttributeSelector paths return node-sets without duplicates, in document
+  order, with step and size limits.
+
 ## [0.67.0] - 2026-12-12
 
 ### Security

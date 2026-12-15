@@ -83,6 +83,9 @@ func tlvBytes(tag []byte, v []byte) []byte {
 type pivCard struct {
 	conn   cardConn
 	reader string
+	// pinPresented: this session sent the PIN and the card accepted it (a
+	// card can report PIN-verified from an earlier session).
+	pinPresented bool
 }
 
 func chooseReader(c *Ctx) (string, error) {
@@ -191,6 +194,7 @@ func (p *pivCard) verifyPIN(pin string) error {
 	case err != nil:
 		return err
 	case sw == 0x9000:
+		p.pinPresented = true
 		return nil
 	case sw&0xFFF0 == 0x63C0:
 		return fmt.Errorf("wrong PIN: %d attempt(s) left", sw&0x0F)
@@ -502,6 +506,49 @@ func unlockPIN(c *Ctx, card *pivCard) error {
 	return card.verifyPIN(pin)
 }
 
+// unlockPINToChange is unlockPIN for the operations that change a slot.
+// Over MCP the PIN must come in the call and be presented in this session:
+// the card's PIN-verified state may be left from someone else's session
+// (PC/SC disconnects without resetting the card).
+func unlockPINToChange(c *Ctx, card *pivCard) error {
+	if c.CLI {
+		return unlockPIN(c, card)
+	}
+	if card.pinPresented {
+		if _, verified, err := card.pinRetries(); err != nil || verified {
+			return err
+		}
+	}
+	pin := c.Str("piv_pin")
+	if pin == "" {
+		return errors.New("pass piv_pin: over MCP a slot is changed only with the PIN passed in the call, even when the card is already PIN-verified")
+	}
+	return card.presentPIN(pin)
+}
+
+// presentPIN verifies the PIN even when the card already reports it
+// verified: it first resets the PIN's security status (VERIFY with P1 FF,
+// SP 800-73-4 Part 2 §3.2.1), so the retry count can be checked.
+func (p *pivCard) presentPIN(pin string) error {
+	if _, verified, err := p.pinRetries(); err != nil {
+		return err
+	} else if verified {
+		r, err := p.conn.Transmit([]byte{0x00, 0x20, 0xFF, 0x80})
+		if err != nil {
+			return err
+		}
+		if len(r) < 2 || r[len(r)-2] != 0x90 || r[len(r)-1] != 0x00 {
+			return errors.New("the card is already PIN-verified and cannot reset that, so the PIN cannot be checked: remove and reinsert the card")
+		}
+		if _, verified, err := p.pinRetries(); err != nil {
+			return err
+		} else if verified {
+			return errors.New("the card still reports the PIN verified after a reset, so the PIN cannot be checked: remove and reinsert the card")
+		}
+	}
+	return p.verifyPIN(pin)
+}
+
 // Yubico's admin data object says how the management key is kept; a
 // PIN-protected key lives in the PIN-protected "printed" object (the layout
 // ykman uses for "change-management-key --protect").
@@ -581,7 +628,7 @@ func managementKeyFor(c *Ctx, card *pivCard, out M) ([]byte, error) {
 		case "derived":
 			return nil, errors.New("this card uses the deprecated PIN-derived management key, which idpdbg does not support: pass management_key, or move to a protected key with ykman piv access change-management-key --protect")
 		case "protected":
-			if err := unlockPIN(c, card); err != nil {
+			if err := unlockPINToChange(c, card); err != nil {
 				return nil, err
 			}
 			key, err := card.readProtectedManagementKey()
@@ -665,7 +712,7 @@ func runPIVGenerate(c *Ctx) (M, error) {
 	} else if !verified && n < pivMinPINRetries {
 		return out, fmt.Errorf("the PIN has %d attempt(s) left: unblock it with the PUK first", n)
 	}
-	if err := unlockPIN(c, card); err != nil {
+	if err := unlockPINToChange(c, card); err != nil {
 		return out, err
 	}
 	key, err := managementKeyFor(c, card, out)
@@ -686,7 +733,7 @@ func runPIVGenerate(c *Ctx) (M, error) {
 	out["public_key"] = string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER}))
 
 	// Generating a key can reset the card's PIN-verified state.
-	if err := unlockPIN(c, card); err != nil {
+	if err := unlockPINToChange(c, card); err != nil {
 		return out, fmt.Errorf("the key is on the card, but the CSR needs the PIN: %w", err)
 	}
 	tmpl := &x509.CertificateRequest{Subject: pkix.Name{CommonName: c.Str("common_name")}}
@@ -731,7 +778,7 @@ func runPIVImport(c *Ctx) (M, error) {
 	out := M{"reader": card.reader, "slot": fmt.Sprintf("%02X (%s)", slot.key, slot.name), "certificate": certDetail(cert)}
 	defer func() { out["checks"] = cs }()
 	// Prove the certificate belongs to the slot's key before writing it.
-	if err := unlockPIN(c, card); err != nil {
+	if err := unlockPINToChange(c, card); err != nil {
 		return out, err
 	}
 	probe := make([]byte, 32)

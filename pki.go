@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -453,7 +454,12 @@ func runPKIDecode(c *Ctx) (M, error) {
 		}
 		issuers = io.Certs
 	}
-	issuers = append(issuers, o.Certs...)
+	// Only issuer_cert can vouch for a CRL. Without it, a certificate from
+	// the input that verifies it only shows the input is self-consistent.
+	signers, selfOnly := issuers, false
+	if len(signers) == 0 {
+		signers, selfOnly = o.Certs, true
+	}
 	for _, l := range o.CRLs {
 		var revoked []M
 		for i, r := range l.RevokedCertificateEntries {
@@ -470,14 +476,32 @@ func runPKIDecode(c *Ctx) (M, error) {
 		out["crls"] = append(asList(out["crls"]), d)
 		cs.ok(!l.NextUpdate.IsZero() && time.Now().Before(l.NextUpdate), "CRL: nextUpdate in the future", "next update "+relTime(l.NextUpdate), "RFC 5280 §5.1.2.5")
 		verified := false
-		for _, is := range issuers {
-			if crlSignedBy(l, is) == nil {
-				verified = true
+		var sigErr error
+		for _, is := range signers {
+			err := crlSignedBy(l, is)
+			if err == nil && !bytes.Equal(l.RawIssuer, is.RawSubject) {
+				err = fmt.Errorf("the CRL's issuer %s is not %s", l.Issuer, is.Subject)
+			}
+			if err != nil {
+				if sigErr == nil {
+					sigErr = err
+				}
+				continue
+			}
+			verified = true
+			if selfOnly {
+				cs.add("CRL: signature", "info", "self-consistent: signed by "+is.Subject.String()+" from the input, which nothing vouches for; pass issuer_cert to verify it", "RFC 5280 §5.1.1.3")
+			} else {
 				cs.add("CRL: signature", "pass", "signed by "+is.Subject.String(), "RFC 5280 §5.1.1.3")
 			}
+			break
 		}
-		if !verified {
+		switch {
+		case verified:
+		case selfOnly:
 			cs.add("CRL: signature", "warn", "not verified: pass issuer_cert", "RFC 5280 §5.1.1.3")
+		default:
+			cs.add("CRL: signature", "fail", "does not verify against issuer_cert: "+detailOr(sigErr, "no certificate"), "RFC 5280 §5.1.1.3")
 		}
 		if c.Str("check_serial") != "" {
 			// Compare as numbers: hex renderings differ in leading zeros and colons.
@@ -489,7 +513,26 @@ func runPKIDecode(c *Ctx) (M, error) {
 			for _, r := range l.RevokedCertificateEntries {
 				hit = hit || r.SerialNumber.Cmp(want) == 0
 			}
-			cs.add("serial "+c.Str("check_serial")+" not revoked", map[bool]string{true: "fail", false: "pass"}[hit], "", "RFC 5280 §5.3")
+			// Absence only counts from a CRL verified against issuer_cert
+			// that is current and complete, as checkCRL judges it.
+			why := ""
+			switch {
+			case !verified || selfOnly:
+				why = "its signature is not verified against issuer_cert"
+			case !crlCurrent(l, time.Now()):
+				why = "it is not current"
+			default:
+				why = crlIncomplete(l)
+			}
+			name := "serial " + c.Str("check_serial") + " not revoked"
+			switch {
+			case hit:
+				cs.add(name, "fail", "", "RFC 5280 §5.3")
+			case why == "":
+				cs.add(name, "pass", "", "RFC 5280 §5.3")
+			default:
+				cs.add(name, "warn", "not on this CRL, but status undetermined: "+why, "RFC 5280 §6.3.3")
+			}
 		}
 	}
 	out["checks"] = cs

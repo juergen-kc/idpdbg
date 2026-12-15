@@ -122,6 +122,15 @@ func fetchLDAPCRL(c *Ctx, raw string, allowPrivate bool) (crl []byte, target str
 	}
 	target = scheme + "://" + net.JoinHostPort(strings.ToLower(host), port)
 	bind := c.Str("bind_dn") != "" && c.Str("ldap_url") != "" && strings.EqualFold(targetOrigin(c.Str("ldap_url")), target)
+	// The URL comes from a certificate or CRL: under the operator's
+	// identity it may only read a CRL attribute of the entry it names, with
+	// a fixed filter (AD CS URLs carry objectClass=cRLDistributionPoint).
+	if bind {
+		if !ldapCRLAttrRead(l) {
+			return nil, target, false, fmt.Errorf("%s: with bind_dn only a base-scope read of a CRL attribute (certificateRevocationList, deltaRevocationList or authorityRevocationList) is made", raw)
+		}
+		l.Filter = "(objectClass=*)"
+	}
 	var ips []net.IP
 	if allowPrivate {
 		addrs, err := net.DefaultResolver.LookupIPAddr(c, host)
@@ -192,6 +201,20 @@ func fetchLDAPCRL(c *Ctx, raw string, allowPrivate bool) (crl []byte, target str
 		how = "as " + c.Str("bind_dn")
 	}
 	return nil, target, bind, fmt.Errorf("%s on %s has no %s value readable %s", l.DN, target, l.Attr, how)
+}
+
+// ldapCRLAttrRead reports whether l reads a CRL attribute, with at most
+// the binary option, from the entry it names (base scope).
+func ldapCRLAttrRead(l *ldapCRLURL) bool {
+	attr, opt, hasOpt := strings.Cut(strings.ToLower(l.Attr), ";")
+	if hasOpt && opt != "binary" {
+		return false
+	}
+	switch attr {
+	case "certificaterevocationlist", "deltarevocationlist", "authorityrevocationlist":
+		return l.Scope == ldap.ScopeBaseObject
+	}
+	return false
 }
 
 // cappedConn fails reads once a connection has delivered limit bytes, so

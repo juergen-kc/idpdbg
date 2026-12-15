@@ -121,7 +121,31 @@ type alfaCompiler struct {
 	order   []*alfaDef
 	inlined map[string]bool
 	ruleN   int
+	lim     *alfaLimits // shared by all sub-compilers of one source
 }
+
+// Limits on one compilation. Nesting is parsed by recursion, so it is
+// bounded to keep the stack small, and policy sets referenced more than
+// once are copied each time, so the copies are bounded too.
+const (
+	alfaMaxDepth  = 256
+	alfaMaxInline = 100000 // tokens of inlined policy and policyset bodies
+)
+
+type alfaLimits struct {
+	depth  int
+	inline int
+}
+
+// enter counts one level of nesting; leave undoes it.
+func (a *alfaCompiler) enter() error {
+	if a.lim.depth++; a.lim.depth > alfaMaxDepth {
+		return a.errf("nested more than %d levels deep", alfaMaxDepth)
+	}
+	return nil
+}
+
+func (a *alfaCompiler) leave() { a.lim.depth-- }
 
 func (a *alfaCompiler) peek() alfaTok {
 	if a.pos < len(a.toks) {
@@ -191,8 +215,13 @@ func (a *alfaCompiler) declarations(ns string) error {
 			if err != nil {
 				return err
 			}
-			sub := &alfaCompiler{toks: body, attrs: a.attrs, obls: a.obls, advs: a.advs, defs: a.defs, order: a.order}
-			if err := sub.declarations(strings.Trim(ns+"."+name, ".")); err != nil {
+			sub := &alfaCompiler{toks: body, attrs: a.attrs, obls: a.obls, advs: a.advs, defs: a.defs, order: a.order, lim: a.lim}
+			if err := a.enter(); err != nil {
+				return err
+			}
+			err = sub.declarations(strings.Trim(ns+"."+name, "."))
+			a.leave()
+			if err != nil {
 				return err
 			}
 			a.order = sub.order
@@ -252,7 +281,9 @@ func (a *alfaCompiler) declarations(ns string) error {
 			a.defs[name] = d
 			a.order = append(a.order, d)
 			// Nested definitions inside a policy set are found when it is built.
-			a.collectNested(body, ns)
+			if err := a.collectNested(body, ns); err != nil {
+				return err
+			}
 		case "function", "infix", "category", "type", "ruleCombinator", "policyCombinator":
 			// Declarations of the standard library: skip their body.
 			for a.peek().kind != "eof" && a.peek().val != "{" && a.peek().val != "=" {
@@ -273,7 +304,20 @@ func (a *alfaCompiler) declarations(ns string) error {
 	return nil
 }
 
-func (a *alfaCompiler) collectNested(body []alfaTok, ns string) {
+func (a *alfaCompiler) collectNested(body []alfaTok, ns string) error {
+	// Each nested definition is scanned again for its own braces, so the
+	// nesting is bounded here as it is when the definitions are built.
+	depth := 0
+	for _, t := range body {
+		switch {
+		case t.kind == "punct" && t.val == "{":
+			if depth++; depth > alfaMaxDepth {
+				return fmt.Errorf("line %d: nested more than %d levels deep", t.line, alfaMaxDepth)
+			}
+		case t.kind == "punct" && t.val == "}":
+			depth--
+		}
+	}
 	for i := 0; i+1 < len(body); i++ {
 		if (body[i].val == "policy" || body[i].val == "policyset") && body[i].kind == "ident" && i+2 < len(body) && body[i+2].val == "{" {
 			sub := &alfaCompiler{toks: body[i+1:]}
@@ -283,6 +327,7 @@ func (a *alfaCompiler) collectNested(body []alfaTok, ns string) {
 			}
 		}
 	}
+	return nil
 }
 
 var alfaAlgs = map[string]string{
@@ -296,6 +341,13 @@ func (a *alfaCompiler) build(d *alfaDef, parent *etree.Element) error {
 	if a.inlined[d.name] {
 		return fmt.Errorf("%s %s refers to itself", d.kind, d.name)
 	}
+	if a.lim.inline += len(d.toks) + 1; a.lim.inline > alfaMaxInline {
+		return fmt.Errorf("policy references expand to more than %d tokens (a policy or policyset referenced many times over?)", alfaMaxInline)
+	}
+	if err := a.enter(); err != nil {
+		return err
+	}
+	defer a.leave()
 	a.inlined[d.name] = true
 	defer delete(a.inlined, d.name)
 	isSet := d.kind == "policyset"
@@ -308,7 +360,7 @@ func (a *alfaCompiler) build(d *alfaDef, parent *etree.Element) error {
 	}
 	el.CreateAttr(algAttr, "")
 	target := el.CreateElement("Target")
-	b := &alfaCompiler{toks: d.toks, attrs: a.attrs, obls: a.obls, advs: a.advs, defs: a.defs, inlined: a.inlined}
+	b := &alfaCompiler{toks: d.toks, attrs: a.attrs, obls: a.obls, advs: a.advs, defs: a.defs, inlined: a.inlined, lim: a.lim}
 	alg := ""
 	for b.peek().kind != "eof" {
 		t := b.next()
@@ -487,7 +539,7 @@ func (a *alfaCompiler) rule(policy *etree.Element) error {
 	}
 	r := policy.CreateElement("Rule")
 	r.CreateAttr("RuleId", name)
-	b := &alfaCompiler{toks: body, attrs: a.attrs, obls: a.obls, advs: a.advs}
+	b := &alfaCompiler{toks: body, attrs: a.attrs, obls: a.obls, advs: a.advs, lim: a.lim}
 	var target, cond *etree.Element
 	effect := ""
 	for b.peek().kind != "eof" {
@@ -542,7 +594,7 @@ func (a *alfaCompiler) rule(policy *etree.Element) error {
 
 // effectBlock reads on permit|deny { obligation name { attr = expr } }.
 func (a *alfaCompiler) effectBlock(r *etree.Element, on string, body []alfaTok) error {
-	b := &alfaCompiler{toks: body, attrs: a.attrs, obls: a.obls, advs: a.advs}
+	b := &alfaCompiler{toks: body, attrs: a.attrs, obls: a.obls, advs: a.advs, lim: a.lim}
 	fulfill := map[string]string{"permit": "Permit", "deny": "Deny"}[on]
 	if fulfill == "" {
 		return fmt.Errorf("on %s: write on permit or on deny", on)
@@ -577,7 +629,7 @@ func (a *alfaCompiler) effectBlock(r *etree.Element, on string, body []alfaTok) 
 			if err != nil {
 				return err
 			}
-			c := &alfaCompiler{toks: inner, attrs: a.attrs}
+			c := &alfaCompiler{toks: inner, attrs: a.attrs, lim: a.lim}
 			for c.peek().kind != "eof" {
 				an := c.next()
 				at, ok := c.attrRef(an.val)
@@ -739,6 +791,10 @@ func regexpCamel(t string) string {
 }
 
 func (a *alfaCompiler) primary(parent *etree.Element) (alfaVal, error) {
+	if err := a.enter(); err != nil {
+		return alfaVal{}, err
+	}
+	defer a.leave()
 	t := a.next()
 	switch {
 	case t.val == "(":
@@ -822,7 +878,7 @@ func compileALFA(src, root string) (*etree.Element, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &alfaCompiler{toks: toks, attrs: map[string]alfaAttr{}, obls: map[string]string{}, advs: map[string]string{}, defs: map[string]*alfaDef{}, inlined: map[string]bool{}}
+	a := &alfaCompiler{toks: toks, attrs: map[string]alfaAttr{}, obls: map[string]string{}, advs: map[string]string{}, defs: map[string]*alfaDef{}, inlined: map[string]bool{}, lim: &alfaLimits{}}
 	if err := a.declarations(""); err != nil {
 		return nil, err
 	}

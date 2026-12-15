@@ -513,7 +513,11 @@ func runWebAuthn(c *Ctx) (M, error) {
 		cs.ok(bytes.Equal(sum[:], ad.RPIDHash), "rpIdHash is SHA-256 of the RP ID", "rp_id="+rp, "WebAuthn §7.1 step 13")
 	}
 	cs.ok(ad.Flags&0x01 != 0, "user present (UP)", "", "WebAuthn §7.1 step 14")
-	if ad.Flags&0x04 != 0 {
+	attFmt, _ := att["fmt"].(string)
+	if ad.Flags&0x04 != 0 && attFmt == "fido-u2f" {
+		// U2F cannot verify the user, and its signature does not cover the flags.
+		cs.add("user verified (UV)", "info", "the UV flag is set, but a fido-u2f attestation does not sign the flags and U2F cannot verify the user", "WebAuthn §8.6")
+	} else if ad.Flags&0x04 != 0 {
 		cs.add("user verified (UV)", "pass", "", "WebAuthn §7.1 step 15")
 	} else if c.Bool("require_uv") {
 		cs.add("user verified (UV)", "fail", "user verification was required but not performed", "WebAuthn §7.1 step 15")
@@ -535,7 +539,7 @@ func runWebAuthn(c *Ctx) (M, error) {
 		out["attestation"] = info
 		if c.Bool("metadata") {
 			stmt, _ := att["attStmt"].(map[any]any)
-			out["metadata"] = mdsForAttestation(c, &cs, ad, attestationCerts(stmt), certSigned)
+			out["metadata"] = mdsForAttestation(c, &cs, ad, attestationCerts(stmt), certSigned, attFmt)
 		}
 		return out, nil
 	}
@@ -625,7 +629,11 @@ func verifyAttestation(cs *Checks, att map[any]any, authBytes, clientHash []byte
 		pt := append([]byte{4}, append(ec.X.FillBytes(make([]byte, 32)), ec.Y.FillBytes(make([]byte, 32))...)...)
 		data := append(append(append(append([]byte{0}, ad.RPIDHash...), clientHash...), ad.CredID...), pt...)
 		err := webauthnVerify("ES256", certs[0].PublicKey, data, sig)
-		certSigned = err == nil
+		// The U2F signature covers neither the AAGUID nor the flags, so the
+		// AAGUID must be zero and says nothing about the model.
+		zero := allZero(ad.AAGUID)
+		cs.ok(zero, "AAGUID is zero (fido-u2f)", uuidString(ad.AAGUID), "WebAuthn §8.6")
+		certSigned = err == nil && zero
 		cs.ok(err == nil, "attestation signature (fido-u2f)", detailOr(err, "by "+certs[0].Subject.String()), "WebAuthn §8.6")
 	case "tpm", "android-key", "apple":
 		certSigned = verifyFormatAttestation(cs, fmtName, stmt, authBytes, clientHash, ad, certs)
