@@ -63,7 +63,12 @@ is in [development.md](development.md#interop-tests).
   - a FAPI 2.0 client (Keycloak's FAPI 2.0 DPoP client policy) with `--fapi`
     and its probes;
   - `pqc assess` of its discovery document, JWKS and SAML metadata, with
-    a CBOM.
+    a CBOM;
+  - as the authorization server of an MCP server (a stand-in answering 401
+    with RFC 9728 metadata), `oidc resource --mcp`: its path-inserted
+    RFC 8414 metadata is found first, as MCP requires, and it passes the
+    issuer, PKCE and `iss` checks. It offers Dynamic Client Registration
+    but not Client ID Metadata Documents, which idpdbg warns about.
 
   The SAML side covers metadata, SP-initiated login and Single Logout,
   both plain and with signed requests and encrypted assertions, and

@@ -14,6 +14,22 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Added
+- `oidc resource` (MCP tool `oidc_resource`): discover a protected resource,
+  such as an API or an MCP server, the way a client first meets it. A
+  request without a token, the 401 and its `WWW-Authenticate` challenge
+  (RFC 6750, RFC 9728 §5.1, `resource_metadata` and `scope`), the
+  protected resource metadata (RFC 9728) from the challenge or the
+  well-known URLs with its `resource` held to the URL it was found from,
+  and each authorization server it names, discovered in the order MCP
+  clients must use and checked for an identical issuer, PKCE metadata,
+  RFC 9207 `iss`, and how clients can register (Client ID Metadata
+  Documents, Dynamic Client Registration or neither). `--mcp` also judges
+  against the MCP authorization specification (2026-07-28) and probes with
+  an MCP `initialize`. It sends no credentials, and authorization servers
+  a resource names are held to public addresses like other server-supplied
+  URLs. Tested against Keycloak in CI.
+
 ## [0.68.0] - 2026-12-16
 
 ### Security

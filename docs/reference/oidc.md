@@ -25,6 +25,20 @@ MCP tool: `oidc_discover`.
 
 Plus the parameters [every oidc operation](#every-oidc-operation) takes and the [common parameters](README.md#common-parameters).
 
+## oidc resource
+
+Discover a protected resource (an API or an MCP server) as a client meets it: a request without a token, the 401 and its WWW-Authenticate challenge (RFC 6750, RFC 9728 §5.1), the protected resource metadata (RFC 9728), and each authorization server it names, discovered and checked as an MCP client relies on it (issuer, PKCE, iss, client registration). With mcp, also judged against the MCP authorization specification (2026-07-28). Sends no credentials.
+
+MCP tool: `oidc_resource`.
+
+| Parameter | Type | Description |
+|---|---|---|
+| `--resource-url` | string | The resource or MCP server URL, e.g. https://mcp.example.com/mcp, or its metadata URL (.../.well-known/oauth-protected-resource...) **Required.** |
+| `--mcp` | bool | Also judge against the MCP authorization specification (2026-07-28): authorization_servers required, PKCE metadata required, scope in the challenge, Client ID Metadata Documents, RFC 9207 iss. The request without a token is then an MCP initialize (POST). |
+| `--method` | string | Method of the request without a token; default GET, or POST (an MCP initialize) with mcp. One of `GET`, `POST`, `HEAD`. |
+
+Plus the parameters [every oidc operation](#every-oidc-operation) takes and the [common parameters](README.md#common-parameters).
+
 ## oidc login
 
 Run the Authorization Code flow with PKCE end to end: listen on a loopback redirect URI, open the browser, capture the authorization response, exchange the code, validate the ID token and call UserInfo. Flags a granted offline_access without a refresh token and granted scopes that yield no claims. Also handles implicit and hybrid response types. Blocks until the person finishes signing in.
