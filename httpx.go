@@ -83,6 +83,23 @@ func (r *Recorder) addSecret(vs ...string) {
 	r.mu.Unlock()
 }
 
+// rescrub applies scrub again to the exchanges already recorded, for a
+// secret found only in a response after it was recorded.
+func (r *Recorder) rescrub() {
+	r.mu.Lock()
+	items := append([]*Exchange(nil), r.Items...)
+	r.mu.Unlock()
+	for _, ex := range items {
+		ex.URL, ex.RequestBody, ex.ResponseBody, ex.Error = r.scrub(ex.URL), r.scrub(ex.RequestBody), r.scrub(ex.ResponseBody), r.scrub(ex.Error)
+		for k, v := range ex.RequestHeaders {
+			ex.RequestHeaders[k] = r.scrub(v)
+		}
+		for k, v := range ex.ResponseHeaders {
+			ex.ResponseHeaders[k] = r.scrub(v)
+		}
+	}
+}
+
 // scrub removes every known secret value, as sent raw, URL-encoded or
 // JSON-escaped, and XML passwords, from s.
 func (r *Recorder) scrub(s string) string {

@@ -425,6 +425,20 @@ MCP tool: `oidc_register_manage`. **Changes data at the remote system.**
 
 Plus the parameters [every oidc operation](#every-oidc-operation) takes and the [common parameters](README.md#common-parameters).
 
+## oidc client_metadata
+
+Check an OAuth Client ID Metadata Document (draft-ietf-oauth-client-id-metadata-document-03), as MCP clients use to sign in without registration: the Client Identifier URL, the document behind it (200 OK, no redirect, client_id identical to the URL, size), no shared secrets or private keys, client authentication methods and their keys (jwks or jwks_uri), and redirect URIs, the way an authorization server must check them. With mcp, also MCP's required fields and redirect rules.
+
+MCP tool: `oidc_client_metadata`.
+
+| Parameter | Type | Description |
+|---|---|---|
+| `--client-id-url` | string | The client's Client Identifier URL, e.g. https://app.example.com/oauth/client-metadata.json. **Required.** |
+| `--redirect-uri` | string | A redirect URI the client will use: checked against redirect_uris by exact match (any port on a loopback IP literal). |
+| `--mcp` | bool | Also judge against the MCP authorization specification (2026-07-28): client_name and redirect_uris required, redirect URIs on https or loopback. |
+
+Plus the parameters [every oidc operation](#every-oidc-operation) takes and the [common parameters](README.md#common-parameters).
+
 ## oidc logout
 
 Run RP-Initiated Logout: build the end_session request, send the browser there and wait on a loopback post-logout redirect to confirm the provider returns with the same state. With url_only it just builds the URL.

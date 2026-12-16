@@ -15,7 +15,7 @@ var groups = []struct {
 	Name, Title string
 	Lead        []string // operations listed first, in this order; the rest follow in registration order
 }{
-	{"oidc", "OAuth 2.0 and OpenID Connect", []string{"discover", "resource", "login", "auth_url", "exchange_code", "client_credentials", "password", "refresh", "device", "device_poll", "token_exchange", "introspect", "revoke", "userinfo", "register", "register_manage", "logout"}},
+	{"oidc", "OAuth 2.0 and OpenID Connect", []string{"discover", "resource", "login", "auth_url", "exchange_code", "client_credentials", "password", "refresh", "device", "device_poll", "token_exchange", "introspect", "revoke", "userinfo", "register", "register_manage", "client_metadata", "logout"}},
 	{"jwt", "JSON Web Tokens", []string{"decode", "verify", "sign"}},
 	{"jwks", "JSON Web Key Sets", nil},
 	{"jwe", "JSON Web Encryption", nil},

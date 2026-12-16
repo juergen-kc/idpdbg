@@ -14,6 +14,23 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Added
+
+- `oidc client_metadata` checks an OAuth Client ID Metadata Document
+  (draft-ietf-oauth-client-id-metadata-document-03), the way MCP clients
+  sign in to servers they have never registered with, as an authorization
+  server must check it: the Client Identifier URL (https, a path, no
+  userinfo, dot segments or fragment, normalized), the document behind it
+  (200 OK without a redirect, JSON, within 5 KB, `client_id` identical to
+  the URL), no `client_secret`, shared-secret auth methods or private key
+  members, `token_endpoint_auth_methods_supported` and its agreement with
+  `token_endpoint_auth_method`, keys for `private_key_jwt` (inline or from
+  `jwks_uri`, not both), and redirect URIs, with `redirect_uri` matched
+  exactly (any port only on a loopback IP literal). With `--mcp` it also
+  requires `client_name`, redirect URIs, and https or loopback for them.
+  A secret or private key the document publishes by mistake is redacted
+  from the result and the trace.
+
 ## [0.70.0] - 2026-12-16
 
 ### Added
