@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.69.0] - 2026-12-16
+
 ### Added
 - `oidc resource` (MCP tool `oidc_resource`): discover a protected resource,
   such as an API or an MCP server, the way a client first meets it. A
@@ -1639,7 +1641,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.68.0...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.69.0...HEAD
+[0.69.0]: https://github.com/juergen-kc/idpdbg/compare/v0.68.0...v0.69.0
 [0.68.0]: https://github.com/juergen-kc/idpdbg/compare/v0.67.0...v0.68.0
 [0.67.0]: https://github.com/juergen-kc/idpdbg/compare/v0.66.1...v0.67.0
 [0.66.1]: https://github.com/juergen-kc/idpdbg/compare/v0.66.0...v0.66.1
