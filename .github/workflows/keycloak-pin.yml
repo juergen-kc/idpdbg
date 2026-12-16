@@ -1,0 +1,85 @@
+name: keycloak-pin
+
+# Keycloak's ML-DSA support is only in nightly builds, and quay.io deletes
+# old nightlies, so the pin in scripts/keycloak-pq.sh goes stale. Each week
+# this tries the current nightly against the ML-DSA interop tests and, if
+# they pass, pushes the new pin to the keycloak-pin branch and opens (or
+# comments on) an issue with a link to open the pull request.
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keycloak-pin
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # push the keycloak-pin branch
+      issues: write   # open or comment on the tracking issue
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - name: Look up the current nightly
+        id: tag
+        run: |
+          new=$(curl -sf 'https://quay.io/api/v1/repository/keycloak/keycloak/tag/?specificTag=nightly&onlyActiveTags=true' |
+            jq -r '.tags[0].manifest_digest')
+          old=$(scripts/keycloak-pq.sh image); old=${old##*@}
+          for d in "$new" "$old"; do
+            printf '%s' "$d" | grep -Eqx 'sha256:[0-9a-f]{64}' || { echo "::error::not a sha256 digest"; exit 1; }
+          done
+          echo "old=$old" >> "$GITHUB_OUTPUT"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+          if [ "$new" = "$old" ]; then
+            echo "The pin is current ($old)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Move the pin
+        if: steps.tag.outputs.new != steps.tag.outputs.old
+        env:
+          OLD: ${{ steps.tag.outputs.old }}
+          NEW: ${{ steps.tag.outputs.new }}
+        run: sed -i "s/$OLD/$NEW/" scripts/keycloak-pq.sh
+      - name: Start Keycloak with ML-DSA keys
+        if: steps.tag.outputs.new != steps.tag.outputs.old
+        run: scripts/keycloak-pq.sh
+      - name: Run idpdbg against it
+        if: steps.tag.outputs.new != steps.tag.outputs.old
+        run: IDPDBG_KEYCLOAK_PQ_URL=http://localhost:8180 go test -tags interop -count=1 -run PQKeycloak -v .
+      - name: Keycloak log
+        if: failure()
+        run: docker logs idpdbg-keycloak-pq 2>&1 | tail -200
+      - name: Push the branch and report
+        if: steps.tag.outputs.new != steps.tag.outputs.old
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEW: ${{ steps.tag.outputs.new }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898333+github-actions[bot]@users.noreply.github.com"
+          git switch -c keycloak-pin
+          git commit -am "ci: re-pin the Keycloak nightly for the ML-DSA interop job" -m "Moves to ${NEW}, which passed the ML-DSA interop tests in run ${GITHUB_RUN_ID}."
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
+            push --force "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" keycloak-pin
+          url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/compare/main...keycloak-pin?expand=1"
+          body="The current Keycloak nightly (\`${NEW}\`) passed the ML-DSA interop tests ([run](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})). [Open the pull request](${url}) to move the pin."
+          issue=$(gh issue list --state open --search 'in:title "Move the Keycloak nightly pin"' --json number -q '.[0].number')
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body "$body"
+          else
+            gh issue create --title "Move the Keycloak nightly pin" --body "$body"
+          fi
+          echo "$body" >> "$GITHUB_STEP_SUMMARY"

@@ -81,7 +81,10 @@ is in [development.md](development.md#interop-tests).
   - The device grant needs PKCE (`--pkce`) when the client requires it.
 - Keycloak with ML-DSA keys, in CI on every push from a pinned nightly
   build (`interop_pq_test.go`, `scripts/keycloak-pq.sh`, realm in
-  `testdata/keycloak-pq`): a JWKS with ML-DSA-65 and ML-DSA-87 (`AKP`)
+  `testdata/keycloak-pq`; quay.io deletes old nightlies, so CI skips the
+  job with a warning once the pinned one is gone, and the weekly
+  `keycloak-pin` workflow tries the current nightly against these tests
+  and, if they pass, offers the new pin in an issue): a JWKS with ML-DSA-65 and ML-DSA-87 (`AKP`)
   keys next to an RSA key, RS256 ID tokens verified among them, and
   `pqc assess`. Keycloak's main branch publishes ML-DSA keys behind the
   experimental `oauth-ml-dsa` feature but cannot sign with them yet; the

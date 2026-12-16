@@ -100,9 +100,26 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+      # quay.io deletes old nightlies. Skip only when quay says the pinned
+      # digest is gone (404); any other answer runs the job as usual.
+      # keycloak-pin.yml moves the pin.
+      - name: Check the pinned Keycloak nightly still exists
+        id: pin
+        run: |
+          image=$(scripts/keycloak-pq.sh image)
+          digest=${image##*@}
+          code=$(curl -s -o /dev/null -w '%{http_code}' "https://quay.io/api/v1/repository/keycloak/keycloak/manifest/$digest" || true)
+          if [ "$code" = 404 ]; then
+            echo "::warning title=Keycloak ML-DSA interop skipped::quay.io no longer has $image; run the keycloak-pin workflow to move the pin"
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Start Keycloak with ML-DSA keys
+        if: steps.pin.outputs.present == 'true'
         run: scripts/keycloak-pq.sh
       - name: Run idpdbg against it
+        if: steps.pin.outputs.present == 'true'
         run: IDPDBG_KEYCLOAK_PQ_URL=http://localhost:8180 go test -tags interop -count=1 -run PQKeycloak -v .
       - name: Keycloak log
         if: failure()

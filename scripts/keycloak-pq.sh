@@ -5,6 +5,7 @@
 #
 #   scripts/keycloak-pq.sh          start it (stops an earlier copy first)
 #   scripts/keycloak-pq.sh stop     remove the container
+#   scripts/keycloak-pq.sh image    print the image it would run
 #
 # Then: IDPDBG_KEYCLOAK_PQ_URL=http://localhost:8180 go test -tags interop -run PQKeycloak -v .
 #
@@ -12,10 +13,13 @@
 # oauth-ml-dsa feature, so this uses a pinned nightly build. Signing tokens
 # with them is not merged yet: until it is, set KC_PQ_IMAGE to an image
 # built with it, and the tests check ML-DSA ID tokens too.
+# quay.io deletes old nightlies: CI skips the job when the pinned one is
+# gone, and .github/workflows/keycloak-pin.yml moves the pin each week.
 set -eu
 
 IMAGE="${KC_PQ_IMAGE:-quay.io/keycloak/keycloak:nightly@sha256:18a4fa705dc7e2002de30e90032c07138bfae04e02aa99e7c67acb27de7bb809}"
 NAME="idpdbg-keycloak-pq"
+[ "${1:-}" = image ] && { echo "$IMAGE"; exit 0; }
 cd "$(dirname "$0")/.."
 
 docker rm -f "$NAME" >/dev/null 2>&1 || true
