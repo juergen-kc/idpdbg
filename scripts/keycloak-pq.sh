@@ -14,7 +14,7 @@
 # built with it, and the tests check ML-DSA ID tokens too.
 set -eu
 
-IMAGE="${KC_PQ_IMAGE:-quay.io/keycloak/keycloak:nightly@sha256:3e4d90f9efcef3ec230dce60d05ab0b57003492086164b5be3f11b04c124b0ff}"
+IMAGE="${KC_PQ_IMAGE:-quay.io/keycloak/keycloak:nightly@sha256:18a4fa705dc7e2002de30e90032c07138bfae04e02aa99e7c67acb27de7bb809}"
 NAME="idpdbg-keycloak-pq"
 cd "$(dirname "$0")/.."
 
