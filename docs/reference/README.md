@@ -54,6 +54,8 @@ Every operation also takes these.
 
 A secret parameter falls back to the environment variable `IDPDBG_` plus its name in capitals, so it stays out of shell history and MCP tool arguments. These are the secret parameters:
 
+- `--access-token` → `IDPDBG_ACCESS_TOKEN`
+- `--other-audience-token` → `IDPDBG_OTHER_AUDIENCE_TOKEN`
 - `--client-secret` → `IDPDBG_CLIENT_SECRET`
 - `--password` → `IDPDBG_PASSWORD`
 - `--refresh-token` → `IDPDBG_REFRESH_TOKEN`

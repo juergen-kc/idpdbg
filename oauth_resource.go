@@ -192,6 +192,9 @@ func runResource(c *Ctx) (M, error) {
 	type cand struct{ url, resource, how string }
 	var cands []cand
 	if strings.Contains(u.Path, prmWellKnown) {
+		if c.Str("access_token") != "" || c.Str("other_audience_token") != "" {
+			return nil, fmt.Errorf("to test tokens, pass the resource's own URL, not its metadata URL")
+		}
 		// The metadata URL itself: the resource is what it was built from.
 		before, after, _ := strings.Cut(u.EscapedPath(), prmWellKnown)
 		res := u.Scheme + "://" + u.Host + before + after
@@ -236,6 +239,7 @@ func runResource(c *Ctx) (M, error) {
 	}
 	if prm == nil {
 		cs.add("protected resource metadata found", "fail", fmt.Sprintf("tried %d URL(s); none answered 200 with a JSON object", len(tried)), ref)
+		probeTokens(c, target, "", mcp, &cs, out)
 		out["checks"] = cs
 		return out, nil
 	}
@@ -326,6 +330,7 @@ func runResource(c *Ctx) (M, error) {
 	if len(asOut) > 0 {
 		out["authorization_servers"] = asOut
 	}
+	probeTokens(c, target, resource, mcp, &cs, out)
 	out["checks"] = cs
 	return out, nil
 }
@@ -348,25 +353,7 @@ func decodeJWTPart(tok string, i int) (M, error) {
 // checks the answer. It returns the resource_metadata URL from the
 // challenge, if there is one.
 func probeResource(c *Ctx, target string, mcp bool, cs *Checks, out M) string {
-	method := strings.ToUpper(c.Str("method"))
-	hdr := map[string]string{"Accept": "application/json"}
-	var body []byte
-	if method == "" {
-		method = "GET"
-		if mcp {
-			method = "POST"
-		}
-	}
-	if mcp && method == "POST" {
-		hdr = map[string]string{
-			"Accept":               "application/json, text/event-stream",
-			"Content-Type":         "application/json",
-			"MCP-Protocol-Version": mcpVersion,
-		}
-		body, _ = json.Marshal(M{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": M{
-			"protocolVersion": mcpVersion, "capabilities": M{},
-			"clientInfo": M{"name": "idpdbg", "version": version}}})
-	}
+	method, hdr, body := probeRequest(c, mcp)
 	res, err := c.do(method, target, hdr, body)
 	probe := M{"method": method}
 	out["probe"] = probe
@@ -558,12 +545,145 @@ func checkAuthServer(c *Ctx, issuer, resource string, mcp bool, cs *Checks) M {
 func init() {
 	register(&Op{
 		Name:    "oidc.resource",
-		Summary: "Discover a protected resource (an API or an MCP server) as a client meets it: a request without a token, the 401 and its WWW-Authenticate challenge (RFC 6750, RFC 9728 §5.1), the protected resource metadata (RFC 9728), and each authorization server it names, discovered and checked as an MCP client relies on it (issuer, PKCE, iss, client registration). With mcp, also judged against the MCP authorization specification (" + mcpVersion + "). Sends no credentials.",
+		Summary: "Discover a protected resource (an API or an MCP server) as a client meets it: a request without a token, the 401 and its WWW-Authenticate challenge (RFC 6750, RFC 9728 §5.1), the protected resource metadata (RFC 9728), and each authorization server it names, discovered and checked as an MCP client relies on it (issuer, PKCE, iss, client registration). With mcp, also judged against the MCP authorization specification (" + mcpVersion + "). Given tokens, checks that the resource accepts its own and refuses one issued for another resource; otherwise sends no credentials.",
 		Params: []Param{
 			{Name: "resource_url", Type: "string", Required: true, Desc: "The resource or MCP server URL, e.g. https://mcp.example.com/mcp, or its metadata URL (.../.well-known/oauth-protected-resource...)"},
 			{Name: "mcp", Type: "bool", Desc: "Also judge against the MCP authorization specification (" + mcpVersion + "): authorization_servers required, PKCE metadata required, scope in the challenge, Client ID Metadata Documents, RFC 9207 iss. The request without a token is then an MCP initialize (POST)"},
-			{Name: "method", Type: "string", Enum: []string{"GET", "POST", "HEAD"}, Desc: "Method of the request without a token; default GET, or POST (an MCP initialize) with mcp"},
+			{Name: "method", Type: "string", Enum: []string{"GET", "POST", "HEAD"}, Desc: "Method of the requests to the resource; default GET, or POST (an MCP initialize) with mcp"},
+			{Name: "access_token", Type: "string", Secret: true, File: true, Desc: "A token issued for this resource: it must be accepted. Sent only in the Authorization header"},
+			{Name: "other_audience_token", Type: "string", Secret: true, File: true, Desc: "A token from the same authorization server issued for another resource: it must be refused with 401 invalid_token (audience binding, no token passthrough)"},
 		},
 		Run: runResource,
 	})
+}
+
+// probeRequest is the request sent to the resource: a GET, or with mcp an
+// MCP initialize, unless method says otherwise. Headers are fresh each call.
+func probeRequest(c *Ctx, mcp bool) (string, map[string]string, []byte) {
+	method := strings.ToUpper(c.Str("method"))
+	if method == "" {
+		method = "GET"
+		if mcp {
+			method = "POST"
+		}
+	}
+	hdr := map[string]string{"Accept": "application/json"}
+	var body []byte
+	if mcp && method == "POST" {
+		hdr = map[string]string{
+			"Accept":               "application/json, text/event-stream",
+			"Content-Type":         "application/json",
+			"MCP-Protocol-Version": mcpVersion,
+		}
+		body, _ = json.Marshal(M{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": M{
+			"protocolVersion": mcpVersion, "capabilities": M{},
+			"clientInfo": M{"name": "idpdbg", "version": version}}})
+	}
+	return method, hdr, body
+}
+
+// tokenAudience is a JWT access token's aud, unverified, for the report;
+// nil for an opaque token.
+func tokenAudience(tok string) []string {
+	claims, err := decodeJWTPart(tok, 1)
+	if err != nil {
+		return nil
+	}
+	switch a := claims["aud"].(type) {
+	case string:
+		return []string{a}
+	case []any:
+		var out []string
+		for _, v := range a {
+			out = append(out, str(v))
+		}
+		return out
+	}
+	return []string{}
+}
+
+// probeTokens sends the resource the tokens given in the call: its own must
+// be accepted, one issued for another resource refused (RFC 8707, RFC 9068
+// §4, and MCP's audience binding). Only the status and the challenge are
+// kept from each answer.
+func probeTokens(c *Ctx, target, resource string, mcp bool, cs *Checks, out M) {
+	audRef := "RFC 8707 §2, RFC 9068 §4"
+	if mcp {
+		audRef = mcpSecRef + " (Access Token Privilege Restriction), RFC 8707 §2"
+	}
+	ids := []string{target}
+	if resource != "" && resource != target {
+		ids = append(ids, resource)
+	}
+	names := func(aud []string) bool {
+		for _, id := range ids {
+			if contains(aud, id) {
+				return true
+			}
+		}
+		return false
+	}
+	var probes []M
+	for _, which := range []string{"access_token", "other_audience_token"} {
+		tok := strings.TrimSpace(c.Str(which))
+		if tok == "" {
+			continue
+		}
+		method, hdr, body := probeRequest(c, mcp)
+		hdr["Authorization"] = "Bearer " + tok
+		p := M{"token": which, "method": method}
+		probes = append(probes, p)
+		aud := tokenAudience(tok)
+		if aud != nil {
+			p["aud"] = aud
+		}
+		res, err := c.do(method, target, hdr, body)
+		if err != nil {
+			p["error"] = err.Error()
+			cs.add(which+": resource answers", "fail", err.Error(), "")
+			continue
+		}
+		p["status"] = res.Status
+		ch := parseChallenges(res.Header.Values("WWW-Authenticate"))
+		if len(ch) > 0 {
+			p["challenges"] = ch
+		}
+		errCode := ""
+		if b := findChallenge(ch, "Bearer"); b != nil {
+			errCode = b.Params["error"]
+		}
+		ok := res.Status >= 200 && res.Status < 300
+		if which == "access_token" {
+			switch {
+			case ok:
+				cs.add("access_token is accepted", "pass", fmt.Sprintf("HTTP %d", res.Status), "RFC 6750 §2.1")
+			case res.Status == 401 || res.Status == 403:
+				cs.add("access_token is accepted", "fail", fmt.Sprintf("HTTP %d %s", res.Status, errCode), "RFC 6750 §3.1")
+			default:
+				cs.add("access_token is accepted", "warn", fmt.Sprintf("HTTP %d", res.Status), "RFC 6750 §2.1")
+			}
+			if aud != nil && !names(aud) {
+				cs.add("access_token: aud names the resource", "info", fmt.Sprintf("aud=%v (unverified); the resource is %s", aud, strings.Join(ids, " or ")), audRef)
+			}
+			continue
+		}
+		if aud != nil && names(aud) {
+			cs.add("other_audience_token: aud names another resource", "warn", fmt.Sprintf("aud=%v names this resource, so its refusal proves nothing about audience checks", aud), audRef)
+		}
+		switch {
+		case ok:
+			cs.add("a token for another resource is refused", "fail", fmt.Sprintf("HTTP %d: the resource accepted a token issued for another audience (token passthrough is possible)", res.Status), audRef)
+		case res.Status == 401:
+			cs.add("a token for another resource is refused", "pass", "HTTP 401", audRef)
+			cs.warn(errCode == "invalid_token", "refusal says invalid_token", "error="+errCode, "RFC 6750 §3.1")
+		case res.Status == 403:
+			cs.add("a token for another resource is refused", "pass", "HTTP 403", audRef)
+			cs.add("refusal says invalid_token", "warn", fmt.Sprintf("HTTP 403 error=%s: a token for another audience is invalid here (401 invalid_token); 403 insufficient_scope is for a valid token lacking scope", errCode), "RFC 6750 §3.1")
+		default:
+			cs.add("a token for another resource is refused", "warn", fmt.Sprintf("HTTP %d", res.Status), audRef)
+		}
+	}
+	if len(probes) > 0 {
+		out["token_probes"] = probes
+	}
 }

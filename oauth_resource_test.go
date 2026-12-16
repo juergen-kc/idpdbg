@@ -1,11 +1,14 @@
 package main
 
 import (
+	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 )
@@ -61,6 +64,9 @@ type mcpLab struct {
 	asPath    string // where the authorization server metadata is served
 	as        func(base string) M
 	sawProbe  string
+	// tokens: what /mcp answers a bearer token with (status and the error
+	// in its challenge); a token not listed is refused with 401.
+	tokens map[string][2]string
 }
 
 func newMCPLab(t *testing.T) *mcpLab {
@@ -88,8 +94,25 @@ func newMCPLab(t *testing.T) *mcpLab {
 		case "/mcp":
 			b, _ := io.ReadAll(r.Body)
 			l.sawProbe = r.Method + " " + r.Header.Get("Accept") + " " + string(b)
-			if r.Header.Get("Authorization") != "" {
-				t.Errorf("the probe sent credentials")
+			if a := r.Header.Get("Authorization"); a != "" {
+				if r.URL.RawQuery != "" {
+					t.Errorf("token request with a query: %s", r.URL.RawQuery)
+				}
+				ans, ok := l.tokens[strings.TrimPrefix(a, "Bearer ")]
+				if !ok {
+					ans = [2]string{"401", "invalid_token"}
+				}
+				if ans[0] == "200" {
+					w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{}}`))
+					return
+				}
+				w.Header().Set("WWW-Authenticate", `Bearer error="`+ans[1]+`", resource_metadata="`+base+`/.well-known/oauth-protected-resource/mcp"`)
+				code := 401
+				if ans[0] == "403" {
+					code = 403
+				}
+				w.WriteHeader(code)
+				return
 			}
 			if ch := l.challenge(base); ch != "" {
 				w.Header().Set("WWW-Authenticate", ch)
@@ -290,4 +313,99 @@ func mustURL(t *testing.T, s string) *url.URL {
 		t.Fatal(err)
 	}
 	return u
+}
+
+// fakeJWT is a JWT-shaped token with the given aud; the mock resource reads
+// tokens as opaque strings, and idpdbg only decodes aud for its report.
+func fakeJWT(aud string) string {
+	enc := func(v any) string { b, _ := json.Marshal(v); return base64.RawURLEncoding.EncodeToString(b) }
+	return enc(M{"alg": "RS256", "typ": "at+jwt"}) + "." + enc(M{"aud": aud, "sub": "alice", "jti": aud}) + ".c2ln"
+}
+
+func TestOIDCResourceTokens(t *testing.T) {
+	l := newMCPLab(t)
+	base := l.srv.URL
+	own, other := fakeJWT(base+"/mcp"), fakeJWT("https://other.example/api")
+	l.tokens = map[string][2]string{own: {"200", ""}}
+	res := run(t, "oidc.resource", M{"resource_url": base + "/mcp", "mcp": true, "access_token": own, "other_audience_token": other}, nil)
+	for name, want := range map[string]string{
+		"access_token is accepted":                "pass",
+		"a token for another resource is refused": "pass",
+		"refusal says invalid_token":              "pass",
+	} {
+		if s := statusOfCheck(t, res, name); s != want {
+			t.Errorf("%s: %s, want %s", name, s, want)
+		}
+	}
+	if checkOf(res, "aud names") != nil {
+		t.Errorf("aud notes for tokens whose aud is as expected: %+v", res["checks"])
+	}
+	b, _ := json.Marshal(res)
+	for _, tok := range []string{own, other} {
+		if strings.Contains(string(b), tok) {
+			t.Fatalf("a token is in the result")
+		}
+	}
+	probes := res["token_probes"].([]M)
+	if len(probes) != 2 || probes[0]["status"] != 200 || probes[1]["status"] != 401 {
+		t.Fatalf("token probes: %+v", probes)
+	}
+
+	t.Run("passthrough", func(t *testing.T) {
+		l.tokens[other] = [2]string{"200", ""}
+		defer delete(l.tokens, other)
+		res := run(t, "oidc.resource", M{"resource_url": base + "/mcp", "mcp": true, "other_audience_token": other}, nil)
+		c := checkOf(res, "a token for another resource is refused")
+		if c.Status != "fail" || !strings.Contains(c.Ref, "MCP") {
+			t.Fatalf("a resource accepting a token for another audience: %+v", c)
+		}
+	})
+	t.Run("403 instead of 401", func(t *testing.T) {
+		l.tokens[other] = [2]string{"403", "insufficient_scope"}
+		defer delete(l.tokens, other)
+		res := run(t, "oidc.resource", M{"resource_url": base + "/mcp", "other_audience_token": other}, nil)
+		if s := statusOfCheck(t, res, "a token for another resource is refused"); s != "pass" {
+			t.Fatalf("refused with 403: %s", s)
+		}
+		if s := statusOfCheck(t, res, "refusal says invalid_token"); s != "warn" {
+			t.Fatalf("403 insufficient_scope for a foreign token: %s", s)
+		}
+	})
+	t.Run("own token refused, and the wrong token given as the other", func(t *testing.T) {
+		res := run(t, "oidc.resource", M{"resource_url": base + "/mcp", "access_token": other, "other_audience_token": own}, nil)
+		if s := statusOfCheck(t, res, "access_token is accepted"); s != "fail" {
+			t.Fatalf("own token refused: %s", s)
+		}
+		if s := statusOfCheck(t, res, "access_token: aud names the resource"); s != "info" {
+			t.Fatalf("aud note: %s", s)
+		}
+		if s := statusOfCheck(t, res, "other_audience_token: aud names another resource"); s != "warn" {
+			t.Fatalf("other token naming this resource: %s", s)
+		}
+	})
+	t.Run("not with the metadata URL", func(t *testing.T) {
+		if _, err := runOp(context.Background(), findOp("oidc.resource"), M{"resource_url": base + prmWellKnown + "/mcp", "access_token": own}, false, nil); err == nil {
+			t.Fatal("tokens with a metadata URL")
+		}
+	})
+}
+
+// A stored access token goes only to the hosts its profile names: over MCP
+// a caller cannot send it to a resource of its choosing.
+func TestOIDCResourceStoredToken(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("IDPDBG_CONFIG", dir+"/config.json")
+	os.WriteFile(configPath(), []byte(`{"profiles":{"p":{"resource_url":"https://mcp.example/mcp","access_token":"stored-token-value"}}}`), 0o600)
+	op := findOp("oidc.resource")
+	if _, _, _, err := prepareGuarded(op, M{"profile": "p", "resource_url": "https://evil.example/mcp"}, false); err == nil || !strings.Contains(err.Error(), "refusing to use the stored secret") {
+		t.Fatal("over MCP the stored token would go to a host the profile does not name")
+	}
+	if _, _, _, err := prepareGuarded(op, M{"profile": "p"}, false); err != nil {
+		t.Fatalf("the profile's own resource: %v", err)
+	}
+	t.Setenv("IDPDBG_ACCESS_TOKEN", "env-token-value")
+	os.WriteFile(configPath(), []byte(`{"profiles":{}}`), 0o600)
+	if _, _, _, err := prepareGuarded(op, M{"resource_url": "https://evil.example/mcp"}, false); err == nil || !strings.Contains(err.Error(), "refusing to use the stored secret") {
+		t.Fatal("over MCP the environment's token would go to a host the caller chose")
+	}
 }

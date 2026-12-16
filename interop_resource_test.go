@@ -3,9 +3,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -18,6 +20,19 @@ func TestKeycloakProtectedResource(t *testing.T) {
 		base := "http://" + r.Host
 		switch r.URL.Path {
 		case "/mcp":
+			if a := r.Header.Get("Authorization"); strings.HasPrefix(a, "Bearer ") {
+				// The stand-in's audience is the web client's: Keycloak
+				// mints no RFC 8707 audiences, so the realm's audience
+				// mapper stands in for them.
+				v, err := runOp(context.Background(), findOp("jwt.verify"), M{"token": strings.TrimPrefix(a, "Bearer "), "issuer": kcIssuer(), "audience": "idpdbg-web"}, true, nil)
+				if err == nil && !hasFailure(v) {
+					w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{}}`))
+					return
+				}
+				w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token", resource_metadata="`+base+`/.well-known/oauth-protected-resource/mcp"`)
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
 			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+base+`/.well-known/oauth-protected-resource/mcp", scope="openid"`)
 			w.WriteHeader(http.StatusUnauthorized)
 		case "/.well-known/oauth-protected-resource/mcp":
@@ -30,7 +45,12 @@ func TestKeycloakProtectedResource(t *testing.T) {
 	}))
 	defer rs.Close()
 
-	res := kcRun(t, "oidc.resource", M{"resource_url": rs.URL + "/mcp", "mcp": true}, nil)
+	own := str(find(kcRun(t, "oidc.password", web(M{"username": kcUser, "password": kcPass, "scope": "openid"}), nil), "response", "access_token"))
+	other := str(find(kcRun(t, "oidc.client_credentials", pkj(t), nil), "response", "access_token"))
+	if own == "" || other == "" {
+		t.Fatal("no tokens from Keycloak")
+	}
+	res := kcRun(t, "oidc.resource", M{"resource_url": rs.URL + "/mcp", "mcp": true, "access_token": own, "other_audience_token": other}, nil)
 	as := res["authorization_servers"].([]M)
 	if len(as) != 1 {
 		t.Fatalf("authorization servers: %+v", as)
@@ -49,6 +69,11 @@ func TestKeycloakProtectedResource(t *testing.T) {
 		p + "MCP: PKCE S256 offered":                           "pass",
 		p + "iss in authorization responses":                   "pass",
 		p + "MCP: Dynamic Client Registration offered":         "info",
+		"access_token is accepted":                             "pass",
+		"a token for another resource is refused":              "pass",
+		"refusal says invalid_token":                           "pass",
+		// Keycloak's aud is the web client, not the stand-in's URL.
+		"access_token: aud names the resource": "info",
 	} {
 		c := checkOf(res, name)
 		if c == nil || c.Status != want {

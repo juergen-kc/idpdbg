@@ -68,7 +68,10 @@ is in [development.md](development.md#interop-tests).
     with RFC 9728 metadata), `oidc resource --mcp`: its path-inserted
     RFC 8414 metadata is found first, as MCP requires, and it passes the
     issuer, PKCE and `iss` checks. It offers Dynamic Client Registration
-    but not Client ID Metadata Documents, which idpdbg warns about.
+    but not Client ID Metadata Documents, which idpdbg warns about. With
+    Keycloak's tokens, the stand-in (checking them with `jwt verify`)
+    accepts one for its audience and refuses one for another with 401
+    `invalid_token`.
 
   The SAML side covers metadata, SP-initiated login and Single Logout,
   both plain and with signed requests and encrypted assertions, and

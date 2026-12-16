@@ -27,7 +27,7 @@ Plus the parameters [every oidc operation](#every-oidc-operation) takes and the 
 
 ## oidc resource
 
-Discover a protected resource (an API or an MCP server) as a client meets it: a request without a token, the 401 and its WWW-Authenticate challenge (RFC 6750, RFC 9728 §5.1), the protected resource metadata (RFC 9728), and each authorization server it names, discovered and checked as an MCP client relies on it (issuer, PKCE, iss, client registration). With mcp, also judged against the MCP authorization specification (2026-07-28). Sends no credentials.
+Discover a protected resource (an API or an MCP server) as a client meets it: a request without a token, the 401 and its WWW-Authenticate challenge (RFC 6750, RFC 9728 §5.1), the protected resource metadata (RFC 9728), and each authorization server it names, discovered and checked as an MCP client relies on it (issuer, PKCE, iss, client registration). With mcp, also judged against the MCP authorization specification (2026-07-28). Given tokens, checks that the resource accepts its own and refuses one issued for another resource; otherwise sends no credentials.
 
 MCP tool: `oidc_resource`.
 
@@ -35,7 +35,9 @@ MCP tool: `oidc_resource`.
 |---|---|---|
 | `--resource-url` | string | The resource or MCP server URL, e.g. https://mcp.example.com/mcp, or its metadata URL (.../.well-known/oauth-protected-resource...) **Required.** |
 | `--mcp` | bool | Also judge against the MCP authorization specification (2026-07-28): authorization_servers required, PKCE metadata required, scope in the challenge, Client ID Metadata Documents, RFC 9207 iss. The request without a token is then an MCP initialize (POST). |
-| `--method` | string | Method of the request without a token; default GET, or POST (an MCP initialize) with mcp. One of `GET`, `POST`, `HEAD`. |
+| `--method` | string | Method of the requests to the resource; default GET, or POST (an MCP initialize) with mcp. One of `GET`, `POST`, `HEAD`. |
+| `--access-token` | string | A token issued for this resource: it must be accepted. Sent only in the Authorization header. Secret: falls back to `IDPDBG_ACCESS_TOKEN`, redacted in traces. CLI: `@path` reads a file, `-` reads stdin. |
+| `--other-audience-token` | string | A token from the same authorization server issued for another resource: it must be refused with 401 invalid_token (audience binding, no token passthrough). Secret: falls back to `IDPDBG_OTHER_AUDIENCE_TOKEN`, redacted in traces. CLI: `@path` reads a file, `-` reads stdin. |
 
 Plus the parameters [every oidc operation](#every-oidc-operation) takes and the [common parameters](README.md#common-parameters).
 

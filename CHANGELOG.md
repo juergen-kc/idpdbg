@@ -14,6 +14,17 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Added
+- `oidc resource` tests a resource's audience checks when given tokens:
+  `access_token`, one issued for the resource, must be accepted, and
+  `other_audience_token`, one issued for another resource, refused with
+  401 `invalid_token` (RFC 8707, RFC 9068 §4; with `--mcp`, MCP's rule that
+  a server accepts only tokens issued for it, so no token passthrough).
+  Each token's `aud` is shown, unverified, and a mismatch is noted. The
+  tokens go only in the Authorization header, are redacted from the result
+  and the trace, and, taken from a profile or the environment, only to the
+  hosts the profile names. Tested against tokens Keycloak issues.
+
 ## [0.69.0] - 2026-12-16
 
 ### Added
