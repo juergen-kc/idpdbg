@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.71.1] - 2026-12-18
+
 ### Changed
 
 Tuned against six public MCP servers and three published client documents:
@@ -1690,7 +1692,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.71.0...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.71.1...HEAD
+[0.71.1]: https://github.com/juergen-kc/idpdbg/compare/v0.71.0...v0.71.1
 [0.71.0]: https://github.com/juergen-kc/idpdbg/compare/v0.70.0...v0.71.0
 [0.70.0]: https://github.com/juergen-kc/idpdbg/compare/v0.69.0...v0.70.0
 [0.69.0]: https://github.com/juergen-kc/idpdbg/compare/v0.68.0...v0.69.0
