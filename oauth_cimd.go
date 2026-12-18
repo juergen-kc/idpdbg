@@ -74,6 +74,10 @@ func redirectMatches(registered, requested string) bool {
 	return h == q.Hostname() && r.EscapedPath() == q.EscapedPath() && r.RawQuery == q.RawQuery
 }
 
+// cimdMaxKeys bounds the keys a document's checks look at: a client has a
+// few, and each private member found becomes a secret to redact.
+const cimdMaxKeys = 100
+
 func runClientMetadata(c *Ctx) (M, error) {
 	raw := strings.TrimSpace(c.Str("client_id_url"))
 	mcp := c.Bool("mcp")
@@ -167,14 +171,20 @@ func runClientMetadata(c *Ctx) (M, error) {
 			cs.add("jwks_uri is reachable", "pass", fmt.Sprintf("%d key(s)", len(keys)), cimdRef+" §5")
 		}
 	}
+	if len(keys) > cimdMaxKeys {
+		cs.add("keys checked", "info", fmt.Sprintf("%d keys; checking the first %d", len(keys), cimdMaxKeys), "")
+		keys = keys[:cimdMaxKeys]
+	}
 	var leaked []string
 	var descs []M
+	seen := map[string]bool{}
 	for i, k := range keys {
 		pub := M{}
 		for name, v := range k {
 			if contains(privateJWKMembers, name) {
 				leaked = append(leaked, fmt.Sprintf("key %d (kid %q): %s", i, str(k["kid"]), name))
-				if sv, ok := v.(string); ok && sv != "" {
+				if sv, ok := v.(string); ok && sv != "" && !seen[sv] {
+					seen[sv] = true
 					c.Rec.addSecret(sv)
 				}
 				k[name] = "[redacted]"

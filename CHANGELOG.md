@@ -29,6 +29,29 @@ as the release notes, and refuses a tag without one.
   credential of its own could change that account's password and read back
   the one the directory generated. A generated password is now also
   withheld as a minted credential.
+- Over MCP with a stored credential in use, the result scrub now also
+  covers structured values (such as `oidc resource`'s parsed challenges
+  and `scim request`'s response headers), check names and references, JSON
+  object keys, and a stored value that an operation sends trimmed. A
+  server that echoed a stored token in one of those places got it to the
+  caller.
+- `oidc resource` sends a stored token over MCP only with GET, HEAD or the
+  MCP initialize POST, and a profile's token only to the profile's
+  `resource_url`. It was advertised as read-only although the caller could
+  send a POST with the token to any path on the profile's origin; it is
+  now listed among the operations that change data.
+- `pki crl` no longer reports `good` from a CRL shard whose
+  issuingDistributionPoint the certificate does not name (a supplied CRL
+  was never matched), or from a CRL that covers only some revocation
+  reasons, which also stopped the check before the next distribution
+  point. `pki decode --check-serial` treats a distribution-point shard as
+  incomplete.
+- Bounded work in the MCP process: XACML `map` and the other higher-order
+  functions count each call against the evaluation's step budget and
+  cancellation; `oidc client_metadata` checks at most 100 keys, and
+  redaction is now linear however many secrets are known; a paged
+  `ldap search` stops reading a page at `limit` even when the directory
+  ignores the page size.
 
 ## [0.71.1] - 2026-12-18
 

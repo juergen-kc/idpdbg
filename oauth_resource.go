@@ -189,6 +189,9 @@ func runResource(c *Ctx) (M, error) {
 		return nil, fmt.Errorf("resource_url must be an absolute http or https URL, got %q", target)
 	}
 	mcp := c.Bool("mcp")
+	if err := refuseStoredTokenRequest(c, mcp); err != nil {
+		return nil, err
+	}
 	var cs Checks
 	out := M{"resource_url": target}
 
@@ -586,8 +589,11 @@ func checkAuthServer(c *Ctx, issuer, resource string, mcp bool, cs *Checks) M {
 
 func init() {
 	register(&Op{
-		Name:    "oidc.resource",
-		Summary: "Discover a protected resource (an API or an MCP server) as a client meets it: a request without a token, the 401 and its WWW-Authenticate challenge (RFC 6750, RFC 9728 §5.1), the protected resource metadata (RFC 9728), and each authorization server it names, discovered and checked as an MCP client relies on it (issuer, PKCE, iss, client registration). With mcp, also judged against the MCP authorization specification (" + mcpVersion + "). Given tokens, checks that the resource accepts its own and refuses one issued for another resource; otherwise sends no credentials.",
+		Name: "oidc.resource",
+		// The requests may carry the caller's method and path with a
+		// token, so MCP clients should ask before running it.
+		SideEffects: true,
+		Summary:     "Discover a protected resource (an API or an MCP server) as a client meets it: a request without a token, the 401 and its WWW-Authenticate challenge (RFC 6750, RFC 9728 §5.1), the protected resource metadata (RFC 9728), and each authorization server it names, discovered and checked as an MCP client relies on it (issuer, PKCE, iss, client registration). With mcp, also judged against the MCP authorization specification (" + mcpVersion + "). Given tokens, checks that the resource accepts its own and refuses one issued for another resource; otherwise sends no credentials.",
 		Params: []Param{
 			{Name: "resource_url", Type: "string", Required: true, Desc: "The resource or MCP server URL, e.g. https://mcp.example.com/mcp, or its metadata URL (.../.well-known/oauth-protected-resource...)"},
 			{Name: "mcp", Type: "bool", Desc: "Also judge against the MCP authorization specification (" + mcpVersion + "): authorization_servers required, PKCE metadata required, scope in the challenge, Client ID Metadata Documents, RFC 9207 iss. The request without a token is then an MCP initialize (POST)"},
@@ -597,6 +603,30 @@ func init() {
 		},
 		Run: runResource,
 	})
+}
+
+// refuseStoredTokenRequest keeps a stored token to the request it was
+// stored for. Over MCP the caller picks the method and path, so with a
+// token from a profile or the environment only a safe request is sent (GET,
+// HEAD, or the fixed MCP initialize), and a profile token goes only to the
+// profile's own resource_url, not to another path on its origin.
+func refuseStoredTokenRequest(c *Ctx, mcp bool) error {
+	if c.CLI {
+		return nil
+	}
+	for _, which := range []string{"access_token", "other_audience_token"} {
+		if c.Str(which) == "" || c.fromCall(which) {
+			continue
+		}
+		// The MCP initialize's body is fixed (probeRequest), never the caller's.
+		if m := strings.ToUpper(c.Str("method")); !(m == "" || m == "GET" || m == "HEAD" || m == "POST" && mcp) {
+			return fmt.Errorf("refusing method %s with the stored %s over MCP: only GET, HEAD or an MCP initialize is sent with a stored token; pass the token in the call", m, which)
+		}
+		if c.stored[which] == "profile" && c.fromCall("resource_url") {
+			return fmt.Errorf("refusing to send the stored %s to a resource_url given in the call: set resource_url in the profile, or pass the token in the call", which)
+		}
+	}
+	return nil
 }
 
 // probeRequest is the request sent to the resource: a GET, or with mcp an

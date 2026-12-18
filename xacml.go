@@ -502,6 +502,11 @@ func (e *xeval) apply(name string, args []*etree.Element) (any, *xerr) {
 		}
 		vals[i] = v
 	}
+	switch name {
+	case "any-of", "all-of", "any-of-any", "all-of-any", "any-of-all", "all-of-all", "map":
+		// Their cross products count against the same budget, per call.
+		return higherOrder(name, vals, e.tick)
+	}
 	return callFn(name, vals)
 }
 
@@ -656,7 +661,7 @@ func callFn(name string, a []any) (any, *xerr) {
 		}
 		return boolV(!t.Before(lo) && !t.After(hi)), nil
 	case "any-of", "all-of", "any-of-any", "all-of-any", "any-of-all", "all-of-all", "map":
-		return higherOrder(name, a)
+		return higherOrder(name, a, nil)
 	}
 	t, op := splitFn(name)
 	if t == "" {
@@ -872,7 +877,10 @@ func supportedFn(n string) bool {
 	return t != "" && (typedOps[op] || (t == "string" && strings.HasPrefix(op, "from-")))
 }
 
-func higherOrder(name string, a []any) (any, *xerr) {
+// higherOrder applies a function across bags. tick, when set, counts each
+// call against the evaluation's budget, so a cross product of a few bags
+// cannot run (or allocate) past it or past cancellation.
+func higherOrder(name string, a []any, tick func() *xerr) (any, *xerr) {
 	if len(a) < 2 {
 		return nil, perr("%s takes a function and arguments", name)
 	}
@@ -881,6 +889,11 @@ func higherOrder(name string, a []any) (any, *xerr) {
 		return nil, perr("%s: the first argument must be a Function", name)
 	}
 	call := func(args ...xv) (xv, *xerr) {
+		if tick != nil {
+			if err := tick(); err != nil {
+				return xv{}, err
+			}
+		}
 		in := make([]any, len(args))
 		for i := range args {
 			in[i] = args[i]

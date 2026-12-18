@@ -50,6 +50,10 @@ type Recorder struct {
 	base    http.RoundTripper
 	public  http.RoundTripper // for public-only requests: no proxy, no reuse, pinned dial
 	secrets []string          // values never to appear in a recorded exchange
+	// replacer redacts every form of secrets in one pass; rebuilt when a
+	// secret is added.
+	replacer *strings.Replacer
+	gen      int // counts addSecret calls, so a stale replacer is not kept
 	// withholdResponses keeps response bodies and cookies out of the
 	// exchanges recorded from now on (see withholdSigned).
 	withholdResponses bool
@@ -79,7 +83,17 @@ func (r *Recorder) secretMargin() int {
 // to call while requests are in flight.
 func (r *Recorder) addSecret(vs ...string) {
 	r.mu.Lock()
-	r.secrets = append(r.secrets, vs...)
+	r.replacer = nil
+	r.gen++
+	for _, v := range vs {
+		r.secrets = append(r.secrets, v)
+		// Operations send some values trimmed (a token read from a file or
+		// an environment variable ends in a newline), so that form is a
+		// secret too.
+		if t := strings.TrimSpace(v); t != v {
+			r.secrets = append(r.secrets, t)
+		}
+	}
 	r.mu.Unlock()
 }
 
@@ -89,6 +103,7 @@ func (r *Recorder) rescrub() {
 	r.mu.Lock()
 	items := append([]*Exchange(nil), r.Items...)
 	r.mu.Unlock()
+	r.scrub("") // build the replacer once for all of them
 	for _, ex := range items {
 		ex.URL, ex.RequestBody, ex.ResponseBody, ex.Error = r.scrub(ex.URL), r.scrub(ex.RequestBody), r.scrub(ex.ResponseBody), r.scrub(ex.Error)
 		for k, v := range ex.RequestHeaders {
@@ -102,11 +117,30 @@ func (r *Recorder) rescrub() {
 
 // scrub removes every known secret value, as sent raw, URL-encoded or
 // JSON-escaped, and XML passwords, from s.
+// The work is linear in s however many secrets there are.
 func (r *Recorder) scrub(s string) string {
-	for _, v := range r.secretForms() {
-		s = strings.ReplaceAll(s, v, "<redacted>")
+	r.mu.Lock()
+	rep, gen := r.replacer, r.gen
+	r.mu.Unlock()
+	if rep == nil {
+		forms := r.secretForms()
+		// Longest first, so a secret that contains another is redacted whole.
+		sort.SliceStable(forms, func(i, j int) bool { return len(forms[i]) > len(forms[j]) })
+		pairs := make([]string, 0, 2*len(forms))
+		for _, f := range forms {
+			pairs = append(pairs, f, "<redacted>")
+		}
+		rep = strings.NewReplacer(pairs...)
+		r.mu.Lock()
+		if r.gen == gen {
+			r.replacer = rep
+		}
+		r.mu.Unlock()
 	}
-	return xmlPassword.ReplaceAllString(s, "${1}<redacted>${2}")
+	if s == "" {
+		return s
+	}
+	return xmlPassword.ReplaceAllString(rep.Replace(s), "${1}<redacted>${2}")
 }
 
 // secretForms lists every known secret as sent raw, URL-encoded and

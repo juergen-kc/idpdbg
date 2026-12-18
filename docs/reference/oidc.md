@@ -29,7 +29,7 @@ Plus the parameters [every oidc operation](#every-oidc-operation) takes and the 
 
 Discover a protected resource (an API or an MCP server) as a client meets it: a request without a token, the 401 and its WWW-Authenticate challenge (RFC 6750, RFC 9728 §5.1), the protected resource metadata (RFC 9728), and each authorization server it names, discovered and checked as an MCP client relies on it (issuer, PKCE, iss, client registration). With mcp, also judged against the MCP authorization specification (2026-07-28). Given tokens, checks that the resource accepts its own and refuses one issued for another resource; otherwise sends no credentials.
 
-MCP tool: `oidc_resource`.
+MCP tool: `oidc_resource`. Has side effects (not read-only).
 
 | Parameter | Type | Description |
 |---|---|---|

@@ -280,7 +280,7 @@ func init() {
 				t := time.Now()
 				var res *ldap.SearchResult
 				if ps := c.Int("page_size"); ps > 0 {
-					req.SizeLimit = 0 // the limit is applied below; paging needs an unlimited request
+					req.SizeLimit = 0 // ldapPagedSearch bounds each page by what is left of limit
 					res, err = ldapPagedSearch(c, s.conn, req, uint32(ps), limit)
 					s.step(fmt.Sprintf("paged search (%d per page) %s %s", ps, c.Str("base_dn"), c.Str("filter")), t, err)
 				} else {
@@ -387,10 +387,18 @@ func ldapPagedSearch(c *Ctx, conn *ldap.Conn, req *ldap.SearchRequest, size uint
 		if c.Context != nil && c.Err() != nil {
 			return res, c.Err()
 		}
+		// Bound each page by what is left of limit, read client-side too,
+		// so a server that ignores page_size cannot send an unbounded page.
+		if limit > 0 {
+			req.SizeLimit, req.EnforceSizeLimit = limit-len(res.Entries), true
+		}
 		r, err := conn.Search(req)
 		if r != nil {
 			res.Entries = append(res.Entries, r.Entries...)
 			res.Referrals = append(res.Referrals, r.Referrals...)
+		}
+		if errors.Is(err, ldap.ErrSizeLimitExceeded) {
+			return res, ldap.NewError(ldap.LDAPResultSizeLimitExceeded, errors.New("limit reached"))
 		}
 		if err != nil {
 			return res, err
@@ -403,6 +411,7 @@ func ldapPagedSearch(c *Ctx, conn *ldap.Conn, req *ldap.SearchRequest, size uint
 		if limit > 0 && len(res.Entries) >= limit {
 			// Abandon the paged search: a page size of 0 with the cookie.
 			ctl.PagingSize = 0
+			req.SizeLimit, req.EnforceSizeLimit = 1, true // it should return none
 			conn.Search(req)
 			break
 		}

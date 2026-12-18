@@ -124,6 +124,7 @@ func crlEntriesFor(l *x509.RevocationList, cert *x509.Certificate) (match []x509
 // of a partitioned CRL, or one for only CA or only end-entity certificates).
 type issuingDistPoint struct {
 	URIs                       []string
+	HasDP                      bool // names a distribution point: the CRL is one shard
 	OnlyUser, OnlyCA, OnlyAttr bool
 	SomeReasons, Indirect      bool
 }
@@ -146,6 +147,7 @@ func parseIDP(der []byte) (*issuingDistPoint, error) {
 		isTrue := len(f.Bytes) == 1 && f.Bytes[0] != 0
 		switch f.Tag {
 		case 0: // distributionPoint: [0] EXPLICIT DistributionPointName
+			idp.HasDP = true
 			var name asn1.RawValue
 			if _, err := asn1.Unmarshal(f.Bytes, &name); err != nil {
 				return nil, err
@@ -299,18 +301,42 @@ func checkCRL(cs *Checks, prefix string, l *x509.RevocationList, cert, issuer *x
 			}
 			out["distribution_point"] = idp.URIs
 			isCA := cert.BasicConstraintsValid && cert.IsCA
-			switch {
-			case idp.OnlyCA && !isCA, idp.OnlyUser && isCA, idp.OnlyAttr:
+			if idp.OnlyCA && !isCA || idp.OnlyUser && isCA || idp.OnlyAttr {
 				cs.add(prefix+"CRL scope covers this certificate", "fail", "the CRL's issuingDistributionPoint limits it to other kinds of certificate", "RFC 5280 §6.3.3(b)(2)")
 				scopeOK = false
-			case idp.Indirect:
-				cs.add(prefix+"indirect CRL", "info", "it lists certificates of several CAs: entries are matched by the issuer they name (certificateIssuer)", "RFC 5280 §5.2.5, §5.3.3")
-			case idp.SomeReasons:
-				cs.add(prefix+"CRL scope covers this certificate", "warn", "covers only some revocation reasons (onlySomeReasons); other reasons are on another CRL", "RFC 5280 §5.2.5")
 			}
-			if fetchedFrom != "" && len(idp.URIs) > 0 && !contains(idp.URIs, fetchedFrom) {
-				cs.add(prefix+"CRL distribution point matches", "fail", fmt.Sprintf("fetched from %s, but the CRL says it is %s", fetchedFrom, strings.Join(idp.URIs, ", ")), "RFC 5280 §6.3.3(b)(2)(i)")
+			if idp.Indirect {
+				cs.add(prefix+"indirect CRL", "info", "it lists certificates of several CAs: entries are matched by the issuer they name (certificateIssuer)", "RFC 5280 §5.2.5, §5.3.3")
+			}
+			// A CRL for only some reasons can show a revocation, but not
+			// that the certificate is unrevoked: the other reasons are on
+			// another CRL.
+			if idp.SomeReasons {
+				cs.add(prefix+"CRL scope covers this certificate", "warn", "covers only some revocation reasons (onlySomeReasons): it can show a revocation, not that the certificate is unrevoked", "RFC 5280 §6.3.3(d)")
 				scopeOK = false
+			}
+			// A shard of a partitioned CRL vouches only for certificates
+			// that name its distribution point: the one it was fetched
+			// from, or for a supplied CRL one of the certificate's own.
+			if idp.HasDP {
+				match := false
+				if fetchedFrom != "" {
+					match = contains(idp.URIs, fetchedFrom)
+				} else {
+					for _, u := range cert.CRLDistributionPoints {
+						match = match || contains(idp.URIs, u)
+					}
+				}
+				if !match {
+					detail := "the CRL is the shard " + strings.Join(idp.URIs, ", ") + ", which the certificate does not name"
+					if len(idp.URIs) == 0 {
+						detail = "the CRL names its distribution point relative to its issuer, which cannot be matched with the certificate's"
+					} else if fetchedFrom != "" {
+						detail = fmt.Sprintf("fetched from %s, but the CRL says it is %s", fetchedFrom, strings.Join(idp.URIs, ", "))
+					}
+					cs.add(prefix+"CRL distribution point matches", "fail", detail, "RFC 5280 §6.3.3(b)(2)(i)")
+					scopeOK = false
+				}
 			}
 		}
 	}
@@ -501,6 +527,8 @@ func crlIncomplete(l *x509.RevocationList) string {
 				return "its issuingDistributionPoint limits it to some kinds of certificate"
 			case idp.SomeReasons:
 				return "it covers only some revocation reasons (onlySomeReasons)"
+			case idp.HasDP:
+				return "it is one shard of a partitioned CRL (issuingDistributionPoint " + strings.Join(idp.URIs, ", ") + "); pass the certificate to pki.crl"
 			case idp.Indirect:
 				return "it is an indirect CRL, whose entries are matched by the issuer they name"
 			}

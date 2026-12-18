@@ -928,15 +928,20 @@ func collectMinted(v any, minted *[]string) {
 	}
 }
 
-// scrubValues returns a copy of v with every string passed through scrub.
+// scrubValues returns a copy of v with every string passed through scrub,
+// object keys included. A value of any other type (a struct, a typed map or
+// slice) is scrubbed in its JSON form, which is what the caller receives, so
+// no Go type can carry a secret past it.
 func scrubValues(v any, scrub func(string) string) any {
 	switch t := v.(type) {
+	case nil, bool, int, int64, float64, json.Number:
+		return v
 	case string:
 		return scrub(t)
 	case map[string]any:
 		cp := make(map[string]any, len(t))
 		for k, x := range t {
-			cp[k] = scrubValues(x, scrub)
+			cp[scrub(k)] = scrubValues(x, scrub)
 		}
 		return cp
 	case []map[string]any:
@@ -960,12 +965,12 @@ func scrubValues(v any, scrub func(string) string) any {
 	case Checks:
 		cp := make(Checks, len(t))
 		for i, x := range t {
-			x.Detail = scrub(x.Detail)
+			x.Name, x.Detail, x.Ref = scrub(x.Name), scrub(x.Detail), scrub(x.Ref)
 			cp[i] = x
 		}
 		return cp
 	}
-	return v
+	return scrubValues(traceValue(v), scrub)
 }
 
 // traceValue turns recorded exchanges into plain JSON values.

@@ -133,6 +133,7 @@ They change state at the remote system (or, for the `card` writes, on the card) 
 
 They destroy nothing, but are not read-only either: they end a session, use up a single-use code or artifact, rotate a token or push events. Over MCP they are not advertised as read-only.
 
+- [`oidc resource`](oidc.md#oidc-resource) (`oidc_resource`)
 - [`oidc exchange_code`](oidc.md#oidc-exchange_code) (`oidc_exchange_code`)
 - [`oidc refresh`](oidc.md#oidc-refresh) (`oidc_refresh`)
 - [`oidc device_poll`](oidc.md#oidc-device_poll) (`oidc_device_poll`)
