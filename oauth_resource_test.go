@@ -67,6 +67,11 @@ type mcpLab struct {
 	// tokens: what /mcp answers a bearer token with (status and the error
 	// in its challenge); a token not listed is refused with 401.
 	tokens map[string][2]string
+	// refuseVersion: an initialize with this protocol version is refused as
+	// a malformed request, the way some servers treat a version they do not
+	// know; versions records what each request asked for.
+	refuseVersion string
+	versions      []string
 }
 
 func newMCPLab(t *testing.T) *mcpLab {
@@ -94,6 +99,19 @@ func newMCPLab(t *testing.T) *mcpLab {
 		case "/mcp":
 			b, _ := io.ReadAll(r.Body)
 			l.sawProbe = r.Method + " " + r.Header.Get("Accept") + " " + string(b)
+			var rpc struct {
+				Params struct {
+					ProtocolVersion string `json:"protocolVersion"`
+				} `json:"params"`
+			}
+			json.Unmarshal(b, &rpc)
+			l.versions = append(l.versions, rpc.Params.ProtocolVersion)
+			if l.refuseVersion != "" && rpc.Params.ProtocolVersion == l.refuseVersion {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(422)
+				w.Write([]byte(`{"jsonrpc":"2.0","error":{"code":-32600,"message":"The request body does not conform to the MCP schema."}}`))
+				return
+			}
 			if a := r.Header.Get("Authorization"); a != "" {
 				if r.URL.RawQuery != "" {
 					t.Errorf("token request with a query: %s", r.URL.RawQuery)
@@ -407,5 +425,58 @@ func TestOIDCResourceStoredToken(t *testing.T) {
 	os.WriteFile(configPath(), []byte(`{"profiles":{}}`), 0o600)
 	if _, _, _, err := prepareGuarded(op, M{"resource_url": "https://evil.example/mcp"}, false); err == nil || !strings.Contains(err.Error(), "refusing to use the stored secret") {
 		t.Fatal("over MCP the environment's token would go to a host the caller chose")
+	}
+}
+
+// Seen at a public MCP server: an initialize with the newest protocol version is refused
+// as malformed, before any authorization. idpdbg says so, falls back to the
+// version before, and runs the authorization checks with that.
+func TestOIDCResourceVersionFallback(t *testing.T) {
+	l := newMCPLab(t)
+	l.refuseVersion = mcpVersion
+	l.tokens = map[string][2]string{"own": {"200", ""}}
+	res := run(t, "oidc.resource", M{"resource_url": l.srv.URL + "/mcp", "mcp": true, "access_token": "own"}, nil)
+	if c := checkOf(res, "MCP: initialize with protocol version "+mcpVersion); c == nil || c.Status != "warn" || !strings.Contains(c.Detail, "HTTP 422") {
+		t.Fatalf("version refusal: %+v", c)
+	}
+	for _, name := range []string{"a request without a token is refused with 401", "protected resource metadata found", "access_token is accepted"} {
+		if s := statusOfCheck(t, res, name); s != "pass" {
+			t.Errorf("%s: %s", name, s)
+		}
+	}
+	if want := []string{mcpVersion, mcpPrevVersion, mcpPrevVersion}; strings.Join(l.versions, ",") != strings.Join(want, ",") {
+		t.Fatalf("versions asked for: %v, want %v", l.versions, want)
+	}
+	// A server that refuses every version is not blamed for negotiation.
+	l.refuseVersion, l.versions = "", nil
+	res = run(t, "oidc.resource", M{"resource_url": l.srv.URL + "/mcp", "mcp": true}, nil)
+	if checkOf(res, "MCP: initialize with protocol version") != nil {
+		t.Fatal("warned about version negotiation without a refusal")
+	}
+}
+
+// Seen at a public MCP server: no protected resource metadata, but authorization
+// server metadata at the MCP server's origin, the 2025-03-26 rule.
+func TestOIDCResourceLegacyDiscovery(t *testing.T) {
+	l := newMCPLab(t)
+	l.challenge = func(string) string { return `Bearer realm="OAuth", error="invalid_token"` }
+	l.prmPath = "/nowhere"
+	l.asPath = "/.well-known/oauth-authorization-server"
+	inner := l.as
+	l.as = func(base string) M { m := inner(base); m["issuer"] = base; return m }
+	res := run(t, "oidc.resource", M{"resource_url": l.srv.URL + "/mcp", "mcp": true}, nil)
+	if s := statusOfCheck(t, res, "protected resource metadata found"); s != "fail" {
+		t.Fatalf("no metadata: %s", s)
+	}
+	if s := statusOfCheck(t, res, "MCP: authorization server metadata at the server's own origin"); s != "warn" {
+		t.Fatalf("legacy metadata: %s", s)
+	}
+	if s := statusOfCheck(t, res, "authorization server "+l.srv.URL+": MCP: PKCE S256 offered"); s != "pass" {
+		t.Fatalf("the legacy authorization server was not checked: %s", s)
+	}
+	// Without mcp, the old MCP rule is not looked for.
+	res = run(t, "oidc.resource", M{"resource_url": l.srv.URL + "/mcp"}, nil)
+	if checkOf(res, "MCP: authorization server metadata at the server's own origin") != nil {
+		t.Fatal("looked for MCP's old rule without mcp")
 	}
 }

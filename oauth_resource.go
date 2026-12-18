@@ -15,12 +15,15 @@ import (
 // discovered the way the MCP authorization specification requires.
 
 const (
-	mcpVersion   = "2026-07-28"
-	mcpAuthRef   = "MCP " + mcpVersion + " Authorization"
-	mcpDiscRef   = "MCP " + mcpVersion + " Authorization Server Discovery"
-	mcpRegRef    = "MCP " + mcpVersion + " Client Registration"
-	mcpSecRef    = "MCP " + mcpVersion + " Authorization Security Considerations"
-	prmWellKnown = "/.well-known/oauth-protected-resource"
+	mcpVersion = "2026-07-28"
+	mcpAuthRef = "MCP " + mcpVersion + " Authorization"
+	mcpDiscRef = "MCP " + mcpVersion + " Authorization Server Discovery"
+	mcpRegRef  = "MCP " + mcpVersion + " Client Registration"
+	mcpSecRef  = "MCP " + mcpVersion + " Authorization Security Considerations"
+	mcpLifeRef = "MCP " + mcpVersion + " Lifecycle (Version Negotiation)"
+	// mcpPrevVersion is tried when a server refuses mcpVersion outright.
+	mcpPrevVersion = "2025-11-25"
+	prmWellKnown   = "/.well-known/oauth-protected-resource"
 	// maxAuthServers bounds how many authorization servers one resource can
 	// make idpdbg discover.
 	maxAuthServers = 5
@@ -239,6 +242,9 @@ func runResource(c *Ctx) (M, error) {
 	}
 	if prm == nil {
 		cs.add("protected resource metadata found", "fail", fmt.Sprintf("tried %d URL(s); none answered 200 with a JSON object", len(tried)), ref)
+		if mcp {
+			legacyAuthServer(c, u, target, &cs, out)
+		}
 		probeTokens(c, target, "", mcp, &cs, out)
 		out["checks"] = cs
 		return out, nil
@@ -353,7 +359,7 @@ func decodeJWTPart(tok string, i int) (M, error) {
 // checks the answer. It returns the resource_metadata URL from the
 // challenge, if there is one.
 func probeResource(c *Ctx, target string, mcp bool, cs *Checks, out M) string {
-	method, hdr, body := probeRequest(c, mcp)
+	method, hdr, body := probeRequest(c, mcp, mcpVersion)
 	res, err := c.do(method, target, hdr, body)
 	probe := M{"method": method}
 	out["probe"] = probe
@@ -361,6 +367,20 @@ func probeResource(c *Ctx, target string, mcp bool, cs *Checks, out M) string {
 		probe["error"] = err.Error()
 		cs.add("resource answers", "fail", err.Error(), "")
 		return ""
+	}
+	if body != nil && (res.Status == 400 || res.Status == 422) && jsonRPCError(res) != "" {
+		// Refused before authorization, as if the request were malformed:
+		// often a server that does not know this protocol version. Try the
+		// one before, so the authorization checks still run.
+		first := fmt.Sprintf("HTTP %d (%s)", res.Status, jsonRPCError(res))
+		_, hdr2, body2 := probeRequest(c, mcp, mcpPrevVersion)
+		if res2, err2 := c.do(method, target, hdr2, body2); err2 == nil && res2.Status != res.Status {
+			cs.add("MCP: initialize with protocol version "+mcpVersion, "warn",
+				fmt.Sprintf("%s, while %s got HTTP %d: a server answers initialize with a version it supports, not an error", first, mcpPrevVersion, res2.Status), mcpLifeRef)
+			probe["protocol_version"] = mcpPrevVersion
+			probe["refused_version"] = M{"version": mcpVersion, "status": res.Status}
+			res = res2
+		}
 	}
 	probe["status"] = res.Status
 	www := res.Header.Values("WWW-Authenticate")
@@ -434,6 +454,28 @@ func probeResource(c *Ctx, target string, mcp bool, cs *Checks, out M) string {
 
 // checkAuthServer discovers one authorization server's metadata the way MCP
 // clients must and checks what an MCP client relies on.
+// legacyAuthServer looks for what MCP 2025-03-26 had clients use before
+// protected resource metadata: authorization server metadata at the MCP
+// server's own origin. Clients that follow the current specification do not
+// look there, but finding it says what the server expects, and the
+// authorization server can still be checked.
+func legacyAuthServer(c *Ctx, u *url.URL, target string, cs *Checks, out M) {
+	origin := u.Scheme + "://" + u.Host
+	mu := origin + "/.well-known/oauth-authorization-server"
+	res, err := c.do("GET", mu, map[string]string{"Accept": "application/json"}, nil)
+	if err != nil || res.Status != 200 || res.obj() == nil {
+		return
+	}
+	cs.add("MCP: authorization server metadata at the server's own origin", "warn",
+		mu+": the 2025-03-26 discovery rule. Since 2025-06-18 clients find the authorization server through protected resource metadata, so current clients will not find this one", mcpDiscRef)
+	iss := str(res.obj()["issuer"])
+	if iss == "" {
+		iss = origin
+	}
+	out["legacy_authorization_server_metadata_url"] = mu
+	out["authorization_servers"] = []M{checkAuthServer(c, iss, target, true, cs)}
+}
+
 func checkAuthServer(c *Ctx, issuer, resource string, mcp bool, cs *Checks) M {
 	p := "authorization server " + issuer + ": "
 	r := M{"issuer": issuer}
@@ -559,7 +601,7 @@ func init() {
 
 // probeRequest is the request sent to the resource: a GET, or with mcp an
 // MCP initialize, unless method says otherwise. Headers are fresh each call.
-func probeRequest(c *Ctx, mcp bool) (string, map[string]string, []byte) {
+func probeRequest(c *Ctx, mcp bool, ver string) (string, map[string]string, []byte) {
 	method := strings.ToUpper(c.Str("method"))
 	if method == "" {
 		method = "GET"
@@ -573,13 +615,22 @@ func probeRequest(c *Ctx, mcp bool) (string, map[string]string, []byte) {
 		hdr = map[string]string{
 			"Accept":               "application/json, text/event-stream",
 			"Content-Type":         "application/json",
-			"MCP-Protocol-Version": mcpVersion,
+			"MCP-Protocol-Version": ver,
 		}
 		body, _ = json.Marshal(M{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": M{
-			"protocolVersion": mcpVersion, "capabilities": M{},
+			"protocolVersion": ver, "capabilities": M{},
 			"clientInfo": M{"name": "idpdbg", "version": version}}})
 	}
 	return method, hdr, body
+}
+
+// jsonRPCError is a JSON-RPC error's code and message in a response, or "".
+func jsonRPCError(res *httpResult) string {
+	e, _ := res.obj()["error"].(map[string]any)
+	if e == nil {
+		return ""
+	}
+	return strings.TrimSpace(fmt.Sprintf("%v %s", e["code"], str(e["message"])))
 }
 
 // tokenAudience is a JWT access token's aud, unverified, for the report;
@@ -629,7 +680,11 @@ func probeTokens(c *Ctx, target, resource string, mcp bool, cs *Checks, out M) {
 		if tok == "" {
 			continue
 		}
-		method, hdr, body := probeRequest(c, mcp)
+		ver := mcpVersion
+		if p, _ := out["probe"].(M); p != nil && p["protocol_version"] != nil {
+			ver = str(p["protocol_version"])
+		}
+		method, hdr, body := probeRequest(c, mcp, ver)
 		hdr["Authorization"] = "Bearer " + tok
 		p := M{"token": which, "method": method}
 		probes = append(probes, p)

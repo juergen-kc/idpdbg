@@ -200,7 +200,11 @@ func runClientMetadata(c *Ctx) (M, error) {
 	case hasSupported:
 		cs.add("token_endpoint_auth_methods_supported", "pass", strings.Join(supported, ", "), cimdRef+" §5")
 	case single != "":
-		cs.add("token_endpoint_auth_methods_supported", "warn", "only token_endpoint_auth_method="+single+", which is NOT RECOMMENDED: it ties the client to one method at every server", cimdRef+" §5")
+		detail := "only token_endpoint_auth_method=" + single + ", which is NOT RECOMMENDED: it ties the client to one method at every server"
+		if single == "none" {
+			detail += `; a public client lists it as "token_endpoint_auth_methods_supported": ["none"]`
+		}
+		cs.add("token_endpoint_auth_methods_supported", "warn", detail, cimdRef+" §5")
 	default:
 		cs.add("token_endpoint_auth_methods_supported", "warn", "neither it nor token_endpoint_auth_method: authorization servers assume none, a public client", cimdRef+" §5")
 	}

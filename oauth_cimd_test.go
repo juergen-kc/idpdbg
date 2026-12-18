@@ -183,7 +183,7 @@ func TestClientMetadataFindings(t *testing.T) {
 			m["token_endpoint_auth_method"] = "none"
 		})
 		res := run(t, "oidc.client_metadata", M{"client_id_url": url(h)}, nil)
-		if c := checkOf(res, "token_endpoint_auth_methods_supported"); c.Status != "warn" || !strings.Contains(c.Detail, "NOT RECOMMENDED") {
+		if c := checkOf(res, "token_endpoint_auth_methods_supported"); c.Status != "warn" || !strings.Contains(c.Detail, "NOT RECOMMENDED") || !strings.Contains(c.Detail, `["none"]`) {
 			t.Fatalf("singular only: %+v", c)
 		}
 		edit(h, func(m M) { delete(m, "token_endpoint_auth_method") })

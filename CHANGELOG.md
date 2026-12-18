@@ -14,6 +14,23 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Changed
+
+Tuned against six public MCP servers and three published client documents:
+
+- `oidc resource --mcp`: when a server refuses `initialize` with protocol
+  version 2026-07-28 as a malformed request (HTTP 400 or 422 with a
+  JSON-RPC error) but accepts 2025-11-25, idpdbg warns that it should have
+  answered with a version it supports, and runs the authorization checks
+  and token probes with 2025-11-25. Before, such a server only showed up
+  as one that doesn't answer 401.
+- `oidc resource --mcp`: when there is no protected resource metadata,
+  idpdbg looks for authorization server metadata at the MCP server's own
+  origin, the 2025-03-26 rule. If it's there, idpdbg warns that current
+  clients won't find it and checks that authorization server.
+- `oidc client_metadata`: a document with only
+  `"token_endpoint_auth_method": "none"` is told the plural form to use.
+
 ## [0.71.0] - 2026-12-16
 
 ### Added
