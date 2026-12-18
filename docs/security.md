@@ -51,7 +51,8 @@ explicitly is always used as given.
 
 - What a stored credential produces does not reach the caller either. Tokens
   minted with a stored secret (OAuth and GNAP tokens, a client secret issued
-  at dynamic registration, and security tokens shown as XML) are withheld
+  at dynamic registration, security tokens shown as XML, and a password a
+  directory generated) are withheld
   from the result, the trace shows no response bodies, a Kerberos Negotiate
   header and a SPIRE join token are not returned, `vci.issue`
   returns neither the credential issued for a stored `tx_code` nor its
@@ -63,6 +64,8 @@ explicitly is always used as given.
   `ldap.passwd`) with the operator's authority could hand the caller a
   password, a key mapped to an account or a group membership, so it needs
   `ldap_password` passed in the call; from the CLI a stored one is used.
+  The same holds for `ldap.passwd`'s `old_password` and `new_password`: a
+  stored old password is itself the authority for a password change.
 - Changing a security key or smart card cannot be undone, so the secrets
   that authorize it must be in the call: `fido_credential_delete` needs the
   PIN and `confirm`, and `card_piv_generate` and `card_piv_import` need the

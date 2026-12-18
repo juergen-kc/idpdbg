@@ -417,18 +417,20 @@ func ldapPagedSearch(c *Ctx, conn *ldap.Conn, req *ldap.SearchRequest, size uint
 	return res, nil
 }
 
-// ldapStoredBind reports whether an MCP call binds with an ldap_password
-// from a profile or the environment rather than from the call.
-func ldapStoredBind(c *Ctx) bool {
-	return !c.CLI && c.Str("ldap_password") != "" && !c.fromCall("ldap_password")
-}
-
 // refuseStoredBindWrite stops an MCP caller from changing the directory
-// with the operator's stored ldap_password: like a security key's PIN, the
-// authority to write must come in the call. Reads may use the stored bind.
+// with a password the operator stored (profile or environment): like a
+// security key's PIN, the authority to write must come in the call. That
+// covers the bind password and ldap.passwd's old_password, which is itself
+// the authority for a password change, and new_password. Reads may use the
+// stored bind.
 func refuseStoredBindWrite(c *Ctx) error {
-	if ldapStoredBind(c) {
-		return errors.New("refusing to change the directory with the stored ldap_password over MCP: pass ldap_password in the call, or use the CLI")
+	if c.CLI {
+		return nil
+	}
+	for _, n := range []string{"ldap_password", "old_password", "new_password"} {
+		if c.Str(n) != "" && !c.fromCall(n) {
+			return fmt.Errorf("refusing to change the directory with the stored %s over MCP: pass it in the call, or use the CLI", n)
+		}
 	}
 	return nil
 }

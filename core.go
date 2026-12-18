@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -477,6 +478,29 @@ var notDestinations = map[string]bool{
 var credentialParams = map[string]bool{"client_key": true, "mtls_key": true, "dpop_key": true, "sp_key": true, "keytab": true, "armor_keytab": true, "pkinit_key": true, "holder_key": true, "svid_key": true, "tls_key": true, "eap_key": true,
 	"headers": true} // SCIM request headers, e.g. Authorization: Basic ...
 
+// storedSecretNames holds every name that some operation takes as a secret
+// from a profile or the environment (Secret and not Explicit). A profile
+// value under one of these names is a stored credential in every operation,
+// including one that declares the name as a plain parameter: a profile kept
+// for oidc.resource's access_token must not become oidc.userinfo's
+// unguarded access_token.
+var storedSecretNames = sync.OnceValue(func() map[string]bool {
+	names := map[string]bool{}
+	for _, op := range registry {
+		for _, p := range op.allParams() {
+			if p.Secret && !p.Explicit {
+				names[p.Name] = true
+			}
+		}
+	}
+	return names
+})
+
+// isCredential reports whether a value of parameter p is a credential.
+func isCredential(p Param) bool {
+	return p.Secret || credentialParams[p.Name] || storedSecretNames()[p.Name]
+}
+
 // guardStoredSecrets stops a stored secret (profile or environment) from being
 // sent anywhere the caller picked. A profile's secrets only go to the exact
 // origins (scheme, host and port) named in that profile or in
@@ -487,7 +511,7 @@ var credentialParams = map[string]bool{"client_key": true, "mtls_key": true, "dp
 func guardStoredSecrets(op *Op, args, raw, prof M, stored map[string]string, cli bool) (*secretGuard, error) {
 	secret, fromProfile := "", false
 	for _, p := range op.allParams() {
-		if (p.Secret || credentialParams[p.Name]) && stored[p.Name] != "" {
+		if isCredential(p) && stored[p.Name] != "" {
 			secret = p.Name
 			fromProfile = fromProfile || stored[p.Name] == "profile"
 		}
@@ -779,7 +803,7 @@ func runOp(ctx context.Context, op *Op, raw M, cli bool, log func(string, ...any
 	c.Rec = newRecorder(c.TLS)
 	c.Rec.serverNamed = serverNamedPolicy(c)
 	for _, p := range op.allParams() {
-		if s, ok := args[p.Name].(string); ok && (p.Secret || p.Explicit) {
+		if s, ok := args[p.Name].(string); ok && (isCredential(p) || p.Explicit) {
 			c.Rec.addSecret(s)
 		}
 		// Header values from a profile may be credentials under any name.
@@ -870,10 +894,12 @@ func withheldTrace(items []*Exchange) []Exchange {
 
 // mintedKeys name result fields that hold credentials an operation obtained:
 // OAuth and GNAP tokens (GNAP nests them as {"value": ...}), a client secret
-// issued at registration, and security tokens shown as XML.
+// issued at registration, security tokens shown as XML, and a password a
+// directory generated.
 var mintedKeys = map[string]bool{"access_token": true, "refresh_token": true, "id_token": true,
 	"registration_access_token": true, "issued_token": true, "device_code": true, "client_secret": true,
-	"decrypted_token_xml": true, "decrypted_assertion_xml": true, "wresult_xml": true}
+	"decrypted_token_xml": true, "decrypted_assertion_xml": true, "wresult_xml": true,
+	"generated_password": true}
 
 // collectMinted gathers the values of minted-credential fields in v.
 func collectMinted(v any, minted *[]string) {

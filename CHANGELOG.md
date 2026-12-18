@@ -14,6 +14,22 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Security
+
+- A name that any operation keeps as a stored secret is now a stored
+  credential in every operation. A profile's `access_token` (kept for
+  `oidc resource`) was sent by `oidc userinfo`, which takes `access_token`
+  as a plain parameter, to whatever `userinfo_endpoint` the caller named,
+  over MCP and from the CLI. It now goes only to the profile's origins or
+  `IDPDBG_ALLOWED_HOSTS`, and is removed from what the server echoes.
+- Over MCP, `ldap passwd` refuses a stored `old_password` or
+  `new_password` (profile or `IDPDBG_OLD_PASSWORD` / `IDPDBG_NEW_PASSWORD`)
+  as it already refused a stored `ldap_password`. A stored old password is
+  itself the authority for a password change, so a caller with no
+  credential of its own could change that account's password and read back
+  the one the directory generated. A generated password is now also
+  withheld as a minted credential.
+
 ## [0.71.1] - 2026-12-18
 
 ### Changed
