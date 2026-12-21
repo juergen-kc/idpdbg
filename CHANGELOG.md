@@ -21,6 +21,11 @@ as the release notes, and refuses a tag without one.
   a valid digest. The extra lines reached the step outputs and the `sed` that
   rewrites `scripts/keycloak-pq.sh`, which the job then runs. The check now
   matches the whole value.
+- Over MCP, `krb.pkinit` with `pkinit_piv_slot` used the card's key without
+  a PIN when the card still reported the PIN verified, for example from
+  another session that left it so. It now presents the PIV PIN, from the
+  call or the profile, in its own session first, as the slot-changing
+  operations already did. The CLI is unchanged.
 
 ## [0.72.0] - 2026-12-18
 

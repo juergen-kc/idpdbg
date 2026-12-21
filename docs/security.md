@@ -78,6 +78,10 @@ explicitly is always used as given.
   PIV PIN, the management key (unless it is PIN-protected on the card) and,
   to replace a key, `overwrite`. The PIV PIN is presented even when the
   card still reports it verified from an earlier session.
+- Using a smart card's key over MCP (`krb_pkinit` with `pkinit_piv_slot`)
+  presents the PIV PIN in that session, from the call or the profile. A
+  card that still reports the PIN verified from someone else's session
+  does not sign or decrypt without it.
 - One security-key session runs at a time, so concurrent calls cannot
   get past the PIN retry floor together. Over MCP, `webauthn_login` with
   `tamper=no_user_present` is refused with a real security key (it would

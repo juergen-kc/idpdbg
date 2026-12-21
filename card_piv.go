@@ -526,6 +526,26 @@ func unlockPINToChange(c *Ctx, card *pivCard) error {
 	return card.presentPIN(pin)
 }
 
+// unlockPINToUse is unlockPIN for using a slot's private key. Over MCP the
+// PIN, from the call or the profile, is presented in this session: a
+// PIN-verified state the card kept from someone else's session does not let
+// a caller sign or decrypt with the key.
+func unlockPINToUse(c *Ctx, card *pivCard) error {
+	if c.CLI {
+		return unlockPIN(c, card)
+	}
+	if card.pinPresented {
+		if _, verified, err := card.pinRetries(); err != nil || verified {
+			return err
+		}
+	}
+	pin := c.Str("piv_pin")
+	if pin == "" {
+		return errors.New("pass piv_pin (or set IDPDBG_PIV_PIN): over MCP a card key is used only after the PIN is presented in this session, even when the card is already PIN-verified")
+	}
+	return card.presentPIN(pin)
+}
+
 // presentPIN verifies the PIN even when the card already reports it
 // verified: it first resets the PIN's security status (VERIFY with P1 FF,
 // SP 800-73-4 Part 2 §3.2.1), so the retry count can be checked.
@@ -666,7 +686,7 @@ func pivSignerFor(c *Ctx, slotName string) (*pivSigner, *x509.Certificate, error
 		err = fmt.Errorf("slot %s has no certificate", slotName)
 	}
 	if err == nil {
-		err = unlockPIN(c, card)
+		err = unlockPINToUse(c, card)
 	}
 	if err != nil {
 		card.Close()
