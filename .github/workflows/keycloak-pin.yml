@@ -40,7 +40,7 @@ jobs:
             jq -r '.tags[0].manifest_digest')
           old=$(scripts/keycloak-pq.sh image); old=${old##*@}
           for d in "$new" "$old"; do
-            printf '%s' "$d" | grep -Eqx 'sha256:[0-9a-f]{64}' || { echo "::error::not a sha256 digest"; exit 1; }
+            [[ $d =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::not a sha256 digest"; exit 1; }
           done
           echo "old=$old" >> "$GITHUB_OUTPUT"
           echo "new=$new" >> "$GITHUB_OUTPUT"

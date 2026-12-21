@@ -14,6 +14,14 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Security
+
+- The scheduled job that moves the Keycloak nightly pin checked the new image
+  digest line by line, so a value with extra lines passed when one of them was
+  a valid digest. The extra lines reached the step outputs and the `sed` that
+  rewrites `scripts/keycloak-pq.sh`, which the job then runs. The check now
+  matches the whole value.
+
 ## [0.72.0] - 2026-12-18
 
 ### Security
