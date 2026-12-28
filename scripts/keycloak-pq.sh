@@ -17,7 +17,7 @@
 # gone, and .github/workflows/keycloak-pin.yml moves the pin each week.
 set -eu
 
-IMAGE="${KC_PQ_IMAGE:-quay.io/keycloak/keycloak:nightly@sha256:18a4fa705dc7e2002de30e90032c07138bfae04e02aa99e7c67acb27de7bb809}"
+IMAGE="${KC_PQ_IMAGE:-quay.io/keycloak/keycloak:nightly@sha256:7db05c9e79552803e8f4c1f91237069b7beb4901f94a9b632ba25df7954d96db}"
 NAME="idpdbg-keycloak-pq"
 [ "${1:-}" = image ] && { echo "$IMAGE"; exit 0; }
 cd "$(dirname "$0")/.."
