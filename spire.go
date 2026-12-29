@@ -364,6 +364,26 @@ func describeBundle(cs *Checks, b *types.Bundle, prefix string) (M, *spiffeBundl
 	return out, sb
 }
 
+// withholdJoinTokens keeps the join tokens an entry carries out of an MCP
+// result when a stored client SVID is in use, as spire.join_token does. A
+// node alias made with a token has the token in its parent ID (and its
+// spiffe_id selector) until an agent attests with it, and the token is
+// still good until then.
+func withholdJoinTokens(c *Ctx, e *types.Entry) {
+	if c.CLI || c.guard == nil || c.Rec == nil || e == nil {
+		return
+	}
+	ids := []string{spiffeIDOf(e.SpiffeId), spiffeIDOf(e.ParentId)}
+	for _, sel := range e.Selectors {
+		ids = append(ids, sel.Value)
+	}
+	for _, id := range ids {
+		if _, tok, ok := strings.Cut(id, "/spire/agent/join_token/"); ok && tok != "" {
+			c.Rec.addSecret(tok)
+		}
+	}
+}
+
 func describeEntry(e *types.Entry) M {
 	m := M{"id": e.Id, "spiffe_id": spiffeIDOf(e.SpiffeId), "parent_id": spiffeIDOf(e.ParentId), "selectors": selectorStrings(e.Selectors),
 		"revision": e.RevisionNumber}
@@ -654,6 +674,7 @@ func runSPIREEntries(c *Ctx) (M, error) {
 		var orphans, expired, long, admins, foreign []string
 		now := time.Now().Unix()
 		for _, e := range entries {
+			withholdJoinTokens(c, e)
 			list = append(list, describeEntry(e))
 			sid := spiffeIDOf(e.SpiffeId)
 			if e.SpiffeId != nil && e.SpiffeId.TrustDomain != b.TrustDomain {
@@ -832,6 +853,7 @@ func runSPIREEntryCreate(c *Ctx) (M, error) {
 		res := r.Results[0]
 		code := codes.Code(res.Status.GetCode())
 		if res.Entry != nil {
+			withholdJoinTokens(c, res.Entry)
 			out["entry"] = describeEntry(res.Entry)
 		}
 		switch code {

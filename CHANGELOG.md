@@ -14,6 +14,21 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Security
+
+- A node alias made with `spire.join_token` and `agent_id` is an entry whose
+  parent ID carries the join token until an agent attests with it. Over MCP
+  with a stored client SVID, `spire.join_token` withheld the token, but
+  `spire.entries` (and `spire.entry_create`) returned it in that parent ID,
+  the entry's selector and the orphaned-entries check. It is now withheld
+  there too.
+
+### Fixed
+
+- When the MCP client closed stdin, calls still running went on until they
+  ended (a RADIUS sign-in loop kept sending requests, a browser login kept
+  waiting), and the server exited only then. They are now cancelled first.
+
 ## [0.73.0] - 2026-12-29
 
 ### Security

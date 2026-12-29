@@ -89,6 +89,16 @@ func serveMCP(in io.Reader, out io.Writer) error {
 	cancels := map[string]context.CancelFunc{}
 	var wg sync.WaitGroup
 	defer wg.Wait()
+	// Once the client has gone (stdin closed or unreadable), nobody will
+	// read a result: cancel what is still running (a sign-in loop, a
+	// listener waiting for a browser) before waiting for it to stop.
+	defer func() {
+		cmu.Lock()
+		for _, cancel := range cancels {
+			cancel()
+		}
+		cmu.Unlock()
+	}()
 
 	rd := bufio.NewReaderSize(in, 1<<20)
 	for {

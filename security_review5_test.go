@@ -20,6 +20,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"math/big"
@@ -36,7 +37,13 @@ import (
 	"testing"
 	"time"
 
+	agentv1 "github.com/spiffe/spire-api-sdk/proto/spire/api/server/agent/v1"
+	bundlev1 "github.com/spiffe/spire-api-sdk/proto/spire/api/server/bundle/v1"
+	entryv1 "github.com/spiffe/spire-api-sdk/proto/spire/api/server/entry/v1"
+	"github.com/spiffe/spire-api-sdk/proto/spire/api/types"
 	"golang.org/x/crypto/cryptobyte"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 )
 
 // radius.decode must not use a stored shared secret for an MCP caller: what
@@ -545,5 +552,105 @@ func TestSubRunKeepsTimeout(t *testing.T) {
 	}
 	if got := c.sub(M{"timeout": 3}).Int("timeout"); got != 3 {
 		t.Errorf("explicit sub-run timeout %d, want 3", got)
+	}
+}
+
+// A node alias made with a join token is an entry whose parent ID carries
+// the token until an agent attests with it. Over MCP with a stored client
+// SVID, spire.entries must not hand that token out where spire.join_token
+// withholds it.
+func TestSPIREEntriesWithholdJoinTokenParent(t *testing.T) {
+	f := newFakeSPIRE(t)
+	const tok = "DUMMY-UNUSED-JOIN-TOKEN-r5"
+	f.entries = append(f.entries, &types.Entry{Id: "alias-1", SpiffeId: spireID("/node/web-1"), ParentId: spireID("/spire/agent/join_token/" + tok),
+		Selectors: []*types.Selector{{Type: "spiffe_id", Value: "spiffe://spire.test/spire/agent/join_token/" + tok}}})
+	sk, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	stmpl := &x509.Certificate{SerialNumber: big.NewInt(50), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		URIs: []*url.URL{{Scheme: "spiffe", Host: "spire.test", Path: "/spire/server"}}, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	sder, _ := x509.CreateCertificate(rand.Reader, stmpl, f.ca, sk.Public(), f.caKey)
+	tc := &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{sder}, PrivateKey: sk}}, ClientAuth: tls.RequireAnyClientCert}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := grpc.NewServer(grpc.Creds(credentials.NewTLS(tc)))
+	bundlev1.RegisterBundleServer(s, f)
+	entryv1.RegisterEntryServer(s, f)
+	agentv1.RegisterAgentServer(s, f)
+	go s.Serve(l)
+	defer s.Stop()
+	ck, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	ctmpl := &x509.Certificate{SerialNumber: big.NewInt(51), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		URIs: []*url.URL{{Scheme: "spiffe", Host: "spire.test", Path: "/admin"}}, KeyUsage: x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
+	cder, _ := x509.CreateCertificate(rand.Reader, ctmpl, f.ca, ck.Public(), f.caKey)
+	cc, _ := x509.ParseCertificate(cder)
+	reviewProfile(t, M{"server": l.Addr().String(), "svid": certPEM(cc), "svid_key": keyPEM(ck), "bundle": certPEM(f.ca)})
+	for _, args := range []M{{}, {"id": "alias-1"}} {
+		res, err := runOp(context.Background(), findOp("spire.entries"), merge(M{"profile": "p"}, args), false, nil)
+		if err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		if b, _ := json.Marshal(res); strings.Contains(string(b), tok) {
+			t.Errorf("%v: an unused join token reached the MCP caller: %s", args, b)
+		}
+	}
+	cli, err := runOp(context.Background(), findOp("spire.entries"), M{"profile": "p"}, true, nil)
+	if b, _ := json.Marshal(cli); err != nil || !strings.Contains(string(b), tok) {
+		t.Errorf("CLI should show the node alias's parent: %v", err)
+	}
+}
+
+// When the client closes stdin, calls still running are cancelled, so the
+// server exits instead of finishing work nobody will receive.
+func TestMCPEOFCancelsCalls(t *testing.T) {
+	const secret = "dummy-secret-r5"
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pc.Close() })
+	go func() {
+		buf := make([]byte, 4096)
+		for i := byte(1); ; i++ {
+			k, from, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			req, err := parseRadius(buf[:k])
+			if err != nil {
+				continue
+			}
+			resp := &radPacket{Code: radAccessChallenge, ID: req.ID, Auth: req.Auth}
+			resp.Attrs = []radAttr{{Type: attrMessageAuthenticator, Value: make([]byte, 16)},
+				{Type: attrEAPMessage, Value: (&eapPacket{Code: eapRequest, ID: i, Type: eapTypeIdentity}).encode()}, {Type: attrState, Value: []byte{1, 2, 3, 4}}}
+			out, _ := resp.encode()
+			setMessageAuthenticator(out, []byte(secret), req.Auth[:])
+			copy(out[4:20], responseAuthenticator(out, req.Auth[:], []byte(secret)))
+			time.Sleep(20 * time.Millisecond)
+			pc.WriteTo(out, from)
+		}
+	}()
+	inR, inW := io.Pipe()
+	done := make(chan struct{})
+	go func() {
+		serveMCP(inR, io.Discard)
+		close(done)
+	}()
+	b, _ := json.Marshal(M{"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": M{"name": "radius_eap", "arguments": M{
+		"server": "radius://" + pc.LocalAddr().String(), "shared_secret": secret, "method": "peap", "username": "dummy",
+		"password": "dummy-pw", "insecure": true, "timeout": 5, "retries": 0}}})
+	inW.Write(append(b, '\n'))
+	time.Sleep(100 * time.Millisecond)
+	eof := time.Now()
+	inW.Close()
+	select {
+	case <-done:
+		if took := time.Since(eof); took > time.Second {
+			t.Errorf("serveMCP returned %s after EOF", took)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("serveMCP did not return")
 	}
 }
