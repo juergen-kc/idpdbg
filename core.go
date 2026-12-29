@@ -548,6 +548,19 @@ func guardStoredSecrets(op *Op, args, raw, prof M, stored map[string]string, cli
 					return nil, fmt.Errorf("refusing a caller-supplied %s while the stored credential %q is in use: it decides where RADIUS proxies send the credential, or which server is trusted with it, so it can only come from the CLI or the profile", n, secret)
 				}
 			}
+			// Over UDP the shared secret is the only key hiding User-Password,
+			// and radius.access's method decides whether the password is sent
+			// in a form that can be attacked offline: a caller must not choose
+			// either while the stored password is used.
+			hide := []string{"shared_secret"}
+			if op.Name == "radius.access" {
+				hide = append(hide, "method")
+			}
+			for _, n := range hide {
+				if _, explicit := raw[n]; explicit {
+					return nil, fmt.Errorf("refusing a caller-supplied %s while the stored credential %q is in use: it decides how the credential is protected on the wire, so it can only come from the CLI or the profile", n, secret)
+				}
+			}
 		}
 		if _, explicit := raw["starttls"]; explicit && args["starttls"] != true {
 			return nil, fmt.Errorf("refusing starttls=false while the stored secret %q is in use: StartTLS can only be switched off from the CLI or in the profile", secret)

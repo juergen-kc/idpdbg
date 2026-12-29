@@ -186,7 +186,16 @@ explicitly is always used as given.
   and over MCP `username`, `anonymous_identity`, `server_name` and
   `attributes` must come from the profile too: RADIUS proxies route by the realm in them
   (eduroam does), so a caller's realm could otherwise send the stored
-  credential to another organisation's server.
+  credential to another organisation's server. Nor may an MCP caller set
+  `shared_secret` (the key that hides User-Password over UDP) or, for
+  `radius.access`, `method` while a stored password is used.
+- `radius.decode` uses a shared secret only when an MCP caller passes it in
+  the call: with a stored one, what it reports about a captured packet's
+  User-Password would let a caller recover the password.
+- `radius.eap` reports `access: pass` only when the EAP server proved, from
+  inside the tunnel or through MPPE keys equal to the MSK, that it ran the
+  method: an Access-Accept and EAP-Success alone are protected only by the
+  RADIUS shared secret, which a proxy on the way also holds.
 - Over MCP an OpenPGP card is never a signing or decryption oracle:
   `card.openpgp_sign` and `card.openpgp_decrypt` refuse a caller's message
   or ciphertext and only use idpdbg's own test values, and the test

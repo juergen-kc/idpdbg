@@ -77,7 +77,7 @@ MCP tool: `oidc_login`. Opens a browser and waits for a person.
 | `--par` | bool | Push the authorization request to the PAR endpoint first (RFC 9126) and send only its request_uri through the browser. |
 | `--jar` | bool | Send the authorization parameters as a request object signed with client_key (RFC 9101). |
 | `--pushed-authorization-request-endpoint` | string | PAR endpoint, overriding discovery. |
-| `--redirect-host` | string | Host used in the redirect URI (localhost or 127.0.0.1). Default `localhost`. |
+| `--redirect-host` | string | Host used in the redirect URI (loopback only: idpdbg listens there for the response). Default `localhost`. One of `localhost`, `127.0.0.1`, `::1`. |
 | `--redirect-port` | int | Loopback port to listen on. Default `8765`. |
 | `--redirect-path` | string | Path of the redirect URI. Default `/callback`. |
 | `--redirect-uri` | string | Full redirect URI, overriding host/port/path; must point at this machine. |
@@ -495,7 +495,7 @@ MCP tool: `oidc_bcp_probe`. **Changes data at the remote system.** Opens a brows
 | `--par` | bool | Push the authorization request to the PAR endpoint first (RFC 9126) and send only its request_uri through the browser. |
 | `--jar` | bool | Send the authorization parameters as a request object signed with client_key (RFC 9101). |
 | `--pushed-authorization-request-endpoint` | string | PAR endpoint, overriding discovery. |
-| `--redirect-host` | string | Host used in the redirect URI (localhost or 127.0.0.1). Default `localhost`. |
+| `--redirect-host` | string | Host used in the redirect URI (loopback only: idpdbg listens there for the response). Default `localhost`. One of `localhost`, `127.0.0.1`, `::1`. |
 | `--redirect-port` | int | Loopback port to listen on. Default `8765`. |
 | `--redirect-path` | string | Path of the redirect URI. Default `/callback`. |
 | `--redirect-uri` | string | Full redirect URI, overriding host/port/path; must point at this machine. |

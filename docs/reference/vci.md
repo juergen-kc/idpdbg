@@ -34,7 +34,7 @@ MCP tool: `vci_issue`. **Changes data at the remote system.** Opens a browser an
 | `--client-id` | string | The wallet's client_id at the authorization server: needed for the authorization code flow, and the proof's iss (omit for anonymous pre-authorized access). |
 | `--request-by` | string | Authorization code flow: ask for the credential with authorization_details (RFC 9396), the configuration's scope, or both (some servers, such as Keycloak, need the scope too); auto uses authorization_details when the server lists openid_credential. Default `auto`. One of `auto`, `authorization_details`, `scope`, `both`. |
 | `--par` | bool | Authorization code flow: push the authorization request first (RFC 9126); always done when the server requires it. |
-| `--redirect-host` | string | Host used in the redirect URI (localhost or 127.0.0.1). Default `localhost`. |
+| `--redirect-host` | string | Host used in the redirect URI (loopback only: idpdbg listens there for the response). Default `localhost`. One of `localhost`, `127.0.0.1`, `::1`. |
 | `--redirect-port` | int | Loopback port to listen on. Default `8765`. |
 | `--redirect-path` | string | Path of the redirect URI. Default `/callback`. |
 | `--redirect-uri` | string | Full redirect URI, overriding host/port/path; must point at this machine. |

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/tls"
 	"encoding/binary"
@@ -87,8 +88,12 @@ func dialRadius(c *Ctx, srv radiusServer) (*radiusConn, M, error) {
 		return nil, nil, err
 	}
 	timeout := time.Duration(c.Int("timeout")) * time.Second
+	ctx := c.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if !srv.radsec {
-		conn, err := net.DialTimeout("udp", srv.addr, timeout)
+		conn, err := (&net.Dialer{Timeout: timeout}).DialContext(ctx, "udp", srv.addr)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -107,7 +112,12 @@ func dialRadius(c *Ctx, srv radiusServer) (*radiusConn, M, error) {
 		}
 		cfg.Certificates = []tls.Certificate{pair}
 	}
-	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: timeout}, "tcp", srv.addr, cfg)
+	td := &tls.Dialer{NetDialer: &net.Dialer{Timeout: timeout}, Config: cfg}
+	nc, err := td.DialContext(ctx, "tcp", srv.addr)
+	var conn *tls.Conn
+	if err == nil {
+		conn = nc.(*tls.Conn)
+	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("RadSec TLS handshake with %s: %w", srv.addr, err)
 	}
@@ -134,8 +144,30 @@ func (rc *radiusConn) Close() {
 // often. No answer is not an error: a server that drops a request is a
 // result to report.
 func (rc *radiusConn) exchange(pkt []byte, tries int) ([]byte, time.Duration, error) {
+	// A cancelled run (MCP notifications/cancelled, or the CLI's context)
+	// stops here and unblocks a read in progress, rather than sending more
+	// Access-Requests until the round limit.
+	ctx := rc.c.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, 0, err
+	}
 	start := time.Now()
 	deadline := start.Add(time.Duration(rc.c.Int("timeout")) * time.Second)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	stop := context.AfterFunc(ctx, func() {
+		if rc.udp != nil {
+			rc.udp.SetReadDeadline(time.Now())
+		}
+		if rc.tlsCon != nil {
+			rc.tlsCon.SetDeadline(time.Now())
+		}
+	})
+	defer stop()
 	if rc.tlsCon != nil {
 		rc.tlsCon.SetDeadline(deadline)
 		if _, err := rc.tlsCon.Write(pkt); err != nil {
@@ -144,6 +176,9 @@ func (rc *radiusConn) exchange(pkt []byte, tries int) ([]byte, time.Duration, er
 		for {
 			hdr := make([]byte, 4)
 			if _, err := io.ReadFull(rc.tlsCon, hdr); err != nil {
+				if cerr := ctx.Err(); cerr != nil {
+					return nil, 0, cerr
+				}
 				if ne, ok := err.(net.Error); ok && ne.Timeout() || errors.Is(err, io.EOF) {
 					return nil, time.Since(start), nil
 				}
@@ -165,6 +200,9 @@ func (rc *radiusConn) exchange(pkt []byte, tries int) ([]byte, time.Duration, er
 	}
 	buf := make([]byte, 4096)
 	for try := 0; try < max(tries, 1); try++ {
+		if err := ctx.Err(); err != nil {
+			return nil, 0, err
+		}
 		if _, err := rc.udp.Write(pkt); err != nil {
 			return nil, 0, err
 		}
@@ -176,6 +214,9 @@ func (rc *radiusConn) exchange(pkt []byte, tries int) ([]byte, time.Duration, er
 		for {
 			n, err := rc.udp.Read(buf)
 			if err != nil {
+				if cerr := ctx.Err(); cerr != nil {
+					return nil, 0, cerr
+				}
 				if ne, ok := err.(net.Error); ok && ne.Timeout() {
 					break
 				}
@@ -701,7 +742,7 @@ func init() {
 			Summary: "Decode a RADIUS packet (hex, e.g. from Wireshark, or base64): code, attributes with vendor attributes named, credentials hidden; with the shared secret, verify its authenticators and whether User-Password decrypts.",
 			Params: []Param{
 				{Name: "packet", Type: "string", Required: true, File: true, Desc: "The packet, hex or base64 (the UDP payload)"},
-				{Name: "shared_secret", Type: "string", Secret: true, Desc: "The shared secret, to verify the packet"},
+				{Name: "shared_secret", Type: "string", Secret: true, Explicit: true, Desc: "The shared secret, to verify the packet (over MCP it must be passed in the call: a stored secret would let a caller learn a captured User-Password from what decode reports)"},
 				{Name: "request_authenticator", Type: "string", Desc: "For a response: the request's authenticator (hex)"}},
 			Run: runRadiusDecode,
 		},

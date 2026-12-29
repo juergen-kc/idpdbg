@@ -384,7 +384,7 @@ func bcpTokenChecks(c *Ctx, cs *Checks, body M) {
 
 // redirectParams describe the loopback redirect URI of browser flows.
 var redirectParams = []Param{
-	{Name: "redirect_host", Type: "string", Desc: "Host used in the redirect URI (localhost or 127.0.0.1)", Default: "localhost"},
+	{Name: "redirect_host", Type: "string", Enum: []string{"localhost", "127.0.0.1", "::1"}, Desc: "Host used in the redirect URI (loopback only: idpdbg listens there for the response)", Default: "localhost"},
 	{Name: "redirect_port", Type: "int", Desc: "Loopback port to listen on", Default: 8765},
 	{Name: "redirect_path", Type: "string", Desc: "Path of the redirect URI", Default: "/callback"},
 	{Name: "redirect_uri", Type: "string", Desc: "Full redirect URI, overriding host/port/path; must point at this machine"},
@@ -443,6 +443,18 @@ func (a *authzRequest) describe(out M) {
 	}
 }
 
+// boundAuthParams are the authorization request parameters idpdbg sets
+// itself, which extra may not replace.
+var boundAuthParams = map[string]bool{"redirect_uri": true, "state": true, "nonce": true, "client_id": true, "response_type": true,
+	"code_challenge": true, "code_challenge_method": true, "dpop_jkt": true,
+	// A request object carries all of the above and takes precedence; only
+	// jar and par set these.
+	"request": true, "request_uri": true}
+
+// boundAuthParam matches a bound parameter name ignoring case and
+// surrounding space, which a lenient server might also ignore.
+func boundAuthParam(k string) bool { return boundAuthParams[strings.ToLower(strings.TrimSpace(k))] }
+
 func buildAuthURL(c *Ctx, meta M, redirectURI string) (*authzRequest, error) {
 	ep, err := endpoint(c, meta, "authorization_endpoint")
 	if err != nil {
@@ -457,6 +469,11 @@ func buildAuthURL(c *Ctx, meta M, redirectURI string) (*authzRequest, error) {
 	}
 	a := &authzRequest{State: randToken(16), RedirectURI: redirectURI}
 	q := u.Query()
+	for k := range q {
+		if boundAuthParam(k) {
+			return nil, fmt.Errorf("the authorization endpoint %s already carries %q in its query: idpdbg sets it to bind the response to this request", ep, k)
+		}
+	}
 	q.Set("response_type", c.Str("response_type"))
 	q.Set("client_id", c.Str("client_id"))
 	q.Set("redirect_uri", redirectURI)
@@ -484,6 +501,12 @@ func buildAuthURL(c *Ctx, meta M, redirectURI string) (*authzRequest, error) {
 	}
 	if extra, ok := c.Args["extra"].(map[string]any); ok {
 		for k, v := range extra {
+			// These bind the response to this request and to where idpdbg
+			// listens for it: an override would send the code elsewhere or
+			// let someone else's PKCE challenge stand in for idpdbg's.
+			if boundAuthParam(k) {
+				return nil, fmt.Errorf("extra cannot set %q: idpdbg sets it to bind the authorization response to this request; use the named parameter (redirect_uri, client_id, response_type, pkce, dpop, jar, par) instead", k)
+			}
 			if s, isStr := v.(string); isStr {
 				q.Set(k, s)
 			} else {
@@ -640,7 +663,23 @@ func loginRedirect(c *Ctx) (redirectURI string, port int, path string, err error
 	port, path = c.Int("redirect_port"), c.Str("redirect_path")
 	redirectURI = c.Str("redirect_uri")
 	if redirectURI == "" {
-		return fmt.Sprintf("http://%s:%d%s", c.Str("redirect_host"), port, path), port, path, nil
+		// The browser carries the authorization response to this host, and
+		// idpdbg only listens on loopback: any other host would receive the
+		// person's authorization code. A path not starting with "/" could
+		// turn host:port into userinfo ("@evil.example/cb").
+		if !strings.HasPrefix(path, "/") {
+			return "", 0, "", fmt.Errorf("redirect_path %q must start with /", path)
+		}
+		switch h := c.Str("redirect_host"); h {
+		case "":
+			return fmt.Sprintf("http://localhost:%d%s", port, path), port, path, nil
+		case "localhost", "127.0.0.1":
+			return fmt.Sprintf("http://%s:%d%s", h, port, path), port, path, nil
+		case "::1", "[::1]":
+			return fmt.Sprintf("http://[::1]:%d%s", port, path), port, path, nil
+		default:
+			return "", 0, "", fmt.Errorf("redirect_host %q is not this machine; use localhost, 127.0.0.1 or ::1", h)
+		}
 	}
 	ru, err := url.Parse(redirectURI)
 	if err != nil {

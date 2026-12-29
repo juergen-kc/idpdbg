@@ -186,8 +186,15 @@ func checkPoP(cs *Checks, v trustVersion, root *etree.Element, ex *samlExpect, k
 		if !cs.ok(pt != nil, "RSTR carries a proof token (RequestedProofToken)", "", trustRef+" §4.4.4") {
 			return
 		}
+		// idpdbg asked for 256 bits. The STS may answer with another size,
+		// but P_SHA-1 output (and its CPU) grows with it, so a size outside
+		// what any symmetric proof key uses is refused rather than computed.
 		size := 256
-		if s, err := strconv.Atoi(text(kid(r, "KeySize"))); err == nil && s > 0 {
+		if ks := text(kid(r, "KeySize")); ks != "" {
+			s, err := strconv.Atoi(ks)
+			if !cs.ok(err == nil && s >= 64 && s <= 4096 && s%8 == 0, "RSTR KeySize is a usable proof key size", "KeySize "+ks+" (idpdbg requested 256; it accepts 64 to 4096 bits, a multiple of 8)", trustRef+" §4.4.4") {
+				return
+			}
 			size = s
 		}
 		switch {

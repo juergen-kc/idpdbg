@@ -728,7 +728,12 @@ func verifyTLS13CertificateVerify(leaf *x509.Certificate, scheme uint16, transcr
 		}
 		return nil
 	default:
-		return errCVUnverified
+		// Only schemes whose key type Go cannot parse (Ed448, RSASSA-PSS
+		// keys) may go unverified. Go parses ML-DSA, Ed25519, ECDSA and RSA
+		// keys, so an unparsed key under any other scheme is a mismatch.
+		if leaf.PublicKey == nil && (scheme == 0x0808 || scheme >= 0x0809 && scheme <= 0x080b) {
+			return errCVUnverified
+		}
 	}
 	return fmt.Errorf("the server signed with 0x%04x, which does not fit its certificate's %s key", scheme, leaf.PublicKeyAlgorithm)
 }
@@ -941,7 +946,7 @@ func runTLSMatrix(ctx context.Context, dial tlsMatrixDial, sni string, timeout t
 			}
 			res.Schemes = append(res.Schemes, s.Name)
 			res.Certs[s.Name] = leaf
-			if s.Q != qsClassical {
+			if s.Q != qsClassical && !a.unverified {
 				res.PQSigs = append(res.PQSigs, s.Name)
 			}
 		case errors.As(a.err, &alert):

@@ -161,6 +161,11 @@ func (s *eapSession) respond(t byte, data []byte, note string) (*eapPacket, erro
 // send sends one EAP packet and returns the EAP packet in the answer, or
 // nil when the answer carries none.
 func (s *eapSession) send(e *eapPacket, note string) (*eapPacket, error) {
+	if s.c.Context != nil {
+		if err := s.c.Err(); err != nil {
+			return nil, err
+		}
+	}
 	s.rounds++
 	if s.rounds > eapMaxRounds {
 		return nil, fmt.Errorf("no result after %d round trips", eapMaxRounds)
@@ -476,6 +481,7 @@ type eapRun struct {
 	inner        string
 	mschapAuth   string // the authenticator response MS-CHAPv2 expects
 	mschapOK     *bool
+	committed    bool // the TLS 1.3 commitment message arrived inside the tunnel
 	innerResult  string
 	innerFailure string
 	msk          []byte
@@ -933,6 +939,7 @@ func (r *eapRun) run(cfg *tls.Config) error {
 			}
 		}
 		if st.Version >= tls.VersionTLS13 && r.final != nil && r.final.Code == eapSuccess {
+			r.committed = bytes.Equal(app, []byte{0})
 			r.cs.ok(bytes.Equal(app, []byte{0}), "TLS 1.3 commitment message", map[bool]string{true: "one byte of 0x00 application data before EAP-Success",
 				false: fmt.Sprintf("%d bytes of application data instead of the single 0x00 byte", len(app))}[bytes.Equal(app, []byte{0})], eapTLS13Ref+" §2.5")
 		}
@@ -1071,6 +1078,7 @@ func (r *eapRun) finish() {
 	switch p.Code {
 	case radAccessAccept:
 		good := r.final != nil && r.final.Code == eapSuccess
+		keysOK := r.mppeChecks(p)
 		switch {
 		case !good:
 			r.cs.add("access", "fail", "Access-Accept without EAP-Success, which the supplicant needs to finish", eapRadRef+" §2.6")
@@ -1080,10 +1088,16 @@ func (r *eapRun) finish() {
 			r.cs.add("access", "fail", "Access-Accept with EAP-Success, but the inner method reported "+r.innerResult, eapRef+" §4.2")
 		case r.msk == nil:
 			r.cs.add("access", "warn", "Access-Accept with EAP-Success, but no MSK was derived on this side, so nothing ties the success to this method run", eapRef+" §4.2")
+		case !keysOK && !r.serverProved():
+			// The Access-Accept and EAP-Success are protected only by the
+			// RADIUS shared secret, which a proxy between idpdbg and the EAP
+			// server also holds: after relaying the handshake it could answer
+			// for the EAP server. Only something from inside the tunnel, or
+			// MPPE keys equal to the MSK, shows the EAP server itself agreed.
+			r.cs.add("access", "warn", "Access-Accept with EAP-Success, but nothing from the EAP server proves it ran the method after the handshake (no inner result, MS-CHAPv2 proof, TLS 1.3 commitment message or MPPE keys matching the MSK): a RADIUS hop holding only the shared secret could have sent it", eapRef+" §4.2")
 		default:
 			r.cs.add("access", "pass", "Access-Accept with EAP-Success", eapRadRef+" §2.6")
 		}
-		r.mppeChecks(p)
 	case radAccessReject:
 		d := "Access-Reject"
 		if r.final != nil && r.final.Code == eapFailure {
@@ -1106,25 +1120,44 @@ func (r *eapRun) finish() {
 	}
 }
 
+// serverProved reports whether something only the EAP server could have
+// sent arrived inside the TLS tunnel: TEAP's Crypto-Binding (its MSK exists
+// only after one verified), PEAP's inner result, a verified MS-CHAPv2
+// authenticator response, or the EAP-TLS 1.3 commitment message.
+func (r *eapRun) serverProved() bool {
+	switch {
+	case r.eapType == eapTypeTEAP:
+		return true
+	case r.mschapOK != nil && *r.mschapOK:
+		return true
+	case r.eapType == eapTypePEAP && r.innerResult == "success":
+		return true
+	case r.eapType == eapTypeTLS && r.committed:
+		return true
+	}
+	return false
+}
+
 // mppeChecks compares the keys the server gives the access point with the
-// MSK derived on this side.
-func (r *eapRun) mppeChecks(p *radPacket) {
+// MSK derived on this side, and reports whether they match.
+func (r *eapRun) mppeChecks(p *radPacket) bool {
 	recv, send := p.vendor(vendorMicrosoft, msMPPERecvKey), p.vendor(vendorMicrosoft, msMPPESendKey)
 	if recv == nil || send == nil {
 		r.cs.add("MPPE keys", "warn", "the Access-Accept lacks MS-MPPE-Recv-Key and MS-MPPE-Send-Key: an access point needs them to derive the WPA2/WPA3-Enterprise keys", mppeRef)
-		return
+		return false
 	}
 	if r.msk == nil {
 		r.cs.add("MPPE keys match the MSK", "warn", "the server sent MPPE keys, but no EAP method derived an MSK on this side to compare them with", mppeRef)
-		return
+		return false
 	}
 	rk, err1 := mppeKey(recv, r.secret, r.lastReq.Auth[:])
 	sk, err2 := mppeKey(send, r.secret, r.lastReq.Auth[:])
 	if err := errors.Join(err1, err2); err != nil {
 		r.cs.add("MPPE keys match the MSK", "fail", err.Error(), mppeRef)
-		return
+		return false
 	}
 	ok := hmac.Equal(rk, r.msk[:32]) && hmac.Equal(sk, r.msk[32:64])
 	r.cs.ok(ok, "MPPE keys match the MSK", map[bool]string{true: "MS-MPPE-Recv-Key and -Send-Key are the MSK idpdbg derived on its side, so the access point and the client would agree on the Wi-Fi keys",
 		false: "the keys differ from the MSK idpdbg derived: the client and the access point would derive different Wi-Fi keys and the 4-way handshake fails"}[ok], r.mskRef+"; "+mppeRef)
+	return ok
 }

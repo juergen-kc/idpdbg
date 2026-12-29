@@ -158,7 +158,7 @@ MCP tool: `radius_decode`.
 | Parameter | Type | Description |
 |---|---|---|
 | `--packet` | string | The packet, hex or base64 (the UDP payload). **Required.** CLI: `@path` reads a file, `-` reads stdin. |
-| `--shared-secret` | string | The shared secret, to verify the packet. Secret: falls back to `IDPDBG_SHARED_SECRET`, redacted in traces. |
+| `--shared-secret` | string | The shared secret, to verify the packet (over MCP it must be passed in the call: a stored secret would let a caller learn a captured User-Password from what decode reports). Secret: falls back to `IDPDBG_SHARED_SECRET`, redacted in traces. Over MCP it must be passed in the call, never taken from a profile or the environment. |
 | `--request-authenticator` | string | For a response: the request's authenticator (hex). |
 
 Plus the [common parameters](README.md#common-parameters).

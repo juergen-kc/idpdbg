@@ -458,9 +458,9 @@ func soapCall(c *Ctx, endpoint, action string, body *etree.Element, signer ...*p
 	if err != nil {
 		return nil, 0, err
 	}
-	rd := etree.NewDocument()
-	if err := rd.ReadFromBytes(res.Body); err != nil || rd.Root() == nil {
-		return nil, res.Status, fmt.Errorf("the STS answered HTTP %d with a body that is not XML", res.Status)
+	rd, err := readMessageXML(res.Body)
+	if err != nil || rd.Root() == nil {
+		return nil, res.Status, fmt.Errorf("the STS answered HTTP %d with a body that is not usable XML: %v", res.Status, err)
 	}
 	return rd.Root(), res.Status, nil
 }

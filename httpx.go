@@ -228,6 +228,9 @@ var pinLookup = net.DefaultResolver.LookupIPAddr
 func newRecorder(base *tls.Config) *Recorder {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.TLSClientConfig = base.Clone()
+	// No transparent gzip: maxResponseBody must count the bytes a server
+	// actually sends, not what a small compressed answer expands to.
+	t.DisableCompression = true
 	// A name resolves once per operation: a host the caller named cannot
 	// answer the first request from one address and the next from another
 	// (DNS rebinding toward the local network mid-operation).
@@ -271,6 +274,7 @@ func newRecorder(base *tls.Config) *Recorder {
 	// keep-alive, and every connection dialed to the address just vetted.
 	pub := http.DefaultTransport.(*http.Transport).Clone()
 	pub.TLSClientConfig = base.Clone()
+	pub.DisableCompression = true
 	pub.Proxy = nil
 	pub.DisableKeepAlives = true
 	dialer := &net.Dialer{Timeout: 30 * time.Second}

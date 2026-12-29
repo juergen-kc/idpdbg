@@ -1370,3 +1370,49 @@ func dsigKid(e *etree.Element, path ...string) *etree.Element {
 	}
 	return e
 }
+
+// Limits for remote XML that is one message (a SOAP reply, an artifact
+// response, a posted SAML response) rather than a metadata aggregate.
+// etree keeps tens of bytes of heap per element, so a wide, flat document
+// within the generic response cap would cost the shared MCP process many
+// gigabytes; these stop it before the tree is built.
+const (
+	maxMessageXML       = 16 << 20
+	maxMessageXMLTokens = 1 << 20
+)
+
+// readMessageXML parses one remote XML message within maxMessageXML bytes
+// and maxMessageXMLTokens tokens.
+func readMessageXML(b []byte) (*etree.Document, error) {
+	if len(b) > maxMessageXML {
+		return nil, fmt.Errorf("the XML is %d bytes, more than the %d MiB one message may have", len(b), maxMessageXML>>20)
+	}
+	// The same decoder settings etree uses (strict, any declared charset
+	// passed through), and no parse unless the count completed: a document
+	// this decoder stopped on early must not reach etree uncounted.
+	d := xml.NewDecoder(bytes.NewReader(b))
+	d.Strict = true
+	d.CharsetReader = func(_ string, r io.Reader) (io.Reader, error) { return r, nil }
+	// Attributes count too: etree keeps one object per attribute as it does
+	// per element. (One start tag's attributes are decoded before they are
+	// counted, which the byte bound keeps to a transient cost.)
+	for n := 0; ; n++ {
+		if n > maxMessageXMLTokens {
+			return nil, fmt.Errorf("the XML has more than %d elements, attributes and text nodes, more than one message needs", maxMessageXMLTokens)
+		}
+		tok, err := d.RawToken()
+		if err == io.EOF {
+			break
+		} else if err != nil {
+			return nil, fmt.Errorf("the XML is not well-formed: %w", err)
+		}
+		if se, ok := tok.(xml.StartElement); ok {
+			n += len(se.Attr)
+		}
+	}
+	doc := etree.NewDocument()
+	if err := doc.ReadFromBytes(b); err != nil {
+		return nil, err
+	}
+	return doc, nil
+}

@@ -192,9 +192,9 @@ func resolveSAML11Artifacts(c *Ctx, cs *Checks, meta *idpMeta, arts []string, in
 		return nil, "", err
 	}
 	info["resolution_service"] = ars
-	rd := etree.NewDocument()
-	if err := rd.ReadFromBytes(res.Body); err != nil || rd.Root() == nil {
-		cs.add("artifact resolved", "fail", fmt.Sprintf("HTTP %d with a body that is not XML", res.Status), saml11Ref+" §3.1")
+	rd, err := readMessageXML(res.Body)
+	if err != nil || rd.Root() == nil {
+		cs.add("artifact resolved", "fail", fmt.Sprintf("HTTP %d with a body that is not usable XML: %v", res.Status, err), saml11Ref+" §3.1")
 		return nil, reqID, errors.New("artifact resolution failed")
 	}
 	if f := soapFault(rd.Root()); f != "" {
@@ -295,8 +295,8 @@ func runSAMLLogin11(c *Ctx) (M, error) {
 		if err != nil {
 			return out, err
 		}
-		d := etree.NewDocument()
-		if err := d.ReadFromBytes(b); err != nil || d.Root() == nil {
+		d, err := readMessageXML(b)
+		if err != nil || d.Root() == nil {
 			cs.add("response is XML", "fail", fmt.Sprint(err), saml11Ref+" §4.1.3")
 			return out, nil
 		}

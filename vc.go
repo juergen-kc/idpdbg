@@ -30,7 +30,12 @@ const (
 )
 
 // sub runs another operation's logic with its own arguments in this run.
+// A sub-run inherits the caller's timeout unless args sets one: without it
+// the sub-run's HTTP client would have none.
 func (c *Ctx) sub(args M) *Ctx {
+	if _, set := args["timeout"]; !set && c.Has("timeout") {
+		args["timeout"] = c.Int("timeout")
+	}
 	return &Ctx{Context: c.Context, Op: c.Op, Args: args, Rec: c.Rec, CLI: c.CLI, Log: c.Log, guard: c.guard}
 }
 

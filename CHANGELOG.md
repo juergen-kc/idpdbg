@@ -14,6 +14,63 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Security
+
+Fixes from the fifth security review, which covered SPIRE admin writes,
+RADIUS, the OAuth BCP probes, WS-Trust and SAML 1.1, SPAKE and the KDC
+proxy, DC API presentations, HPKE JWE, composite signatures and the PQC
+assessment.
+
+- Over MCP, `radius.decode` used a stored shared secret when the caller
+  passed none, and reported how long the decrypted User-Password was. A
+  caller holding a captured Access-Request could change it byte by byte and
+  recover the whole password from those answers. Over MCP the shared secret
+  must now be passed in the call.
+- With a stored RADIUS password, an MCP caller could pass its own
+  `shared_secret`, so the password crossed the network hidden under a key
+  the caller knew, and could choose `radius.access`'s `method`. Both are now
+  refused while the stored password is used.
+- `radius.eap` reported `access: pass` for PEAP and TTLS when a RADIUS hop
+  holding only the shared secret answered with EAP-Success after the TLS
+  handshake, before the inner method ran. A pass now needs proof from the
+  EAP server: the inner result (PEAP), a verified MS-CHAPv2 response, the
+  EAP-TLS 1.3 commitment message, or MPPE keys equal to the MSK. Otherwise
+  access is a warning.
+- `radius.eap` and the other RADIUS operations ignored cancellation: a
+  cancelled run kept sending Access-Requests until its round limit, and the
+  MCP server could not exit until it ended. Cancellation and the call's
+  deadline now stop the exchange at once.
+- `oidc.bcp_probe` and `oidc.login` accepted any `redirect_host`, and
+  `extra` could replace `redirect_uri` and `code_challenge`, so the person's
+  browser could be sent with its authorization code to a host other than
+  this machine. `redirect_host` is now loopback only, `redirect_path` must
+  start with `/` (so it cannot turn the host into userinfo), and `extra` cannot set
+  the parameters idpdbg uses to bind the response (`redirect_uri`, `state`,
+  `nonce`, `client_id`, `response_type`, `code_challenge`,
+  `code_challenge_method`, `dpop_jkt`, and `request` and `request_uri`, which
+  only `jar` and `par` set), in any letter case, and an authorization endpoint whose own query
+  carries one is refused.
+- Responses were decompressed transparently, so the 256 MiB response limit
+  counted decompressed bytes: about 256 KiB of gzip could become a wide,
+  flat XML document that cost the MCP process many gigabytes to parse.
+  idpdbg no longer asks for compressed responses, and a SOAP reply, SAML
+  1.1 artifact response or posted SAML 1.1 response is parsed only up to
+  16 MiB and about a million XML elements, attributes and text nodes,
+  counted before the document is parsed; one the count cannot read to the
+  end is refused.
+- `wstrust.issue` with `key_type` symmetric computed a P_SHA-1 proof key of
+  whatever `KeySize` the STS returned, so a hostile STS could make it
+  allocate gigabytes. A KeySize outside 64 to 4096 bits is now a failed
+  check.
+- The TLS 1.3 matrix in `tls.probe` and `pqc.assess` graded a server as
+  signing with ML-DSA when its certificate key could not be parsed, without
+  checking its CertificateVerify. Only schemes whose key type Go cannot
+  parse (Ed448, RSASSA-PSS keys) are now reported unverified, and an
+  unverified scheme no longer counts as post-quantum support.
+- `vp.dc_response` fetched SD-JWT issuer metadata with no HTTP timeout,
+  whatever `timeout` the call set. Operations that run another operation
+  internally now pass the caller's timeout on.
+
 ## [0.72.2] - 2026-12-29
 
 ### Security
