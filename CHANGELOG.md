@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.73.1] - 2026-12-29
+
 ### Security
 
 - A node alias made with `spire.join_token` and `agent_id` is an entry whose
@@ -1837,7 +1839,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.73.0...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.73.1...HEAD
+[0.73.1]: https://github.com/juergen-kc/idpdbg/compare/v0.73.0...v0.73.1
 [0.73.0]: https://github.com/juergen-kc/idpdbg/compare/v0.72.2...v0.73.0
 [0.72.2]: https://github.com/juergen-kc/idpdbg/compare/v0.72.1...v0.72.2
 [0.72.1]: https://github.com/juergen-kc/idpdbg/compare/v0.72.0...v0.72.1
