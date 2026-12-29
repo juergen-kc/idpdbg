@@ -268,6 +268,9 @@ func (a *compositeAlg) parsePublic(b []byte) (*compositePublicKey, error) {
 		if k.rsa, err = x509.ParsePKCS1PublicKey(trad); err != nil {
 			return nil, fmt.Errorf("%s: RSA public key (RSAPublicKey): %w", a.name, err)
 		}
+		if n := k.rsa.N.BitLen(); n != a.rsaBits() {
+			return nil, fmt.Errorf("%s: the RSA key has %d bits, not %d", a.name, n, a.rsaBits())
+		}
 	default:
 		if len(trad) != ed25519.PublicKeySize {
 			return nil, fmt.Errorf("%s: Ed25519 public key of %d bytes", a.name, len(trad))

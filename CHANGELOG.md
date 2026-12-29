@@ -14,6 +14,56 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Fixed
+
+- RADIUS: a UDP reply with the right identifier but an authenticator that
+  does not verify is silently discarded, as RFC 2865 §4.2 asks, and idpdbg
+  keeps waiting for the server's own answer until the timeout, so a spoofed
+  datagram can no longer hide it. A reply that does not authenticate no longer reports an
+  outcome (`Access-Accept`, `Disconnect-ACK`, a recorded accounting
+  record). It now fails the outcome check instead, and the BlastRADIUS
+  probe does not judge such a reply.
+- RADIUS EAP-TTLS with inner MS-CHAPv2: an Access-Accept without
+  MS-CHAP2-Success (`S=`) now warns that the server never proved it knows
+  the password.
+- Kerberos:
+  - An empty PA-ETYPE-INFO2 or PA-ETYPE-INFO from a KDC is refused with a
+    clear error. Before, it caused a recovered panic inside the Kerberos
+    library.
+  - The local KDC relay serves at most 8 connections at once and reads
+    frames as they arrive, instead of allocating the announced length up
+    front.
+  - `krbSend` stops when the call is cancelled.
+- TLS matrix: a second Certificate message, or one after
+  CertificateVerify, ends the handshake. Before, the reported chain could
+  differ from the key that signed.
+- Composite ML-DSA public keys are refused when the RSA component's size
+  differs from the one the algorithm name fixes, as private keys already
+  were.
+- PQC assessment grades an AKP JWK by the key it carries. An entry whose
+  `pub` does not parse no longer counts as post-quantum or CNSA 2.0.
+- `vp.dc_response` checks each presented credential against its DCQL
+  query's format and its `vct_values` or `doctype_value`, which
+  `vp.dc_request` now keeps in `verifier_state`. Before, a wallet could
+  answer with another credential type from the same issuer. A query
+  answered with an empty array, or with no array, now fails, as does a
+  response in which no presentation passed all its checks. A presentation
+  counts as verified only from an issuer the caller trusts; an mdoc
+  checked without `trust_anchors` makes that check a warning, not a pass.
+- WS-Trust: `wstrust.validate` and `wstrust.cancel` read the status and
+  RequestedTokenCancelled of the RequestSecurityTokenResponse itself, not
+  any element of that name elsewhere in the message. After a cancel,
+  `validate_after` passes only on an explicit status other than valid; an
+  answer without a status now fails that check.
+- SAML 1.1:
+  - Artifact resolution requires HTTP 200.
+  - `saml.login11` refuses an `acs_path` that is not a plain path starting
+    with `/`.
+- `nonce` and `expected_nonce` are identifiers, not destinations, for the
+  stored-secret guard.
+- `oidc.bcp_probe` compares origins case-insensitively when following
+  same-origin redirects.
+
 ## [0.73.2] - 2026-12-29
 
 ### Fixed

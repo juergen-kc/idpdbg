@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -28,12 +29,24 @@ const maxS2KIterations = 1_000_000
 // more than maxS2KIterations, or for 0, which RFC 3962 reads as 2^32.
 func checkS2KParams(pas types.PADataSequence) error {
 	for _, pa := range pas {
+		// gokrb5 takes the first entry of either list without checking that
+		// there is one, so an empty list would panic in it.
+		if pa.PADataType == patype.PA_ETYPE_INFO {
+			var info types.ETypeInfo
+			if info.Unmarshal(pa.PADataValue) == nil && len(info) == 0 {
+				return errors.New("the KDC sent an empty PA-ETYPE-INFO")
+			}
+			continue
+		}
 		if pa.PADataType != patype.PA_ETYPE_INFO2 {
 			continue
 		}
 		var info types.ETypeInfo2
 		if info.Unmarshal(pa.PADataValue) != nil {
 			continue
+		}
+		if len(info) == 0 {
+			return errors.New("the KDC sent an empty PA-ETYPE-INFO2")
 		}
 		for _, e := range info {
 			if len(e.S2KParams) != 4 {
@@ -76,6 +89,9 @@ func krbReplyS2KError(rep []byte) error {
 // whatever length the KDC announces (up to 4 GiB), so its exchanges go
 // through kdcRelay, which enforces the same cap as krbSend.
 const krbReplyLimit = 1 << 20
+
+// maxRelayConns caps the connections one kdcRelay serves at once.
+const maxRelayConns = 8
 
 // cappedKDCConfig returns a copy of cfg whose KDCs are local relays to the
 // real ones, over TCP only. The relays close once ctx ends or after a
@@ -127,6 +143,10 @@ func kdcRelay(ctx context.Context, target string, timeout time.Duration) (string
 			}
 		}()
 	}
+	// A Kerberos operation makes a handful of KDC exchanges at a time; any
+	// other local process could connect too, so cap the connections in
+	// flight (each may hold up to two 1 MiB frames).
+	slots := make(chan struct{}, maxRelayConns)
 	go func() {
 		defer func() { recover() }()
 		for {
@@ -135,7 +155,15 @@ func kdcRelay(ctx context.Context, target string, timeout time.Duration) (string
 				return
 			}
 			idle.Reset(2*time.Minute + 2*timeout)
-			go relayKRB(conn, target, timeout)
+			select {
+			case slots <- struct{}{}:
+				go func() {
+					defer func() { <-slots }()
+					relayKRB(conn, target, timeout)
+				}()
+			default:
+				conn.Close()
+			}
 		}
 	}()
 	return l.Addr().String(), nil
@@ -185,8 +213,12 @@ func readKRBFrame(r io.Reader) ([]byte, error) {
 	if n > krbReplyLimit {
 		return nil, errors.New("Kerberos message larger than 1 MiB")
 	}
-	b := make([]byte, 4+n)
-	copy(b, hdr)
-	_, err := io.ReadFull(r, b[4:])
-	return b, err
+	// Read what arrives rather than allocating the announced length up
+	// front, so a peer that announces 1 MiB and sends nothing holds little.
+	var buf bytes.Buffer
+	buf.Write(hdr)
+	if _, err := io.CopyN(&buf, r, int64(n)); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }

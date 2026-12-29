@@ -192,6 +192,10 @@ func resolveSAML11Artifacts(c *Ctx, cs *Checks, meta *idpMeta, arts []string, in
 		return nil, "", err
 	}
 	info["resolution_service"] = ars
+	if res.Status != 200 {
+		cs.add("artifact resolved", "fail", fmt.Sprintf("the artifact resolution service answered HTTP %d", res.Status), saml11Ref+" §3.1")
+		return nil, reqID, errors.New("artifact resolution failed")
+	}
 	rd, err := readMessageXML(res.Body)
 	if err != nil || rd.Root() == nil {
 		cs.add("artifact resolved", "fail", fmt.Sprintf("HTTP %d with a body that is not usable XML: %v", res.Status, err), saml11Ref+" §3.1")
@@ -231,6 +235,9 @@ func runSAMLLogin11(c *Ctx) (M, error) {
 		return nil, err
 	}
 	port, path := c.Int("acs_port"), c.Str("acs_path")
+	if !strings.HasPrefix(path, "/") || strings.ContainsAny(path, " {}") {
+		return nil, fmt.Errorf("acs_path %q: want a plain path starting with /", path)
+	}
 	acs := fmt.Sprintf("http://localhost:%d%s", port, path)
 	target := "idpdbg-" + randToken(12) // also this run's correlation value
 	u, err := url.Parse(sso)

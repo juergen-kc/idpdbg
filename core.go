@@ -470,6 +470,7 @@ var notDestinations = map[string]bool{
 	"endpoint_url": true, "applies_to": true, "wtrealm": true, "events": true, // where others send data, or identifiers
 	"bundle_endpoint_url": true, "endpoint_spiffe_id": true, // where a SPIRE server fetches a federated bundle
 	"expected_aud": true, "origin": true, "expected_origin": true, // compared with what a token or ceremony names, never fetched
+	"nonce": true, "expected_nonce": true,
 }
 
 // credentialParams hold private keys or other credentials. They are not

@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdh"
@@ -13,7 +14,9 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/hmac"
+	"crypto/mldsa"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha512"
 	"crypto/tls"
 	"crypto/x509"
@@ -21,6 +24,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"math/big"
@@ -37,6 +41,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jcmturner/gokrb5/v8/iana/patype"
+	krbtypes "github.com/jcmturner/gokrb5/v8/types"
 	agentv1 "github.com/spiffe/spire-api-sdk/proto/spire/api/server/agent/v1"
 	bundlev1 "github.com/spiffe/spire-api-sdk/proto/spire/api/server/bundle/v1"
 	entryv1 "github.com/spiffe/spire-api-sdk/proto/spire/api/server/entry/v1"
@@ -421,6 +427,13 @@ func TestWSTrustKeySizeBounded(t *testing.T) {
 // sr5TLSServer answers an mldsa87-only TLS 1.3 ClientHello with the given
 // leaf, a junk CertificateVerify and a valid Finished.
 func sr5TLSServer(t *testing.T, certDER []byte) string {
+	return sr5TLSServerWith(t, certDER, nil, nil)
+}
+
+// sr5TLSServerWith is sr5TLSServer with a CertificateVerify signer (nil
+// sends 64 zero bytes) and, when second is set, a second Certificate
+// message carrying it after CertificateVerify.
+func sr5TLSServerWith(t *testing.T, certDER []byte, sign func(transcriptHash []byte) []byte, second []byte) string {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -473,10 +486,7 @@ func sr5TLSServer(t *testing.T, certDER []byte) string {
 					b.AddUint24LengthPrefixed(func(b *cryptobyte.Builder) { b.AddBytes(certDER) })
 					b.AddUint16(0)
 				})
-				var vb cryptobyte.Builder
-				vb.AddUint16(0x0906)
-				vb.AddUint16LengthPrefixed(func(b *cryptobyte.Builder) { b.AddBytes(make([]byte, 64)) })
-				cert, cv := forgeMsg(11, cb.BytesOrPanic()), forgeMsg(15, vb.BytesOrPanic())
+				cert := forgeMsg(11, cb.BytesOrPanic())
 				transcript := append(append([]byte{}, h.msg...), sh...)
 				key, iv, shs, err := tls13ServerHandshakeKeys(sha512.New384, secret, transcript, 32)
 				if err != nil {
@@ -485,11 +495,31 @@ func sr5TLSServer(t *testing.T, certDER []byte) string {
 				th := sha512.New384()
 				th.Write(transcript)
 				th.Write(cert)
+				sig := make([]byte, 64)
+				if sign != nil {
+					sig = sign(th.Sum(nil))
+				}
+				var vb cryptobyte.Builder
+				vb.AddUint16(0x0906)
+				vb.AddUint16LengthPrefixed(func(b *cryptobyte.Builder) { b.AddBytes(sig) })
+				cv := forgeMsg(15, vb.BytesOrPanic())
 				th.Write(cv)
+				flight := append(append([]byte{}, cert...), cv...)
+				if second != nil {
+					var sb cryptobyte.Builder
+					sb.AddUint8(0)
+					sb.AddUint24LengthPrefixed(func(b *cryptobyte.Builder) {
+						b.AddUint24LengthPrefixed(func(b *cryptobyte.Builder) { b.AddBytes(second) })
+						b.AddUint16(0)
+					})
+					c2 := forgeMsg(11, sb.BytesOrPanic())
+					th.Write(c2)
+					flight = append(flight, c2...)
+				}
 				fk, _ := tls13Expand(sha512.New384, shs, "finished", nil, 48)
 				mac := hmac.New(sha512.New384, fk)
 				mac.Write(th.Sum(nil))
-				flight := append(append(cert, cv...), forgeMsg(20, mac.Sum(nil))...)
+				flight = append(flight, forgeMsg(20, mac.Sum(nil))...)
 				blk, _ := aes.NewCipher(key)
 				aead, _ := cipher.NewGCM(blk)
 				inner := append(flight, 22)
@@ -681,4 +711,262 @@ func TestSPIFFEIDsPassDestinationGuard(t *testing.T) {
 			t.Errorf("%q passed the guard", v)
 		}
 	}
+}
+
+// sr5SpoofServer answers each Access-Request with spoof (if set), a reply
+// whose authenticator is junk, and then, if genuine is set, a correctly
+// signed reply of that code.
+func sr5SpoofServer(t *testing.T, secret string, spoof, genuine byte) string {
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pc.Close() })
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			k, from, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			req, err := parseRadius(buf[:k])
+			if err != nil {
+				continue
+			}
+			mk := func(code byte, sign bool) []byte {
+				resp := &radPacket{Code: code, ID: req.ID, Auth: req.Auth, Attrs: []radAttr{{Type: attrMessageAuthenticator, Value: make([]byte, 16)}}}
+				out, _ := resp.encode()
+				if sign {
+					setMessageAuthenticator(out, []byte(secret), req.Auth[:])
+					copy(out[4:20], responseAuthenticator(out, req.Auth[:], []byte(secret)))
+				} else {
+					copy(out[4:20], bytes.Repeat([]byte{0x5a}, 16))
+				}
+				return out
+			}
+			if spoof != 0 {
+				pc.WriteTo(mk(spoof, false), from)
+			}
+			if genuine != 0 {
+				time.Sleep(30 * time.Millisecond)
+				pc.WriteTo(mk(genuine, true), from)
+			}
+		}
+	}()
+	return "radius://" + pc.LocalAddr().String()
+}
+
+// A datagram with the right identifier that does not authenticate neither
+// hides the server's own answer nor stands as an outcome.
+func TestRADIUSSpoofedReplyIgnored(t *testing.T) {
+	t.Setenv("IDPDBG_CONFIG", t.TempDir()+"/config.json")
+	const secret = "dummy-secret-r5"
+	args := func(srv string) M {
+		return M{"server": srv, "shared_secret": secret, "username": "alice", "password": "dummy-pw", "timeout": 3, "retries": 0}
+	}
+	res := run(t, "radius.access", args(sr5SpoofServer(t, secret, radAccessReject, radAccessAccept)), nil)
+	if c := checkOf(res, "access"); c == nil || c.Status != "pass" {
+		t.Errorf("a spoofed Reject hid the server's Accept: %v", c)
+	}
+	res = run(t, "radius.access", args(sr5SpoofServer(t, secret, radAccessAccept, 0)), nil)
+	if c := checkOf(res, "access"); c == nil || c.Status == "pass" {
+		t.Errorf("an unauthenticated Accept read as access: %v", c)
+	}
+	res = run(t, "radius.access", merge(args(sr5SpoofServer(t, secret, radAccessReject, radAccessReject)), M{"probe_blastradius": true}), nil)
+	for _, c := range res["checks"].(Checks) {
+		if c.Name == "server requires Message-Authenticator in Access-Requests" && c.Status == "fail" && strings.Contains(c.Detail, "Reject") {
+			// The probe got the genuine signed Reject; that is a real answer.
+			return
+		}
+	}
+	t.Error("the BlastRADIUS probe did not judge the server's own answer")
+}
+
+// An empty ETYPE-INFO2 or ETYPE-INFO list is refused before gokrb5, which
+// would index its first entry, sees it.
+func TestKRBEmptyETypeInfoRefused(t *testing.T) {
+	empty := []byte{0x30, 0x00} // SEQUENCE OF with no entries
+	for _, typ := range []int32{patype.PA_ETYPE_INFO2, patype.PA_ETYPE_INFO} {
+		if err := checkS2KParams(krbtypes.PADataSequence{{PADataType: typ, PADataValue: empty}}); err == nil {
+			t.Errorf("padata type %d: an empty list passed", typ)
+		}
+	}
+}
+
+// The KDC relay serves a bounded number of connections at once, and a peer
+// that announces a large frame but sends nothing holds no large buffer.
+func TestKDCRelayConnectionCap(t *testing.T) {
+	addr, err := kdcRelay(t.Context(), "127.0.0.1:9", 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var conns []net.Conn
+	for range maxRelayConns {
+		c, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Write([]byte{0, 0x0f, 0xff, 0xff}) // announces about 1 MiB, sends nothing
+		conns = append(conns, c)
+	}
+	defer func() {
+		for _, c := range conns {
+			c.Close()
+		}
+	}()
+	time.Sleep(100 * time.Millisecond)
+	extra, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer extra.Close()
+	extra.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := extra.Read(make([]byte, 1)); err != io.EOF {
+		t.Errorf("a connection over the cap was not closed: %v", err)
+	}
+}
+
+// The chain reported is the one whose key signed: a second Certificate
+// after CertificateVerify ends the handshake.
+func TestTLSMatrixSecondCertificateRefused(t *testing.T) {
+	t.Setenv("IDPDBG_CONFIG", t.TempDir()+"/config.json")
+	mk, _ := mldsa.GenerateKey(mldsa.MLDSA87())
+	leaf := matrixCert(t, mk).Certificate[0]
+	sign := func(th []byte) []byte {
+		msg := append(bytes.Repeat([]byte{0x20}, 64), "TLS 1.3, server CertificateVerify\x00"...)
+		sig, err := mk.Sign(rand.Reader, append(msg, th...), crypto.Hash(0))
+		if err != nil {
+			t.Error(err)
+		}
+		return sig
+	}
+	ca, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(9), Subject: pkix.Name{CommonName: "r5-other"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	other, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, ca.Public(), ca)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Control: the genuine flight is supported.
+	res := run(t, "tls.probe", M{"host": sr5TLSServerWith(t, leaf, sign, nil), "matrix": true, "versions": false, "timeout": 5}, nil)
+	if c := checkOf(res, "TLS 1.3 signature algorithms"); c == nil || c.Status != "pass" {
+		t.Fatalf("control: %v", c)
+	}
+	res = run(t, "tls.probe", M{"host": sr5TLSServerWith(t, leaf, sign, other), "matrix": true, "versions": false, "timeout": 5}, nil)
+	if c := checkOf(res, "TLS 1.3 signature algorithms"); c != nil && c.Status == "pass" {
+		t.Errorf("a second Certificate after CertificateVerify was accepted: %s", c.Detail)
+	}
+}
+
+// A composite public key is only accepted with the RSA size its name fixes.
+func TestCompositePublicRSASize(t *testing.T) {
+	mk, _ := mldsa.GenerateKey(mldsa.MLDSA44())
+	small, _ := rsa.GenerateKey(rand.Reader, 1024)
+	b := append(mk.PublicKey().Bytes(), x509.MarshalPKCS1PublicKey(&small.PublicKey)...)
+	if _, err := compositeByOID["1.3.6.1.5.5.7.6.37"].parsePublic(b); err == nil || !strings.Contains(err.Error(), "bits") {
+		t.Error("a 1024-bit RSA component was accepted under an RSA2048 name")
+	}
+}
+
+// An AKP JWK is graded by the key it carries, not the alg it names.
+func TestAKPJWKGradedByKey(t *testing.T) {
+	if _, q := jwkQuantum(M{"kty": "AKP", "alg": "ML-DSA-87"}); q == joseSigAlg("ML-DSA-87") {
+		t.Error("an AKP entry without a key was graded as post-quantum")
+	}
+	if cnsaJWK(M{"kty": "AKP", "alg": "ML-DSA-87", "pub": "AAAA"}) != "" {
+		t.Error("an AKP entry with a junk key counted for CNSA 2.0")
+	}
+	mk, _ := mldsa.GenerateKey(mldsa.MLDSA87())
+	good := M{"kty": "AKP", "alg": "ML-DSA-87", "pub": base64.RawURLEncoding.EncodeToString(mk.PublicKey().Bytes())}
+	if _, q := jwkQuantum(good); q != joseSigAlg("ML-DSA-87") {
+		t.Errorf("a real ML-DSA-87 key graded %q", q)
+	}
+}
+
+// WS-Trust Validate reads the status of the RSTR, not a Status element
+// anywhere else in the message.
+func TestWSTrustValidateStatusScoped(t *testing.T) {
+	t.Setenv("IDPDBG_CONFIG", t.TempDir()+"/config.json")
+	sts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/soap+xml")
+		io.WriteString(w, `<s:Envelope xmlns:s="`+nsSOAP12+`"><s:Header><trust:Status xmlns:trust="`+nsTrust13+`"><trust:Code>`+nsTrust13+`/status/valid</trust:Code></trust:Status></s:Header>`+
+			`<s:Body><trust:RequestSecurityTokenResponse xmlns:trust="`+nsTrust13+`"/></s:Body></s:Envelope>`)
+	}))
+	defer sts.Close()
+	res, err := runOp(context.Background(), findOp("wstrust.validate"), M{"endpoint": sts.URL + "/trust", "token": "<saml:Assertion xmlns:saml='urn:oasis:names:tc:SAML:2.0:assertion'/>", "timeout": 5}, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := checkOf(res, "the STS says the token is valid"); c != nil && c.Status == "pass" {
+		t.Error("a Status in the SOAP header was taken as the token's status")
+	}
+}
+
+// SAML 1.1 login refuses an acs_path that is not a plain path, and nonce
+// parameters are identifiers, not destinations.
+func TestSAML11ACSPathAndNonceIdentifiers(t *testing.T) {
+	t.Setenv("IDPDBG_CONFIG", t.TempDir()+"/config.json")
+	for _, p := range []string{"", "acs", "/a {x}"} {
+		_, err := runOp(context.Background(), findOp("saml.login11"), M{"sso_url": "https://idp.example/sso", "acs_path": p, "open_browser": false, "wait": 1}, true, nil)
+		if err == nil || !strings.Contains(err.Error(), "acs_path") {
+			t.Errorf("acs_path %q: %v", p, err)
+		}
+	}
+	if !notDestinations["nonce"] || !notDestinations["expected_nonce"] {
+		t.Error("nonce parameters are treated as destinations")
+	}
+}
+
+// A vp_token whose queried id maps to an empty array, or to no array,
+// verifies nothing and must fail.
+func TestDCResponseEmptyPresentationsFail(t *testing.T) {
+	t.Setenv("IDPDBG_CONFIG", t.TempDir()+"/config.json")
+	dr := run(t, "vp.dc_request", M{"origin": "https://verifier.example", "vct": "urn:eudi:pid:1"}, nil)
+	for _, tok := range []string{`{"credential":[]}`, `{"credential":"x"}`} {
+		res := run(t, "vp.dc_response", M{"response": `{"vp_token":` + tok + `}`, "verifier_state": dr["verifier_state"]}, nil)
+		wantStatus(t, res, "credential query credential answered", "fail")
+		wantStatus(t, res, "at least one presentation verified", "fail")
+	}
+	// A presentation that decodes but fails its checks is not verified.
+	res := run(t, "vp.dc_response", M{"response": `{"vp_token":{"credential":["eyJhbGciOiJub25lIn0.eyJ2Y3QiOiJ4In0.~"]}}`, "verifier_state": dr["verifier_state"]}, nil)
+	wantStatus(t, res, "at least one presentation verified", "fail")
+}
+
+// After a cancel, a validate answer without any status does not show that
+// the token is gone.
+func TestWSTrustCancelNeedsExplicitStatus(t *testing.T) {
+	t.Setenv("IDPDBG_CONFIG", t.TempDir()+"/config.json")
+	sts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/soap+xml")
+		inner := `<trust:RequestSecurityTokenResponse xmlns:trust="` + nsTrust13 + `"/>`
+		if bytes.Contains(b, []byte("CancelTarget")) {
+			inner = `<trust:RequestSecurityTokenResponse xmlns:trust="` + nsTrust13 + `"><trust:RequestedTokenCancelled/></trust:RequestSecurityTokenResponse>`
+		}
+		io.WriteString(w, `<s:Envelope xmlns:s="`+nsSOAP12+`"><s:Body>`+inner+`</s:Body></s:Envelope>`)
+	}))
+	defer sts.Close()
+	res, err := runOp(context.Background(), findOp("wstrust.cancel"), M{"endpoint": sts.URL + "/trust", "token": "<saml:Assertion xmlns:saml='urn:oasis:names:tc:SAML:2.0:assertion'/>", "validate_after": true, "timeout": 5}, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantStatus(t, res, "STS cancelled the token (RequestedTokenCancelled)", "pass")
+	wantStatus(t, res, "a cancelled token no longer validates", "fail")
+}
+
+// A presentation counts as verified only from an issuer the caller trusts.
+func TestDCResponseVerifiedNeedsTrustedIssuer(t *testing.T) {
+	is := newMockIssuer(t)
+	mdl := run(t, "vci.issue", M{"offer": is.offer(), "tx_code": "1234", "configuration_id": "mdl", "allow_private_urls": true}, nil)
+	mk, _ := json.Marshal(mdl["holder_key"])
+	const origin = "https://verifier.example"
+	dr := run(t, "vp.dc_request", M{"origin": origin, "doc_type": "org.iso.18013.5.1.mDL", "claims": "org.iso.18013.5.1/family_name"}, nil)
+	rb, _ := json.Marshal(dr["dc_request"])
+	wallet := run(t, "vp.present", M{"request": string(rb), "origin": origin, "credential": mdl["credentials"].([]string)[0], "holder_key": string(mk)}, nil)
+	answer, _ := json.Marshal(wallet["dc_api_response"])
+	check := M{"response": string(answer), "verifier_state": dr["verifier_state"]}
+	// Without trust_anchors the document signer is not chained to an IACA.
+	wantStatus(t, run(t, "vp.dc_response", check, nil), "at least one presentation verified", "warn")
+	check["trust_anchors"] = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: is.mdoc.iaca.Raw}))
+	wantStatus(t, run(t, "vp.dc_response", check, nil), "at least one presentation verified", "pass")
 }

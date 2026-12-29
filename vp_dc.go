@@ -174,6 +174,76 @@ func dcRequestCore(c *Ctx, cs *Checks, in string) (*vpRequest, error) {
 
 // ---- the verifier's side ----
 
+// dcqlMeta keeps, per credential query id, what a presented credential
+// must be: its format and the vct_values or doctype_value of its meta.
+func dcqlMeta(q M) map[string]dcqlWant {
+	out := map[string]dcqlWant{}
+	qs, _ := q["credentials"].([]any)
+	if qs == nil {
+		if l, ok := q["credentials"].([]M); ok {
+			for _, m := range l {
+				qs = append(qs, map[string]any(m))
+			}
+		}
+	}
+	for _, x := range qs {
+		m, ok := x.(map[string]any)
+		if !ok {
+			continue
+		}
+		w := dcqlWant{Format: str(m["format"])}
+		meta, _ := m["meta"].(map[string]any)
+		if mm, ok := m["meta"].(M); ok {
+			meta = mm
+		}
+		if meta != nil {
+			w.Doctype = str(meta["doctype_value"])
+			switch v := meta["vct_values"].(type) {
+			case []string:
+				w.VCT = v
+			case []any:
+				for _, e := range v {
+					w.VCT = append(w.VCT, str(e))
+				}
+			}
+		}
+		out[str(m["id"])] = w
+	}
+	return out
+}
+
+type dcqlWant struct {
+	Format  string   `json:"format,omitempty"`
+	VCT     []string `json:"vct_values,omitempty"`
+	Doctype string   `json:"doctype_value,omitempty"`
+}
+
+// checkDCQLMeta holds a presented credential to its query's format and
+// meta, so that a wallet cannot answer a query with another credential
+// type from the same trusted issuer (OpenID4VP §6.1).
+func checkDCQLMeta(cs *Checks, prefix string, w dcqlWant, res M) {
+	format := str(res["format"])
+	if w.Format != "" {
+		cs.ok(w.Format == format, prefix+"format is the one the query asked for", format+" for "+w.Format, vpRef+" §6.1")
+	}
+	if format == "dc+sd-jwt" && len(w.VCT) > 0 {
+		claims, _ := res["claims"].(M)
+		got := str(claims["vct"])
+		cs.ok(contains(w.VCT, got), prefix+"vct is one the query asked for", "vct="+got+"; asked for "+strings.Join(w.VCT, ", "), vpRef+" Appendix B.3.5")
+	}
+	if format == "mso_mdoc" && w.Doctype != "" {
+		docs, _ := res["documents"].([]M)
+		ok := len(docs) > 0
+		var got []string
+		for _, d := range docs {
+			dt := str(d["doc_type"])
+			got = append(got, dt)
+			ok = ok && dt == w.Doctype
+		}
+		cs.ok(ok, prefix+"docType is the one the query asked for", strings.Join(got, ", ")+"; asked for "+w.Doctype, vpRef+" Appendix B.2.5")
+	}
+}
+
 func dcqlFromParams(c *Ctx) (M, []string, error) {
 	if s := c.Str("dcql_query"); s != "" {
 		var q M
@@ -241,7 +311,7 @@ func runVPDCRequest(c *Ctx) (M, error) {
 	mode := c.Str("response_mode")
 	nonce := randToken(24)
 	data := M{"response_type": "vp_token", "response_mode": mode, "nonce": nonce, "dcql_query": dcql}
-	state := M{"origins": origins, "nonce": nonce, "response_mode": mode, "credential_ids": ids}
+	state := M{"origins": origins, "nonce": nonce, "response_mode": mode, "credential_ids": ids, "credential_meta": dcqlMeta(dcql)}
 	if mode == "dc_api.jwt" {
 		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if err != nil {
@@ -328,11 +398,12 @@ func runVPDCResponse(c *Ctx) (M, error) {
 	out := M{}
 	defer func() { out["checks"] = cs }()
 	var st struct {
-		Origins       []string `json:"origins"`
-		Nonce         string   `json:"nonce"`
-		ResponseMode  string   `json:"response_mode"`
-		CredentialIDs []string `json:"credential_ids"`
-		EncryptionKey M        `json:"encryption_key"`
+		Origins        []string            `json:"origins"`
+		Nonce          string              `json:"nonce"`
+		ResponseMode   string              `json:"response_mode"`
+		CredentialIDs  []string            `json:"credential_ids"`
+		CredentialMeta map[string]dcqlWant `json:"credential_meta"`
+		EncryptionKey  M                   `json:"encryption_key"`
 	}
 	if s := c.Str("verifier_state"); s != "" {
 		if err := json.Unmarshal([]byte(s), &st); err != nil {
@@ -420,17 +491,23 @@ func runVPDCResponse(c *Ctx) (M, error) {
 	}
 	sort.Strings(ids)
 	for _, id := range st.CredentialIDs {
-		cs.ok(vt[id] != nil, "credential query "+id+" answered", "", vpRef+" §8.1")
+		list, _ := vt[id].([]any)
+		cs.ok(len(list) > 0, "credential query "+id+" answered", "with a non-empty array of presentations", vpRef+" §8.1")
 	}
 	var presented []M
+	verified, unanchored := 0, 0
 	for _, id := range ids {
 		if len(st.CredentialIDs) > 0 && !contains(st.CredentialIDs, id) {
 			cs.add("credential query "+id, "fail", "not a query of the request", vpRef+" §8.1")
 		}
-		list, _ := vt[id].([]any)
+		list, isList := vt[id].([]any)
+		if !isList || len(list) == 0 {
+			cs.add("credential query "+id+" presentations", "fail", "not a non-empty array of presentations", vpRef+" §8.1")
+		}
 		for i, x := range list {
 			p := str(x)
 			prefix := fmt.Sprintf("%s[%d]: ", id, i)
+			before := len(cs)
 			var res M
 			var err error
 			// An SD-JWT always has ~ separators; an mdoc DeviceResponse is CBOR.
@@ -454,6 +531,9 @@ func runVPDCResponse(c *Ctx) (M, error) {
 			for _, ck := range sub {
 				ck.Name = prefix + ck.Name
 				cs = append(cs, ck)
+			}
+			if w, ok := st.CredentialMeta[id]; ok {
+				checkDCQLMeta(&cs, prefix, w, res)
 			}
 			// Without proof of possession a presentation could be one copied
 			// from elsewhere: here binding is required, not just checked.
@@ -481,9 +561,39 @@ func runVPDCResponse(c *Ctx) (M, error) {
 			delete(res, "checks")
 			res["credential_query"] = id
 			presented = append(presented, res)
+			// Verified: no check this presentation added (its own, its
+			// binding and its DCQL meta) failed, it answers a query of the
+			// request, and its issuer is established by trust material the
+			// caller gave: the issuer signature with a trusted key (SD-JWT),
+			// or every document signer chained to a trusted IACA (mdoc).
+			ok := len(st.CredentialIDs) == 0 || contains(st.CredentialIDs, id)
+			anchors, anchored := 0, true
+			for _, ck := range cs[before:] {
+				ok = ok && ck.Status != "fail"
+				name := strings.TrimPrefix(ck.Name, prefix)
+				if res["format"] == "mso_mdoc" && strings.HasSuffix(name, "document signer chains to a trusted IACA") ||
+					res["format"] != "mso_mdoc" && name == "issuer signature" {
+					anchors++
+					anchored = anchored && ck.Status == "pass"
+				}
+			}
+			switch {
+			case ok && anchors > 0 && anchored:
+				verified++
+			case ok:
+				unanchored++
+			}
 		}
 	}
 	out["presentations"] = presented
+	switch d := fmt.Sprintf("%d of %d presentation(s) without a failed check and from a trusted issuer", verified, len(presented)); {
+	case verified > 0:
+		cs.add("at least one presentation verified", "pass", d, vpRef+" §8.1")
+	case unanchored > 0:
+		cs.add("at least one presentation verified", "warn", d+"; the issuer is not established: pass issuer, jwks or pem (SD-JWT) or trust_anchors (mdoc)", vpRef+" §8.1")
+	default:
+		cs.add("at least one presentation verified", "fail", d, vpRef+" §8.1")
+	}
 	cs.add("origin binding", "info", "presentations were checked against "+origin+" (KB-JWT aud origin:"+origin+", mdoc OpenID4VPDCAPIHandover)", dcRef+".4")
 	return out, nil
 }

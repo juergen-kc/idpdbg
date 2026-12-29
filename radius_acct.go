@@ -84,6 +84,7 @@ func radiusTransact(c *Ctx, srv radiusServer, cs *Checks, out M, req *radPacket,
 		return nil, err
 	}
 	defer rc.Close()
+	rc.secret = secret
 	if tlsInfo != nil {
 		out["tls"] = tlsInfo
 	}
@@ -99,12 +100,18 @@ func radiusTransact(c *Ctx, srv radiusServer, cs *Checks, out M, req *radPacket,
 	if c.Bool("trace") {
 		out["response_hex"] = hex.EncodeToString(resp)
 	}
-	p, _ := responseChecks(cs, resp, req, secret, srv)
+	p, good := responseChecks(cs, resp, req, secret, srv)
 	if p == nil {
 		return nil, nil
 	}
 	out["response"] = describePacket(p)
 	out["response_time_ms"] = took.Milliseconds()
+	if !good {
+		// Its code and attributes are not the server's to trust: report no
+		// outcome rather than one a forged packet chose.
+		cs.add("response authenticates", "fail", "the "+radCodeName(p.Code)+" does not authenticate with this shared secret, so its outcome is not reported", ref)
+		return nil, nil
+	}
 	return p, nil
 }
 

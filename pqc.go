@@ -117,7 +117,12 @@ func jwkQuantum(k M) (desc, q string) {
 	case "OKP":
 		return str(k["crv"]), qsClassical
 	case "AKP":
+		// Grade the key it carries, not the alg it claims: an entry whose
+		// pub does not parse as that algorithm's key is not a PQ key.
 		alg := str(k["alg"])
+		if _, err := jwkPublicKey(k); err != nil {
+			return alg + " (unusable key: " + err.Error() + ")", qsUnknown
+		}
 		return alg, joseSigAlg(alg)
 	case "oct":
 		return "symmetric", qsSymmetric
@@ -180,6 +185,9 @@ func jwkForEncryption(k M) bool {
 func cnsaJWK(k M) string {
 	switch str(k["kty"]) {
 	case "AKP":
+		if _, err := jwkPublicKey(k); err != nil {
+			return ""
+		}
 		return cnsaJOSEAlg(str(k["alg"])) // only ML-DSA-87 qualifies
 	case "EC":
 		if c := str(k["crv"]); c == "P-384" || c == "P-521" {

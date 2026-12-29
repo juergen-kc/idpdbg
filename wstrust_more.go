@@ -399,8 +399,12 @@ func runWSTrustCancel(c *Ctx) (M, error) {
 		return out, nil
 	}
 	var done []*etree.Element
-	findAll(root, "RequestedTokenCancelled", &done)
-	if !cs.ok(len(done) > 0, "STS cancelled the token (RequestedTokenCancelled)", "", trustRef+" §6") {
+	if r := firstRSTR(root); r != nil {
+		if e := kid(r, "RequestedTokenCancelled"); e != nil {
+			done = append(done, e)
+		}
+	}
+	if !cs.ok(len(done) > 0, "STS cancelled the token (RequestedTokenCancelled)", "in the RequestSecurityTokenResponse", trustRef+" §6") {
 		return out, nil
 	}
 	if c.Bool("validate_after") {
@@ -409,7 +413,11 @@ func runWSTrustCancel(c *Ctx) (M, error) {
 			return out, err
 		}
 		out["validate_after"] = M{"status_code": vres["status_code"], "reason": vres["reason"]}
-		cs.ok(!strings.HasSuffix(str(vres["status_code"]), "/status/valid"), "a cancelled token no longer validates", str(vres["status_code"])+" "+str(vres["reason"]), trustRef+" §6")
+		// Only an explicit status other than valid shows the token is gone;
+		// a fault or an answer without a status shows nothing.
+		code := str(vres["status_code"])
+		cs.ok(code != "" && !strings.HasSuffix(code, "/status/valid"), "a cancelled token no longer validates",
+			map[bool]string{true: code + " " + str(vres["reason"]), false: "the STS returned no validation status, so this could not be determined"}[code != ""], trustRef+" §6")
 	}
 	return out, nil
 }

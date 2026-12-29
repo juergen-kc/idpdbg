@@ -391,27 +391,29 @@ func (s *krbSetup) client(c *Ctx) (*client.Client, error) {
 
 // krbSend exchanges one message with a KDC over TCP (RFC 4120 §7.2.2).
 func krbSend(c *Ctx, kdc string, msg []byte) ([]byte, error) {
-	conn, err := net.DialTimeout("tcp", kdc, time.Duration(c.Int("timeout"))*time.Second)
+	ctx := c.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	timeout := time.Duration(c.Int("timeout")) * time.Second
+	conn, err := (&net.Dialer{Timeout: timeout}).DialContext(ctx, "tcp", kdc)
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(time.Duration(c.Int("timeout")) * time.Second))
+	// A cancelled call (MCP notifications/cancelled) ends a stalled exchange.
+	defer context.AfterFunc(ctx, func() { conn.SetDeadline(time.Now()) })()
+	conn.SetDeadline(time.Now().Add(timeout))
 	hdr := make([]byte, 4)
 	binary.BigEndian.PutUint32(hdr, uint32(len(msg)))
 	if _, err := conn.Write(append(hdr, msg...)); err != nil {
 		return nil, err
 	}
-	if _, err := io.ReadFull(conn, hdr); err != nil {
+	b, err := readKRBFrame(conn)
+	if err != nil {
 		return nil, err
 	}
-	n := binary.BigEndian.Uint32(hdr)
-	if n > krbReplyLimit {
-		return nil, errors.New("KDC reply larger than 1 MiB")
-	}
-	b := make([]byte, n)
-	_, err = io.ReadFull(conn, b)
-	return b, err
+	return b[4:], nil
 }
 
 func describeKRBError(e messages.KRBError) M {

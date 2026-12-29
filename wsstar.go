@@ -108,6 +108,20 @@ func describeSAML11(cs *Checks, a *etree.Element, ex *samlExpect) M {
 
 func wsuTime(el *etree.Element) (time.Time, bool) { return samlTime(text(el)) }
 
+// firstRSTR returns the first RequestSecurityTokenResponse in a reply
+// (the root itself, or one in the Body or a collection), or nil.
+func firstRSTR(root *etree.Element) *etree.Element {
+	if root.Tag == "RequestSecurityTokenResponse" {
+		return root
+	}
+	var rstrs []*etree.Element
+	findAll(root, "RequestSecurityTokenResponse", &rstrs)
+	if len(rstrs) == 0 {
+		return nil
+	}
+	return rstrs[0]
+}
+
 // analyzeRSTR checks a RequestSecurityTokenResponse and the token inside it.
 func analyzeRSTR(cs *Checks, root *etree.Element, ex *samlExpect, ref string) (M, error) {
 	var rstrs []*etree.Element
@@ -588,9 +602,15 @@ func runWSTrustValidate(c *Ctx) (M, error) {
 		cs.add("STS response", "fail", "SOAP fault: "+f+unsupportedHint(f, "Validate"), "WS-Trust 1.3 §11")
 		return out, nil
 	}
+	// The status is the RSTR's own, not any Status element elsewhere in
+	// the message (a header, the returned token).
 	var st []*etree.Element
-	findAll(root, "Status", &st)
-	if !cs.ok(len(st) > 0, "validation status returned", "", "WS-Trust 1.3 §7") {
+	if r := firstRSTR(root); r != nil {
+		if e := kid(r, "Status"); e != nil {
+			st = append(st, e)
+		}
+	}
+	if !cs.ok(len(st) > 0, "validation status returned", "in the RequestSecurityTokenResponse", "WS-Trust 1.3 §7") {
 		return out, nil
 	}
 	code := text(kid(st[0], "Code"))

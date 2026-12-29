@@ -75,7 +75,7 @@ func followAuth(c *Ctx, start string) (authOutcome, error) {
 		if err != nil {
 			return ""
 		}
-		return p.Scheme + "://" + p.Host
+		return strings.ToLower(p.Scheme + "://" + p.Host) // scheme and host are case-insensitive
 	}
 	asOrigin := origin(start)
 	for hop := 0; hop < 6; hop++ {

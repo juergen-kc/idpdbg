@@ -816,6 +816,7 @@ func runRadiusEAP(c *Ctx) (M, error) {
 		return out, err
 	}
 	defer rc.Close()
+	rc.secret = r.secret
 	r.rc = rc
 	if tlsInfo != nil {
 		out["radsec"] = tlsInfo
@@ -1070,6 +1071,9 @@ func (r *eapRun) finish() {
 	if r.mschapOK != nil {
 		r.cs.ok(*r.mschapOK, "MS-CHAPv2 authenticator response (the server knows the password)",
 			map[bool]string{true: "S= matches", false: "wrong: the server did not prove it knows the password"}[*r.mschapOK], "RFC 2759 §8.7")
+	} else if r.mschapAuth != "" && p.Code == radAccessAccept {
+		r.cs.add("MS-CHAPv2 authenticator response (the server knows the password)", "warn",
+			"the server accepted without sending MS-CHAP2-Success (S=), so it never proved it knows the password", "RFC 2759 §8.7")
 	}
 	if r.innerResult != "" {
 		r.out["inner_result"] = r.innerResult

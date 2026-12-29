@@ -77,6 +77,10 @@ type radiusConn struct {
 	srv    radiusServer
 	tlsCon *tls.Conn
 	udp    net.Conn
+	// secret, when set, lets exchange discard a UDP datagram that carries
+	// the right identifier but does not authenticate, as RFC 2865 §4.2
+	// asks, so a spoofed answer cannot hide the server's own.
+	secret []byte
 }
 
 func dialRadius(c *Ctx, srv radiusServer) (*radiusConn, M, error) {
@@ -199,6 +203,17 @@ func (rc *radiusConn) exchange(pkt []byte, tries int) ([]byte, time.Duration, er
 		}
 	}
 	buf := make([]byte, 4096)
+	var unverified []byte // the first ID-matching answer that did not authenticate
+	authentic := func(b []byte) bool {
+		if rc.secret == nil || len(pkt) < 20 {
+			return true
+		}
+		n := int(binary.BigEndian.Uint16(b[2:]))
+		if n < 20 || n > len(b) {
+			return false
+		}
+		return hmac.Equal(b[4:20], responseAuthenticator(b[:n], pkt[4:20], rc.secret))
+	}
 	for try := 0; try < max(tries, 1); try++ {
 		if err := ctx.Err(); err != nil {
 			return nil, 0, err
@@ -225,14 +240,23 @@ func (rc *radiusConn) exchange(pkt []byte, tries int) ([]byte, time.Duration, er
 				return nil, 0, fmt.Errorf("%s: %w (nothing listens on that port?)", rc.srv.addr, err)
 			}
 			if n >= 20 && buf[1] == pkt[1] {
-				return append([]byte(nil), buf[:n]...), time.Since(start), nil
+				b := append([]byte(nil), buf[:n]...)
+				if authentic(b) {
+					return b, time.Since(start), nil
+				}
+				// Silently discarded (RFC 2865 §4.2); the first is kept and
+				// returned, to fail its checks, only if no authenticated
+				// answer comes before the deadline (a wrong shared secret).
+				if unverified == nil {
+					unverified = b
+				}
 			}
 		}
 		if !time.Now().Before(deadline) {
 			break
 		}
 	}
-	return nil, time.Since(start), nil
+	return unverified, time.Since(start), nil
 }
 
 func tlsKeyPair(certPEM, keyPEM string) (tls.Certificate, error) {
@@ -471,6 +495,7 @@ func runRadiusAccess(c *Ctx) (M, error) {
 		return out, err
 	}
 	defer rc.Close()
+	rc.secret = secret
 	if tlsInfo != nil {
 		out["tls"] = tlsInfo
 	}
@@ -485,12 +510,16 @@ func runRadiusAccess(c *Ctx) (M, error) {
 	if c.Bool("trace") {
 		out["response_hex"] = hex.EncodeToString(resp)
 	}
-	p, _ := responseChecks(&cs, resp, req, secret, srv)
+	p, good := responseChecks(&cs, resp, req, secret, srv)
 	if p == nil {
 		return out, nil
 	}
 	out["response"] = describePacket(p)
 	out["response_time_ms"] = took.Milliseconds()
+	if !good {
+		cs.add("access", "fail", "the "+radCodeName(p.Code)+" does not authenticate with this shared secret, so it is not the server's answer to trust: a different shared secret, or a forged or altered response", radiusRef+" §3")
+		return out, nil
+	}
 	msg := string(p.get(attrReplyMessage))
 	switch p.Code {
 	case radAccessAccept:
@@ -564,6 +593,10 @@ func probeWithoutMA(c *Ctx, rc *radiusConn, secret []byte, srv radiusServer, cs 
 	if p != nil {
 		out["response"] = radCodeName(p.Code)
 	}
+	if n := int(binary.BigEndian.Uint16(resp[2:])); n < 20 || n > len(resp) || !hmac.Equal(resp[4:20], responseAuthenticator(resp[:n], req.Auth[:], secret)) {
+		cs.add("server requires Message-Authenticator in Access-Requests", "info", "an answer came that does not authenticate with this shared secret, so it cannot be judged", blastRADIUS)
+		return out
+	}
 	status := "fail"
 	if srv.radsec {
 		status = "info" // TLS protects RadSec
@@ -611,6 +644,7 @@ func runRadiusStatus(c *Ctx) (M, error) {
 		return out, err
 	}
 	defer rc.Close()
+	rc.secret = secret
 	if tlsInfo != nil {
 		out["tls"] = tlsInfo
 	}
@@ -623,8 +657,11 @@ func runRadiusStatus(c *Ctx) (M, error) {
 		map[bool]string{true: "", false: ": " + noAnswerHint(srv) + ", or Status-Server is not enabled (FreeRADIUS: the status virtual server)"}[resp != nil]), radStatusRef) {
 		return out, nil
 	}
-	p, _ := responseChecks(&cs, resp, req, secret, srv)
-	if p == nil {
+	p, good := responseChecks(&cs, resp, req, secret, srv)
+	if p == nil || !good {
+		if p != nil {
+			out["response"] = describePacket(p)
+		}
 		return out, nil
 	}
 	out["response"] = describePacket(p)

@@ -92,9 +92,24 @@ func TestDCAPIRoundTrip(t *testing.T) {
 					wantStatus(t, res, "credential query credential answered", "pass")
 					if kind == "mdoc" {
 						wantStatus(t, res, "credential[0]: device signature", "pass")
+						wantStatus(t, res, "credential[0]: docType is the one the query asked for", "pass")
 					} else {
+						wantStatus(t, res, "credential[0]: vct is one the query asked for", "pass")
 						wantStatus(t, res, "credential[0]: KB-JWT aud", "pass")
 						wantStatus(t, res, "credential[0]: issuer signature", "pass")
+					}
+
+					// The same answer held to a query for another credential type
+					// fails: a wallet cannot substitute one from the same issuer.
+					var vs M
+					json.Unmarshal([]byte(str(dr["verifier_state"])), &vs)
+					vs["credential_meta"] = M{"credential": M{"format": map[string]string{"mdoc": "mso_mdoc", "sd-jwt": "dc+sd-jwt"}[kind], "vct_values": []string{"urn:example:other:1"}, "doctype_value": "org.example.other"}}
+					vb, _ := json.Marshal(vs)
+					swapped := run(t, "vp.dc_response", merge(check, M{"verifier_state": string(vb)}), nil)
+					if kind == "mdoc" {
+						wantStatus(t, swapped, "credential[0]: docType is the one the query asked for", "fail")
+					} else {
+						wantStatus(t, swapped, "credential[0]: vct is one the query asked for", "fail")
 					}
 
 					// The same answer checked for another page fails the binding.

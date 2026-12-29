@@ -559,10 +559,18 @@ func (p *tlsMatrixProbe) handshake(ctx context.Context, h tlsHello) ([]*x509.Cer
 		}
 		switch m[0] {
 		case 11: // Certificate
+			// Exactly one, before CertificateVerify (RFC 8446 §4.4): a second
+			// would let the reported chain differ from the key that signed.
+			if chain != nil || verified {
+				return nil, errors.New("the server sent a second or late Certificate message")
+			}
 			if chain, err = parseTLS13Certificate(m[4:]); err != nil {
 				return nil, err
 			}
 		case 15: // CertificateVerify
+			if verified {
+				return nil, errors.New("the server sent a second CertificateVerify")
+			}
 			s := cryptobyte.String(m[4:])
 			var got uint16
 			var sig []byte
