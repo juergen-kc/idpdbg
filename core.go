@@ -660,6 +660,12 @@ func guardDestination(secret, name, s string, p Param, allowed map[string]bool) 
 		if !strings.Contains(s, "://") {
 			return nil
 		}
+		// A SPIFFE ID names a workload or agent; no operation connects to
+		// one (SPIRE is reached through server or a unix:// socket), so it
+		// is an identifier, not a destination.
+		if strings.HasPrefix(s, "spiffe://") {
+			return nil
+		}
 		// Anything that reads as an http(s) or ldap(s) URL is checked, whatever
 		// the parameter. Only parameters that carry content (a file, inline
 		// XML/PEM/JSON) may hold other text with "://" in it; the URLs inside

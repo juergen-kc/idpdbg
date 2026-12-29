@@ -587,7 +587,7 @@ func TestSPIREEntriesWithholdJoinTokenParent(t *testing.T) {
 	cder, _ := x509.CreateCertificate(rand.Reader, ctmpl, f.ca, ck.Public(), f.caKey)
 	cc, _ := x509.ParseCertificate(cder)
 	reviewProfile(t, M{"server": l.Addr().String(), "svid": certPEM(cc), "svid_key": keyPEM(ck), "bundle": certPEM(f.ca)})
-	for _, args := range []M{{}, {"id": "alias-1"}} {
+	for _, args := range []M{{}, {"id": "alias-1"}, {"spiffe_id": "spiffe://spire.test/node/web-1"}} {
 		res, err := runOp(context.Background(), findOp("spire.entries"), merge(M{"profile": "p"}, args), false, nil)
 		if err != nil {
 			t.Fatalf("%v: %v", args, err)
@@ -652,5 +652,33 @@ func TestMCPEOFCancelsCalls(t *testing.T) {
 		}
 	case <-time.After(30 * time.Second):
 		t.Fatal("serveMCP did not return")
+	}
+}
+
+// SPIFFE IDs are identifiers, not destinations: with a stored client SVID,
+// MCP calls that name a workload or agent are not refused, while a URL of a
+// scheme the guard cannot place still is.
+func TestSPIFFEIDsPassDestinationGuard(t *testing.T) {
+	reviewProfile(t, M{"server": "127.0.0.1:8081", "svid": "x", "svid_key": "dummy-key", "bundle": "x"})
+	for _, tc := range []struct {
+		op   string
+		args M
+	}{
+		{"spire.entries", M{"spiffe_id": "spiffe://spire.test/web"}},
+		{"spire.entries", M{"parent_id": "spiffe://spire.test/spire/server"}},
+		{"spire.entry_create", M{"spiffe_id": "spiffe://spire.test/web", "parent_id": "spiffe://spire.test/spire/server", "selectors": "unix:uid:1000"}},
+		{"spire.agent_ban", M{"id": "spiffe://spire.test/spire/agent/x"}},
+		{"spire.agent_delete", M{"id": "spiffe://spire.test/spire/agent/x"}},
+		{"spire.join_token", M{"agent_id": "spiffe://spire.test/node/a"}},
+		{"spire.mint", M{"spiffe_id": "spiffe://spire.test/web"}},
+	} {
+		if _, _, _, err := prepareGuarded(findOp(tc.op), merge(M{"profile": "p"}, tc.args), false); err != nil {
+			t.Errorf("%s %v: %v", tc.op, tc.args, err)
+		}
+	}
+	for _, v := range []string{"gopher://evil.example/x", "SPIFFE://spire.test/web", " spiffe://spire.test/web", "spiffex://spire.test/web"} {
+		if _, _, _, err := prepareGuarded(findOp("spire.entries"), M{"profile": "p", "spiffe_id": v}, false); err == nil {
+			t.Errorf("%q passed the guard", v)
+		}
 	}
 }

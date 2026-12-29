@@ -14,6 +14,16 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Fixed
+
+- Over MCP with a stored client SVID key, every SPIFFE ID argument was
+  refused as a destination the stored key could not go to, so
+  `spire.entries` filters, `spire.entry_create`, `spire.agent_ban`,
+  `spire.agent_delete`, `spire.join_token` with `agent_id` and `spire.mint`
+  failed. A SPIFFE ID names a workload or agent and is never connected to,
+  so it now passes; a URL of any other scheme the guard cannot place is
+  still refused.
+
 ## [0.73.1] - 2026-12-29
 
 ### Security
