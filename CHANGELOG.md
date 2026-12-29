@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.74.0] - 2026-12-29
+
 ### Fixed
 
 - RADIUS: a UDP reply with the right identifier but an authenticator that
@@ -1901,7 +1903,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.73.2...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.74.0...HEAD
+[0.74.0]: https://github.com/juergen-kc/idpdbg/compare/v0.73.2...v0.74.0
 [0.73.2]: https://github.com/juergen-kc/idpdbg/compare/v0.73.1...v0.73.2
 [0.73.1]: https://github.com/juergen-kc/idpdbg/compare/v0.73.0...v0.73.1
 [0.73.0]: https://github.com/juergen-kc/idpdbg/compare/v0.72.2...v0.73.0
