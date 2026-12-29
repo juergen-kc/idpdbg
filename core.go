@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/rand"
@@ -842,6 +843,9 @@ func runOp(ctx context.Context, op *Op, raw M, cli bool, log func(string, ...any
 	// to any origin in a later call. The operation used them internally.
 	withheld := 0
 	if res != nil && !cli && guard != nil {
+		// One pass to plain JSON first, so a token kept in a typed map or a
+		// struct is found and scrubbed like one in an M.
+		res = plainResult(res)
 		var minted []string
 		collectMinted(res, &minted)
 		withheld = len(minted)
@@ -973,14 +977,35 @@ func scrubValues(v any, scrub func(string) string) any {
 	return scrubValues(traceValue(v), scrub)
 }
 
-// traceValue turns recorded exchanges into plain JSON values.
+// plainResult is res with every value but its checks turned into plain JSON
+// values: the form the MCP caller receives, with nothing left in a Go type
+// that collectMinted or scrubValues would have to know about.
+func plainResult(res M) M {
+	out := make(M, len(res))
+	for k, v := range res {
+		if cs, ok := v.(Checks); ok {
+			out[k] = cs
+			continue
+		}
+		out[k] = traceValue(v)
+	}
+	return out
+}
+
+// traceValue turns a value (recorded exchanges, a typed result field) into
+// plain JSON values. Numbers stay json.Number, so they keep their exact
+// value; a value that cannot be marshalled is dropped.
 func traceValue(items any) any {
 	b, err := json.Marshal(items)
 	if err != nil {
 		return nil
 	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
 	var v any
-	_ = json.Unmarshal(b, &v)
+	if dec.Decode(&v) != nil {
+		return nil
+	}
 	return v
 }
 

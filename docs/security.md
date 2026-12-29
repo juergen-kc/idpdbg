@@ -58,8 +58,9 @@ explicitly is always used as given.
   returns neither the credential issued for a stored `tx_code` nor its
   holder key, and `jar` only signs a request object with a `client_key`
   passed in the call. A stored value a server echoes back is removed from
-  the whole result, check names and object keys included. Decoded claims
-  and checks are still shown.
+  the whole result, check names and object keys included. Both rules work
+  on the result in the JSON form the caller receives, so they hold however
+  an operation stores a value. Decoded claims and checks are still shown.
 - A stored resource token (`oidc_resource`'s `access_token` and
   `other_audience_token`) goes out over MCP only with a safe request (GET,
   HEAD or an MCP initialize), and a profile's token only to the profile's

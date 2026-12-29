@@ -14,6 +14,19 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Security
+
+- Over MCP with a stored credential in use, a token an operation minted was
+  withheld only when the result held it in a plain object. The result is now
+  turned into its JSON form once, before minted tokens are looked for and
+  stored secrets scrubbed, so a token kept in a typed map or a struct is
+  withheld too. No operation returned one that way; this keeps it so.
+
+### Fixed
+
+- Over MCP with a stored credential in use, a large integer in a typed result
+  field (above 2^53) came back rounded. It now keeps its exact value.
+
 ## [0.72.1] - 2026-12-21
 
 ### Security
