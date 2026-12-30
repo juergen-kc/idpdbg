@@ -143,8 +143,19 @@ func tokenElement(root *etree.Element, ex *samlExpect) *etree.Element {
 // the KeyInfo naming the key (SAML 2.0 SubjectConfirmation/
 // SubjectConfirmationData, SAML 1.1 SubjectConfirmation).
 func holderOfKey(tok *etree.Element) (methods []string, keyInfo *etree.Element) {
+	// Only the token's own subject: Assertion/Subject in SAML 2.0, the
+	// statements' Subject in SAML 1.1. A confirmation nested elsewhere (an
+	// Advice assertion, say) is not this token's.
+	subjects := kids(tok, "Subject")
+	for _, st := range tok.ChildElements() {
+		if st.Tag != "Advice" {
+			subjects = append(subjects, kids(st, "Subject")...)
+		}
+	}
 	var scs []*etree.Element
-	findAll(tok, "SubjectConfirmation", &scs)
+	for _, s := range subjects {
+		scs = append(scs, kids(s, "SubjectConfirmation")...)
+	}
 	for _, sc := range scs {
 		m := sc.SelectAttrValue("Method", "")
 		if m == "" {

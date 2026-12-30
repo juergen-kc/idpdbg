@@ -73,6 +73,7 @@ type Param struct {
 	Explicit bool // signs or decrypts: over MCP it must be passed in the call, never taken from a profile or the environment
 	Default  any
 	Enum     []string
+	Min, Max int // int only: the allowed range, checked when Max > 0
 }
 
 // Op is one debugger operation, exposed as `idpdbg <group> <name>` and as the
@@ -95,9 +96,14 @@ var commonParams = []Param{
 	{Name: "trace", Type: "bool", Desc: "Include every HTTP request and response in the result (secrets in requests are redacted)"},
 	{Name: "insecure", Type: "bool", Desc: "Skip TLS certificate verification"},
 	{Name: "ca_cert", Type: "string", Path: true, Desc: "Also trust these CA certificates (PEM or base64 DER), e.g. an internal or Active Directory CA: inline, or a path from the CLI or a profile"},
-	{Name: "timeout", Type: "int", Desc: "Per-request network timeout in seconds", Default: 30},
+	{Name: "timeout", Type: "int", Desc: "Per-request network timeout in seconds (1 to 600)", Default: 30, Min: 1, Max: maxTimeout},
 	allowPrivateURLs,
 }
+
+// maxTimeout caps the timeout parameter. Some runs make many requests in a
+// row (an EAP conversation, a TLS matrix), so an unbounded per-request
+// timeout would let a slow peer hold one run for hours.
+const maxTimeout = 600
 
 var registry []*Op
 
@@ -314,19 +320,25 @@ func coerce(p Param, v any, cli bool) (any, error) {
 		}
 		return bad()
 	case "int":
+		var i int
 		switch t := v.(type) {
 		case int:
-			return t, nil
+			i = t
 		case float64:
-			return int(t), nil
+			i = int(t)
 		case string:
-			i, err := strconv.Atoi(t)
+			n, err := strconv.Atoi(t)
 			if err != nil {
 				return bad()
 			}
-			return i, nil
+			i = n
+		default:
+			return bad()
 		}
-		return bad()
+		if p.Max > 0 && (i < p.Min || i > p.Max) {
+			return nil, fmt.Errorf("parameter %q: must be between %d and %d", p.Name, p.Min, p.Max)
+		}
+		return i, nil
 	case "list":
 		switch t := v.(type) {
 		case []string:

@@ -14,6 +14,34 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Changed
+
+- The `timeout` parameter must be between 1 and 600 seconds, from the CLI,
+  a profile or MCP, and the MCP tool schemas say so. Before, any value was
+  taken: `0` turned off the HTTP client's timeout entirely, and a large value
+  let a slow server hold a many-request run (an EAP conversation, a TLS
+  matrix) for hours.
+
+### Fixed
+
+- HTTP: a response body is held in memory once instead of twice. Before, a
+  large answer (up to the 256 MiB bound) briefly cost about four times its
+  size.
+- RADIUS:
+  - `radius.access` with MS-CHAPv2 warns when the MS-CHAP2-Success
+    identifier is not the MS-CHAP2-Response's (RFC 2548 §2.3.3). `S=` still
+    decides whether the server proved it knows the password.
+  - TEAP reuses one read buffer for the inner EAP-TLS exchanges instead of
+    allocating 64 KiB for each.
+- `vp.dc_response`: the SD-JWT "bound to this origin and nonce" check also
+  requires the KB-JWT's `sd_hash` to cover this presentation and its `iat`
+  to be recent. Before, it could read pass for a KB-JWT over other
+  disclosures, though the `sd_hash` check itself failed.
+- WS-Trust: the holder-of-key confirmation is taken only from the token's
+  own subject (`Subject` in SAML 2.0, a statement's `Subject` in SAML 1.1),
+  not from a `SubjectConfirmation` nested elsewhere, such as in an Advice
+  assertion.
+
 ## [0.74.0] - 2026-12-29
 
 ### Fixed

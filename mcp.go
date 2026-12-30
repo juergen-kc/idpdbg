@@ -39,6 +39,9 @@ func toolSchema(op *Op) M {
 			prop["type"] = "boolean"
 		case "int":
 			prop["type"] = "integer"
+			if p.Max > 0 {
+				prop["minimum"], prop["maximum"] = p.Min, p.Max
+			}
 		case "list":
 			prop["type"] = "array"
 			prop["items"] = M{"type": "string"}

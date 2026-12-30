@@ -555,8 +555,9 @@ func runVPDCResponse(c *Ctx) (M, error) {
 				cs.ok(passed("device signature") >= n, prefix+"bound to this origin and nonce (device signature over the session)",
 					fmt.Sprintf("%d of %d document(s) device-signed over this session; a device MAC cannot be checked over the DC API", passed("device signature"), n), vpRef+" Appendix B.2.6.2")
 			} else {
-				ok := passed("KB-JWT signed by the holder key in cnf.jwk") == 1 && passed("KB-JWT aud is the verifier") == 1 && passed("KB-JWT nonce matches") == 1
-				cs.ok(ok, prefix+"bound to this origin and nonce (KB-JWT by the holder key)", "a presentation without a valid key binding JWT could have been copied from elsewhere", vpRef+" §14.1.1")
+				ok := passed("KB-JWT signed by the holder key in cnf.jwk") == 1 && passed("KB-JWT aud is the verifier") == 1 && passed("KB-JWT nonce matches") == 1 &&
+					passed("KB-JWT sd_hash covers this presentation") == 1 && passed("KB-JWT iat is recent") == 1
+				cs.ok(ok, prefix+"bound to this origin and nonce (KB-JWT by the holder key)", "a presentation without a valid, recent key binding JWT over these disclosures could have been copied from elsewhere", vpRef+" §14.1.1")
 			}
 			delete(res, "checks")
 			res["credential_query"] = id

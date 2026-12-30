@@ -39,8 +39,9 @@ type teapTLSConn struct {
 	r       *eapRun
 	id      byte // the identifier of the server's latest EAP-TLS request
 	in, out bytes.Buffer
-	done    bool // the server sent TEAP TLVs instead of an EAP-TLS request
-	noRead  bool // after the handshake: return EOF instead of a round trip
+	done    bool   // the server sent TEAP TLVs instead of an EAP-TLS request
+	noRead  bool   // after the handshake: return EOF instead of a round trip
+	buf     []byte // read buffer, reused: nothing keeps a slice of it past the next exchange
 }
 
 func (c *teapTLSConn) Read(b []byte) (int, error) {
@@ -79,12 +80,14 @@ func (c *teapTLSConn) exchange(resp []byte) (*eapPacket, error) {
 	if _, err := r.teap.outer.Write(teapEncode(teapEAPPayload, true, resp)); err != nil {
 		return nil, err
 	}
-	buf := make([]byte, 1<<16)
-	n, err := r.teap.outer.Read(buf)
+	if c.buf == nil {
+		c.buf = make([]byte, 1<<16)
+	}
+	n, err := r.teap.outer.Read(c.buf)
 	if err != nil {
 		return nil, err
 	}
-	msg := buf[:n]
+	msg := c.buf[:n]
 	tlvs, err := parseTEAPTLVs(msg)
 	if err != nil {
 		return nil, fmt.Errorf("TLVs in the TEAP tunnel: %w", err)

@@ -522,6 +522,9 @@ func (r *Recorder) RoundTrip(req *http.Request) (*http.Response, error) {
 			return nil, rerr
 		}
 		resp.Body = io.NopCloser(bytes.NewReader(b))
+		if h, ok := req.Context().Value(bodyHandoffKey).(*bodyHandoff); ok {
+			h.b = b // doCtx takes these bytes instead of copying them again
+		}
 		ex.Status = resp.StatusCode
 		ex.ResponseHeaders = flatHeaders(resp.Header, false)
 		for k, v := range ex.ResponseHeaders {
@@ -669,7 +672,17 @@ func (c *Ctx) do(method, u string, headers map[string]string, body []byte) (*htt
 	return c.doCtx(c, method, u, headers, body)
 }
 
+// bodyHandoff carries the body the Recorder has already read in full back to
+// doCtx, so a large response is held once rather than twice.
+type bodyHandoff struct{ b []byte }
+
+type bodyHandoffCtxKey struct{}
+
+var bodyHandoffKey = bodyHandoffCtxKey{}
+
 func (c *Ctx) doCtx(ctx context.Context, method, u string, headers map[string]string, body []byte) (*httpResult, error) {
+	handoff := &bodyHandoff{}
+	ctx = context.WithValue(ctx, bodyHandoffKey, handoff)
 	var rd io.Reader
 	if body != nil {
 		rd = bytes.NewReader(body)
@@ -687,9 +700,11 @@ func (c *Ctx) doCtx(ctx context.Context, method, u string, headers map[string]st
 		return nil, err
 	}
 	defer resp.Body.Close()
-	b, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
+	b := handoff.b
+	if b == nil {
+		if b, err = io.ReadAll(resp.Body); err != nil {
+			return nil, err
+		}
 	}
 	res := &httpResult{Status: resp.StatusCode, Header: resp.Header, Body: b}
 	var v any

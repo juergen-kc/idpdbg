@@ -447,6 +447,7 @@ func runRadiusAccess(c *Ctx) (M, error) {
 	}
 	req.Attrs = append(req.Attrs, radAttr{Type: attrUserName, Value: []byte(user)})
 	var mschapAuth string
+	var mschapIdent byte
 	switch method {
 	case "pap":
 		req.Attrs = append(req.Attrs, radAttr{Type: attrUserPassword, Value: hidePassword([]byte(pw), secret, req.Auth[:])})
@@ -467,7 +468,7 @@ func runRadiusAccess(c *Ctx) (M, error) {
 		resp = append(resp, ntResp...)
 		req.Attrs = append(req.Attrs, radAttr{Type: msCHAPChallenge, Vendor: vendorMicrosoft, Value: authCh},
 			radAttr{Type: msCHAP2Response, Vendor: vendorMicrosoft, Value: resp})
-		mschapAuth = authResp
+		mschapAuth, mschapIdent = authResp, ident
 		if !srv.radsec {
 			cs.add("MS-CHAPv2", "warn", "an MS-CHAPv2 exchange captured outside a TLS tunnel can be cracked offline (its strength is one DES key, 2^56); use it inside PEAP or EAP-TTLS, or over RadSec", "RFC 2759")
 		}
@@ -532,6 +533,9 @@ func runRadiusAccess(c *Ctx) (M, error) {
 			}
 			cs.ok(strings.EqualFold(got, mschapAuth), "MS-CHAPv2 authenticator response (the server knows the password)",
 				map[bool]string{true: "S= matches", false: "missing or wrong: the server did not prove it knows the password"}[strings.EqualFold(got, mschapAuth)], "RFC 2759 §8.7")
+			if s != "" {
+				cs.warn(s[0] == mschapIdent, "MS-CHAP2-Success identifier", fmt.Sprintf("Ident %d; the MS-CHAP2-Response had %d", s[0], mschapIdent), "RFC 2548 §2.3.3")
+			}
 		}
 	case radAccessReject:
 		d := "Access-Reject"
