@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -190,22 +191,39 @@ func TestHTTPBodyReadOnce(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(body) }))
 	defer srv.Close()
 	c := &Ctx{Context: context.Background(), Args: M{"timeout": 10}, Rec: newRecorder(&tls.Config{})}
-	if _, err := c.do("GET", srv.URL, nil, nil); err != nil { // warm up the connection
-		t.Fatal(err)
+	measure := func(f func() int) uint64 {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		n := f()
+		runtime.ReadMemStats(&after)
+		if n != size {
+			t.Fatalf("got %d of %d bytes", n, size)
+		}
+		return after.TotalAlloc - before.TotalAlloc
 	}
-	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
-	res, err := c.do("GET", srv.URL, nil, nil)
-	runtime.ReadMemStats(&after)
-	if err != nil {
-		t.Fatal(err)
+	// The baseline: the Recorder's one read of the body, through the same
+	// transport. What a single io.ReadAll costs depends on the runtime
+	// (the race detector about doubles it), so compare, not a fixed limit.
+	once := func() int {
+		resp, err := (&http.Client{Transport: c.Rec}).Get(srv.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		n, _ := io.Copy(io.Discard, resp.Body) // the Recorder's buffer: no copy
+		return int(n)
 	}
-	if len(res.Body) != size {
-		t.Fatalf("got %d of %d bytes", len(res.Body), size)
+	viaDo := func() int {
+		res, err := c.do("GET", srv.URL, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(res.Body)
 	}
-	// One io.ReadAll of 8 MiB allocates about 16 MiB as it grows; two
-	// copies, about 32 MiB.
-	if got := after.TotalAlloc - before.TotalAlloc; got > 24<<20 {
-		t.Errorf("one %d MiB response allocated %d MiB: the body is copied twice", size>>20, got>>20)
+	once() // warm up the connection
+	base, got := measure(once), measure(viaDo)
+	// A second copy would about double it.
+	if got > base*3/2 {
+		t.Errorf("one %d MiB response allocated %d MiB through doCtx, %d MiB for the Recorder's read alone: the body is copied twice", size>>20, got>>20, base>>20)
 	}
 }
