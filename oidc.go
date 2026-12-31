@@ -1418,6 +1418,9 @@ func init() {
 				{Name: "metadata", Type: "json", Required: true, Desc: `Client metadata as JSON, e.g. {"client_name":"test","redirect_uris":["http://localhost:8765/callback"]} (CLI: @file)`},
 				{Name: "initial_access_token", Type: "string", Secret: true, Desc: "Initial access token, if the server requires one"}},
 			Run: func(c *Ctx) (M, error) {
+				if err := refuseStoredRegistrationWrite(c, "initial_access_token", "a registration"); err != nil {
+					return nil, err
+				}
 				meta, err := getMeta(c)
 				if err != nil {
 					return nil, err

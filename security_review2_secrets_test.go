@@ -44,7 +44,9 @@ func reviewProfile(t *testing.T, prof M) {
 }
 
 // A client secret issued at registration with a stored initial access token
-// is withheld over MCP, like the registration access token beside it.
+// never reaches the MCP caller: since the seventh review that registration is
+// refused over MCP, and reading the client back with a stored registration
+// access token withholds the secret.
 func TestDCRClientSecretWithheldOverMCP(t *testing.T) {
 	const iat, rat, sec = "DUMMY-IAT-aaaaaaaa", "DUMMY-RAT-bbbbbbbb", "DUMMY-CLIENT-SECRET-cccccccc"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -55,13 +57,14 @@ func TestDCRClientSecretWithheldOverMCP(t *testing.T) {
 	defer srv.Close()
 	reviewProfile(t, M{"registration_endpoint": srv.URL + "/reg", "initial_access_token": iat})
 	raw := M{"profile": "p", "metadata": M{"client_name": "x", "grant_types": []any{"client_credentials"}}}
+	// Over MCP a stored IAT no longer registers at all (TestSR7DCRStoredTokenWrites),
+	// so nothing minted with it can reach the caller.
 	res, err := runOp(context.Background(), findOp("oidc.register"), raw, false, nil)
-	if err != nil {
-		t.Fatal(err)
+	if err == nil {
+		t.Fatalf("registration with a stored IAT over MCP was not refused: %v", res)
 	}
-	b, _ := json.Marshal(res)
-	if strings.Contains(string(b), sec) || strings.Contains(string(b), rat) {
-		t.Errorf("a credential minted with the stored IAT reached the MCP caller: %s", b)
+	if strings.Contains(err.Error(), sec) || strings.Contains(err.Error(), rat) {
+		t.Errorf("a credential reached the MCP caller in the refusal: %v", err)
 	}
 	cli, err := runOp(context.Background(), findOp("oidc.register"), raw, true, nil)
 	if b, _ := json.Marshal(cli); err != nil || !strings.Contains(string(b), sec) {

@@ -102,6 +102,15 @@ explicitly is always used as given.
   credential from the environment also keeps to a `base_url` the selected
   profile sets. Headers given in the call with a stored credential are
   limited to Accept, Accept-Language, If-Match, If-None-Match and Prefer.
+- A stored dynamic-registration token is used for reads only over MCP, for
+  the same reason: with the operator's registration authority, an update
+  could install a client key or redirect URI the caller chose, and a delete
+  removes the operator's client. `oidc.register_manage` with `action`
+  `update` or `delete` needs `registration_access_token` passed in the call,
+  and `oidc.register` with an `initial_access_token` needs it in the call
+  too (withholding the issued client secret does not help when the caller
+  chose the key). Reading the client back, and registering without an
+  initial access token, work as before; from the CLI a stored token is used.
 - Changing a security key or smart card cannot be undone, so the secrets
   that authorize it must be in the call: `fido_credential_delete` needs the
   PIN and `confirm`, and `card_piv_generate` and `card_piv_import` need the

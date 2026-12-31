@@ -411,6 +411,11 @@ func init() {
 				case "delete":
 					method, want = "DELETE", 204
 				}
+				if method != "GET" {
+					if err := refuseStoredRegistrationWrite(c, "registration_access_token", "action "+c.Str("action")); err != nil {
+						return nil, err
+					}
+				}
 				res, err := c.do(method, c.Str("registration_client_uri"), hdr, body)
 				if err != nil {
 					return nil, err
@@ -426,4 +431,19 @@ func init() {
 			},
 		},
 	)
+}
+
+// refuseStoredRegistrationWrite keeps a stored dynamic-registration token
+// to reads over MCP, as refuseStoredSCIMWrite does for a stored SCIM token:
+// with the operator's registration authority, an update could install a
+// client key or redirect URI the caller chose, a delete removes the
+// operator's client, and a registration creates a client whose metadata
+// the caller chose. Withholding the issued client secret does not help when
+// the caller picked the key. With the token passed in the call, or from the
+// CLI, the write goes ahead.
+func refuseStoredRegistrationWrite(c *Ctx, name, what string) error {
+	if c.CLI || c.Str(name) == "" || c.fromCall(name) {
+		return nil
+	}
+	return fmt.Errorf("refusing %s with the stored %s over MCP: a stored registration token is used for reads only; pass it in the call, or use the CLI", what, name)
 }

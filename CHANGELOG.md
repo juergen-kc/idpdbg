@@ -14,6 +14,17 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Security
+
+- Over MCP, a stored dynamic-registration token is used for reads only:
+  `oidc.register_manage` with `action` `update` or `delete` needs
+  `registration_access_token` passed in the call, and `oidc.register` needs
+  an `initial_access_token` passed in the call. Before, a caller could use
+  the stored token to install its own client key and redirect URI on the
+  operator's registered client, delete it, or register a new client with
+  metadata it chose. Reading the client back, and open registration, are
+  unchanged; the CLI uses a stored token as before.
+
 ## [0.76.0] - 2026-12-31
 
 ### Security
