@@ -5,9 +5,11 @@ package main
 
 import (
 	"bytes"
+	"compress/flate"
 	"context"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -17,6 +19,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -541,5 +544,49 @@ func TestSR7BodyDetailRedacts(t *testing.T) {
 	body := strings.Repeat("x", 290) + secret + strings.Repeat("y", 50)
 	if d := bodyDetail(&httpResult{Status: 400, Body: []byte(body), rec: rec}); strings.Contains(d, secret[:8]) {
 		t.Errorf("a secret across the 300-byte cut leaked: …%s", d[len(d)-40:])
+	}
+}
+
+// saml.idp_logout counts a Redirect or POST message's XML before parsing
+// it, as it does for SOAP: a deflated Redirect of a few KiB inflates to a
+// document of more than a million elements.
+func TestSR7IdPLogoutRedirectXMLBounded(t *testing.T) {
+	xmlDoc := `<samlp:LogoutRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" ID="_x" Version="2.0">` +
+		strings.Repeat("<a/>", maxMessageXMLTokens+10) + `</samlp:LogoutRequest>`
+	var z bytes.Buffer
+	fw, _ := flate.NewWriter(&z, flate.BestCompression)
+	fw.Write([]byte(xmlDoc))
+	fw.Close()
+	q := "SAMLRequest=" + url.QueryEscape(base64.StdEncoding.EncodeToString(z.Bytes()))
+	for _, binding := range []string{"redirect", "post"} {
+		l := &idpLogout{c: &Ctx{Args: M{"leeway": 60, "status": "success"}}, sp: &spConfig{EntityID: "https://sp.example"}, spSLO: "http://localhost:1/slo"}
+		rr := httptest.NewRecorder()
+		var req *http.Request
+		if binding == "redirect" {
+			req = httptest.NewRequest(http.MethodGet, "/slo?"+q, nil)
+		} else {
+			req = httptest.NewRequest(http.MethodPost, "/slo", strings.NewReader(q))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		l.receive(rr, req)
+		if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "elements") {
+			t.Errorf("%s binding, %d elements: HTTP %d %.200s", binding, maxMessageXMLTokens+10, rr.Code, rr.Body.String())
+		}
+	}
+}
+
+// A token larger than maxJSONBody is not decoded as JSON (a UserInfo
+// application/jwt response or a fetched request object reach parseJWT).
+func TestSR7ParseJWTBounded(t *testing.T) {
+	old := maxJSONBody
+	maxJSONBody = 4096
+	defer func() { maxJSONBody = old }()
+	big := b64url([]byte(`{"alg":"none"}`)) + "." + b64url([]byte(`{"a":"`+strings.Repeat("x", 8192)+`"}`)) + "."
+	if _, err := parseJWT(big); err == nil || !strings.Contains(err.Error(), "MiB") {
+		t.Errorf("a %d-byte token: %v", len(big), err)
+	}
+	small := b64url([]byte(`{"alg":"none"}`)) + "." + b64url([]byte(`{"sub":"a"}`)) + "."
+	if p, err := parseJWT(small); err != nil || p.Claims["sub"] != "a" {
+		t.Errorf("a small token: %v", err)
 	}
 }

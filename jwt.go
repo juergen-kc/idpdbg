@@ -40,6 +40,13 @@ func looksLikeJWT(s string) bool {
 }
 
 func parseJWT(tok string) (*jwtParts, error) {
+	// Header and payload are decoded as generic JSON, which costs many
+	// times its bytes: the same bound as JSON bodies (maxJSONBody), so a
+	// token from a remote server (application/jwt UserInfo, a request
+	// object) cannot get around it.
+	if len(tok) > maxJSONBody {
+		return nil, fmt.Errorf("the token is %d bytes, more than the %d MiB idpdbg decodes", len(tok), maxJSONBody>>20)
+	}
 	tok = strings.TrimSpace(tok)
 	tok = strings.TrimPrefix(strings.TrimPrefix(tok, "Bearer "), "bearer ")
 	parts := strings.Split(tok, ".")

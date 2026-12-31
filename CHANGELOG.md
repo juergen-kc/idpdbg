@@ -14,6 +14,16 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Security
+
+- `saml.idp_logout` counts the XML of a Redirect or POST binding message
+  before parsing it, as it already did for SOAP: a deflated Redirect of a
+  few KiB, which any local process or a cross-site form post can send,
+  could inflate to a document of millions of elements.
+- A JWT larger than 16 MiB is not decoded: a UserInfo response in
+  `application/jwt` form or a request object fetched by `vp.present` could
+  otherwise get around the limit on decoding remote JSON.
+
 ## [0.77.0] - 2026-12-31
 
 ### Security

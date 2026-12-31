@@ -132,6 +132,14 @@ func (l *idpLogout) receive(w http.ResponseWriter, req *http.Request) (M, bool) 
 	default:
 		return refuse(http.StatusMethodNotAllowed, "method not allowed")
 	}
+	// Every binding's message goes through the counted reader before etree
+	// builds a tree from it: an inflated Redirect or a POST form can carry
+	// up to 16 MiB of XML, which any local process or a cross-site form
+	// post can send.
+	doc, err := readMessageXML(xmlBytes)
+	if err != nil {
+		return refuse(http.StatusBadRequest, err.Error())
+	}
 	out["binding"] = map[string]string{bindRedirect: "HTTP-Redirect", bindPOST: "HTTP-POST", bindSOAP: "SOAP"}[binding]
 	out["request_xml"] = string(xmlBytes)
 
@@ -145,8 +153,6 @@ func (l *idpLogout) receive(w http.ResponseWriter, req *http.Request) (M, bool) 
 		http.Error(w, "idpdbg: expected a LogoutRequest", http.StatusBadRequest)
 		return out, false
 	}
-	doc := etree.NewDocument()
-	doc.ReadFromBytes(xmlBytes)
 	root := doc.Root()
 	reqID := root.SelectAttrValue("ID", "")
 	request := M{"id": reqID, "issuer": text(kid(root, "Issuer")), "destination": root.SelectAttrValue("Destination", ""),
