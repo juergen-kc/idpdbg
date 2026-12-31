@@ -66,6 +66,10 @@ explicitly is always used as given.
   other password attributes (`ms-Mcs-AdmPwd`, `msLAPS-Password`,
   `msDS-ManagedPassword`, `msFVE-RecoveryPassword`, `userPassword`,
   `unicodePwd` and the like) and a push stream's `authorization_header`.
+  Attribute options (`;binary`) and numeric OIDs are matched too, and any
+  value in the RFC 2307 `{SCHEME}` password-hash form is withheld. With a
+  stored bind, a search filter or `ldap.compare` that tests one of these
+  attributes is refused, since it would answer what the result withholds.
   This matches field names, so it is a floor: other directory data read
   with a stored bind is returned as it is.
 - A stored resource token (`oidc_resource`'s `access_token` and
@@ -89,7 +93,9 @@ explicitly is always used as given.
   than GET, and `scim.bulk`, need it passed in the call. `scim.scenario`
   still runs with it, since it only creates and removes its own temporary
   objects, but `keep` and a caller-chosen `user_name` need the credential in
-  the call.
+  the call. A profile's SCIM credential also goes only under the profile's
+  `base_url` (no `base_url` from the call, no dot segments), and a GET with
+  it takes no body and no method-override header.
 - Changing a security key or smart card cannot be undone, so the secrets
   that authorize it must be in the call: `fido_credential_delete` needs the
   PIN and `confirm`, and `card_piv_generate` and `card_piv_import` need the

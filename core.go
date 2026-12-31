@@ -960,19 +960,65 @@ var readCredKeys = map[string]bool{"authorization_header": true,
 	"mslaps-encrypteddsrmpasswordhistory": true, "msds-managedpassword": true,
 	"msfve-recoverypassword": true, "userpassword": true, "unicodepwd": true,
 	"supplementalcredentials": true, "ntpwdhistory": true, "lmpwdhistory": true,
-	"dbcspwd": true, "sambantpassword": true, "sambalmpassword": true}
+	"dbcspwd": true, "trustauthincoming": true, "trustauthoutgoing": true,
+	"sambantpassword": true, "sambalmpassword": true, "sambapasswordhistory": true,
+	"unixuserpassword": true, "olcrootpw": true, "pwdhistory": true,
+	"krbprincipalkey": true, "krbmkey": true, "ipanthash": true,
+	"authpassword": true, "rootpw": true}
+
+// credOIDs map the numeric forms of credential attributes to their names.
+var credOIDs = map[string]string{"2.5.4.35": "userpassword", "1.3.6.1.4.1.4203.1.3.4": "authpassword",
+	"1.2.840.113556.1.4.90": "unicodepwd", "1.2.840.113556.1.4.94": "ntpwdhistory",
+	"1.2.840.113556.1.4.160": "lmpwdhistory", "1.2.840.113556.1.4.125": "supplementalcredentials",
+	"1.2.840.113556.1.4.55": "dbcspwd", "1.3.6.1.4.1.42.2.27.8.1.20": "pwdhistory"}
+
+// credKey says whether a field or LDAP attribute description names a
+// credential: options (";binary") are ignored and numeric OIDs resolved.
+func credKey(k string) bool {
+	k, _, _ = strings.Cut(k, ";")
+	k = strings.ToLower(strings.TrimSpace(k))
+	if n, ok := credOIDs[strings.TrimPrefix(k, "oid.")]; ok {
+		k = n
+	}
+	return readCredKeys[k]
+}
+
+// hashedPassword says whether a value is a stored password hash in the
+// RFC 2307 {SCHEME} form, whatever attribute holds it.
+func hashedPassword(s string) bool {
+	if !strings.HasPrefix(s, "{") {
+		return false
+	}
+	scheme, _, ok := strings.Cut(s[1:], "}")
+	if !ok {
+		return false
+	}
+	scheme = strings.ToUpper(scheme)
+	for _, p := range []string{"SSHA", "SHA", "SMD5", "MD5", "CRYPT", "PBKDF2", "ARGON2", "BCRYPT", "CLEARTEXT", "SASL", "SCRYPT", "NS-MTA-MD5"} {
+		if strings.HasPrefix(scheme, p) {
+			return true
+		}
+	}
+	return false
+}
 
 const withheldValue = "<withheld over MCP: read with a stored credential>"
 
 // withholdReadCreds replaces, in v (plain JSON), every value under a
-// readCredKeys field with withheldValue, adds the strings it held to found,
+// readCredKeys field (and every RFC 2307 password hash) with withheldValue, adds the strings it held to found,
 // and returns how many fields it replaced.
 func withholdReadCreds(v any, found *[]string) int {
 	n := 0
 	switch t := v.(type) {
 	case map[string]any:
 		for k, x := range t {
-			if readCredKeys[strings.ToLower(k)] {
+			if credKey(k) {
+				collectLongStrings(x, found)
+				t[k] = withheldValue
+				n++
+				continue
+			}
+			if str, ok := x.(string); ok && hashedPassword(str) {
 				collectLongStrings(x, found)
 				t[k] = withheldValue
 				n++
@@ -981,7 +1027,13 @@ func withholdReadCreds(v any, found *[]string) int {
 			n += withholdReadCreds(x, found)
 		}
 	case []any:
-		for _, x := range t {
+		for i, x := range t {
+			if str, ok := x.(string); ok && hashedPassword(str) {
+				collectLongStrings(x, found)
+				t[i] = withheldValue
+				n++
+				continue
+			}
 			n += withholdReadCreds(x, found)
 		}
 	}

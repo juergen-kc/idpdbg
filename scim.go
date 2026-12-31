@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	pathpkg "path"
 	"strconv"
 	"strings"
 )
@@ -40,6 +41,9 @@ func scimCall(c *Ctx, method, path string, body any) (*httpResult, string, error
 	} else {
 		u += "/" + strings.TrimPrefix(path, "/")
 	}
+	if err := scimStoredTarget(c, u); err != nil {
+		return nil, "", err
+	}
 	hdr := map[string]string{"Accept": scimJSON + ", application/json"}
 	if t := c.Str("scim_token"); t != "" {
 		hdr["Authorization"] = "Bearer " + t
@@ -71,6 +75,58 @@ func refuseStoredSCIMWrite(c *Ctx, what string) error {
 		if _, set := c.Args[n]; set && !c.fromCall(n) {
 			return fmt.Errorf("refusing %s with the stored %s over MCP: a stored SCIM credential is used for reads only; pass it in the call, or use the CLI", what, n)
 		}
+	}
+	return nil
+}
+
+// storedSCIM says whether a stored SCIM credential is in use over MCP.
+func storedSCIM(c *Ctx) bool {
+	if c.CLI {
+		return false
+	}
+	for _, n := range []string{"scim_token", "headers"} {
+		if _, set := c.Args[n]; set && !c.fromCall(n) {
+			return true
+		}
+	}
+	return false
+}
+
+// scimStoredTarget keeps a stored SCIM credential to the service provider
+// it was stored for. Over MCP, a profile credential goes only under the
+// profile's base_url (dot segments, encoded or not, cannot climb out of
+// it), and no caller header may turn a request into another method.
+func scimStoredTarget(c *Ctx, target string) error {
+	if !storedSCIM(c) {
+		return nil
+	}
+	if extra, ok := c.Args["headers"].(map[string]any); ok && c.fromCall("headers") {
+		for k := range extra {
+			switch strings.ToLower(strings.TrimSpace(k)) {
+			case "x-http-method-override", "x-http-method", "x-method-override":
+				return fmt.Errorf("refusing header %s with a stored SCIM credential over MCP: pass the credential in the call, or use the CLI", k)
+			}
+		}
+	}
+	profile := c.stored["scim_token"] == "profile" || c.stored["headers"] == "profile"
+	if profile && c.fromCall("base_url") {
+		return errors.New("refusing to send the stored SCIM credential to a base_url given in the call: set base_url in the profile, or pass the credential in the call")
+	}
+	bu, err1 := url.Parse(strings.TrimSuffix(c.Str("base_url"), "/"))
+	tu, err2 := url.Parse(target)
+	if err1 != nil || err2 != nil {
+		return errors.New("refusing a SCIM URL that does not parse while a stored credential is in use")
+	}
+	base := pathpkg.Clean("/" + bu.Path)
+	got := pathpkg.Clean("/" + tu.Path)
+	if tu.Scheme != bu.Scheme || tu.Host != bu.Host || (got != base && !strings.HasPrefix(got, strings.TrimSuffix(base, "/")+"/")) {
+		return fmt.Errorf("refusing %s with a stored SCIM credential over MCP: it is not under base_url %s", tu.Path, bu.Path)
+	}
+	if tu.RawPath != "" && strings.Contains(strings.ToLower(tu.RawPath), "%2e") {
+		return errors.New("refusing an encoded dot segment in the path with a stored SCIM credential over MCP")
+	}
+	if strings.Contains("/"+tu.Path+"/", "/../") || strings.Contains("/"+tu.Path+"/", "/./") {
+		return errors.New("refusing a dot segment in the path with a stored SCIM credential over MCP")
 	}
 	return nil
 }
@@ -484,6 +540,10 @@ func init() {
 			Run: func(c *Ctx) (M, error) {
 				if m := strings.ToUpper(c.Str("method")); m != "" && m != "GET" {
 					if err := refuseStoredSCIMWrite(c, "method "+m); err != nil {
+						return nil, err
+					}
+				} else if c.Args["body"] != nil {
+					if err := refuseStoredSCIMWrite(c, "a GET with a body"); err != nil {
 						return nil, err
 					}
 				}

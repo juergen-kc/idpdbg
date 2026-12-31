@@ -188,3 +188,99 @@ func TestSR6SCIMStoredWrites(t *testing.T) {
 		t.Errorf("want 2 writes from the CLI and the in-call token, got %v", writes)
 	}
 }
+
+// With a stored bind over MCP, a filter item or compare on a credential
+// attribute is refused (it would answer what the result withholds), and an
+// attribute option or OID does not get a credential past the withholding.
+func TestSR6LDAPCredentialOracleAndAliases(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	d := newMockDirectory(t)
+	d.put("cn=ws01,dc=example,dc=com", map[string][]string{"objectClass": {"computer"}, "cn": {"ws01"}, "ms-Mcs-AdmPwd": {"SR6-DUMMY-LAPS"},
+		"userPassword;binary": {"SR6-DUMMY-OPTION-PW"}, "2.5.4.35": {"SR6-DUMMY-OID-PW"}, "description": {"{SSHA}c3I2LWR1bW15LWhhc2g="}})
+	t.Setenv("IDPDBG_LDAP_PASSWORD", "adminpw") // dummy stored secret of the mock
+	t.Setenv("IDPDBG_ALLOWED_HOSTS", d.addr)
+	base := M{"url": d.addr, "bind_dn": "cn=admin,dc=example,dc=com"}
+	with := func(extra M) M {
+		m := M{}
+		for k, v := range base {
+			m[k] = v
+		}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+	ctx := context.Background()
+	for _, f := range []string{"(ms-Mcs-AdmPwd=S*)", "(&(cn=ws01)(ms-mcs-admpwd>=M))", "(!(userPassword;binary=x))", "(2.5.4.35=*)", "(msLAPS-Password:caseExactMatch:=x)"} {
+		_, err := runOp(ctx, findOp("ldap.search"), with(M{"base_dn": "dc=example,dc=com", "filter": f}), false, nil)
+		if err == nil || !strings.Contains(err.Error(), "refusing") {
+			t.Errorf("filter %s over MCP with the stored bind: want a refusal, got %v", f, err)
+		}
+	}
+	for _, a := range []string{"ms-Mcs-AdmPwd", "userPassword;binary", "2.5.4.35", "OID.2.5.4.35"} {
+		_, err := runOp(ctx, findOp("ldap.compare"), with(M{"dn": "cn=ws01,dc=example,dc=com", "attribute": a, "value": "x"}), false, nil)
+		if err == nil || !strings.Contains(err.Error(), "refusing") {
+			t.Errorf("compare %s over MCP with the stored bind: want a refusal, got %v", a, err)
+		}
+	}
+	res, err := runOp(ctx, findOp("ldap.search"), with(M{"base_dn": "dc=example,dc=com", "filter": "(cn=ws01)"}), false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := sr3JSON(res)
+	for _, v := range []string{"SR6-DUMMY-LAPS", "SR6-DUMMY-OPTION-PW", "SR6-DUMMY-OID-PW", "c3I2LWR1bW15LWhhc2g"} {
+		if strings.Contains(s, v) {
+			t.Errorf("MCP ldap.search returned %s: %s", v, s)
+		}
+	}
+	// From the CLI the same filter and values are fine.
+	res, err = runOp(ctx, findOp("ldap.search"), with(M{"base_dn": "dc=example,dc=com", "filter": "(ms-Mcs-AdmPwd=S*)"}), true, nil)
+	if err != nil || !strings.Contains(sr3JSON(res), "SR6-DUMMY-LAPS") {
+		t.Errorf("CLI search on the LAPS attribute: %v %s", err, sr3JSON(res))
+	}
+}
+
+// With a stored SCIM credential over MCP, a GET cannot be turned into a
+// write by a method-override header or carry a body, and the credential
+// stays under the profile's base_url.
+func TestSR6SCIMStoredTargetAndOverride(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	var mu sync.Mutex
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.Method+" "+r.URL.EscapedPath())
+		mu.Unlock()
+		w.Header().Set("Content-Type", scimJSON)
+		w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	sr3Profile(t, M{"base_url": srv.URL + "/scim/v2", "scim_token": "sr6-dummy-stored-scim-token"})
+	ctx := context.Background()
+	for _, a := range []M{
+		{"path": "/Users/u1", "headers": M{"X-HTTP-Method-Override": "PATCH"}, "body": M{"x": 1}},
+		{"path": "/Users/u1", "headers": M{"x-http-method": "DELETE"}},
+		{"path": "/Users/u1", "body": M{"Operations": []any{}}},
+		{"path": "/../../admin/export"},
+		{"path": "/%2e%2e/%2e%2e/admin/export"},
+		{"path": srv.URL + "/admin/export"},
+		{"path": "/Users", "base_url": srv.URL + "/admin"},
+	} {
+		a["profile"] = "p"
+		res, err := runOp(ctx, findOp("scim.request"), a, false, nil)
+		if err == nil || !strings.Contains(err.Error(), "refusing") {
+			t.Errorf("%v over MCP with the stored token: want a refusal, got %v %s", a, err, sr3JSON(res))
+		}
+	}
+	mu.Lock()
+	if len(seen) != 0 {
+		t.Errorf("requests reached the server: %v", seen)
+	}
+	mu.Unlock()
+	if _, err := runOp(ctx, findOp("scim.request"), M{"profile": "p", "path": "/Users?filter=userName eq \"a\""}, false, nil); err != nil {
+		t.Errorf("GET under base_url: %v", err)
+	}
+	if _, err := runOp(ctx, findOp("scim.request"), M{"profile": "p", "path": "/../../admin/export"}, true, nil); err != nil {
+		t.Errorf("CLI: %v", err)
+	}
+}

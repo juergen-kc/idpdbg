@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -267,6 +268,9 @@ func init() {
 				if _, err := ldap.CompileFilter(c.Str("filter")); err != nil {
 					return nil, fmt.Errorf("filter: %w", err)
 				}
+				if err := refuseStoredCredAssertion(c, c.Str("filter")); err != nil {
+					return nil, err
+				}
 				var cs Checks
 				out := M{}
 				s, err := ldapConnect(c, &cs)
@@ -432,6 +436,30 @@ func ldapPagedSearch(c *Ctx, conn *ldap.Conn, req *ldap.SearchRequest, size uint
 // covers the bind password and ldap.passwd's old_password, which is itself
 // the authority for a password change, and new_password. Reads may use the
 // stored bind.
+// filterAttrRE finds the attribute description of each item in an LDAP
+// filter string. A value cannot hold an unescaped '(' (RFC 4515), so every
+// '(' followed by a description starts an item.
+var filterAttrRE = regexp.MustCompile(`\(\s*([A-Za-z0-9][A-Za-z0-9.;-]*)\s*(?::[^=()]*)?(?:=|~=|>=|<=)`)
+
+// refuseStoredCredAssertion keeps the withholding of read credentials from
+// being undone by asking about them: with a stored bind over MCP, a filter
+// item or a compare on a credential attribute would answer, one guess at a
+// time, what the result withholds.
+func refuseStoredCredAssertion(c *Ctx, filter string, attrs ...string) error {
+	if c.CLI || c.Str("ldap_password") == "" || c.fromCall("ldap_password") {
+		return nil
+	}
+	for _, m := range filterAttrRE.FindAllStringSubmatch(filter, -1) {
+		attrs = append(attrs, m[1])
+	}
+	for _, a := range attrs {
+		if credKey(a) {
+			return fmt.Errorf("refusing to test %s with the stored ldap_password over MCP: its values are withheld; pass ldap_password in the call, or use the CLI", a)
+		}
+	}
+	return nil
+}
+
 func refuseStoredBindWrite(c *Ctx) error {
 	if c.CLI {
 		return nil
@@ -553,6 +581,9 @@ func init() {
 				Param{Name: "attribute", Type: "string", Required: true, Desc: "Attribute to compare"},
 				Param{Name: "value", Type: "string", Required: true, Desc: "Value to compare against"}),
 			Run: func(c *Ctx) (M, error) {
+				if err := refuseStoredCredAssertion(c, "", c.Str("attribute")); err != nil {
+					return nil, err
+				}
 				var cs Checks
 				out := M{"dn": c.Str("dn"), "attribute": c.Str("attribute")}
 				s, err := ldapConnect(c, &cs)

@@ -27,7 +27,11 @@ as the release notes, and refuses a tag without one.
 - Over MCP, a stored SCIM credential is used for reads only: `scim.request`
   writes and `scim.bulk` need `scim_token` or `headers` passed in the call,
   as LDAP writes already do, and so do `scim.scenario`'s `keep` and
-  `user_name`.
+  `user_name`. A profile's SCIM credential stays under its `base_url`, and a
+  GET with it takes no body or method-override header.
+- Over MCP with a stored LDAP bind, a search filter or `ldap.compare` on a
+  credential attribute is refused, and credential attributes named with an
+  option or OID, or holding an RFC 2307 password hash, are withheld too.
 
 ## [0.75.0] - 2026-12-30
 
