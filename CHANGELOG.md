@@ -36,6 +36,21 @@ as the release notes, and refuses a tag without one.
   option or OID, or holding an RFC 2307 password hash, are withheld too.
   The filter is checked as compiled, and attributes named by numeric OID
   and extensible matches without an attribute are refused.
+- Over MCP, bearer tokens kept in a profile under plain names
+  (`subject_token`, `actor_token`, `token`, `pre_authorized_code`,
+  `device_code`, `code_verifier`, `id_token_hint`) count as stored
+  credentials, so they only go to the profile's origins. The trace also
+  redacts the OID4VCI `pre-authorized_code` and `tx_code` form fields.
+- Identifiers that are never fetched (`wreply`, `whr`, `relay_state`,
+  `name_id` and the like) no longer widen the origins a stored secret may
+  reach, or lift the loopback rule for server-named URLs.
+- Over MCP with a stored Kerberos password or keytab, `etypes` from the
+  call may only name AES types.
+- Over MCP with a stored credential, a SAML message obtained through
+  artifact resolution is withheld (`resolved_xml`), `scim.request` redacts
+  credential-bearing response headers in `headers`, and every SSF endpoint
+  from metadata is held to the allowed origins even when `ssf_token` is
+  blanked.
 
 ## [0.75.0] - 2026-12-30
 

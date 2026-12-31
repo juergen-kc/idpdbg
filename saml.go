@@ -1282,6 +1282,9 @@ func runSAMLLogin(c *Ctx) (M, error) {
 	for k, v := range artInfo {
 		out[k] = v
 	}
+	if artInfo != nil {
+		markResolvedXML(c, out)
+	}
 	out["encoding"] = enc
 	out["request"] = r.describe()
 	out["acs_url"] = sp.ACS

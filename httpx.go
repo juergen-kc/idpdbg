@@ -427,7 +427,7 @@ var maxResponseBody int64 = 256 << 20
 // Request fields and headers that carry credentials; redacted in traces.
 var secretFields = map[string]bool{"client_secret": true, "password": true, "client_assertion": true, "assertion": true, "request": true,
 	"refresh_token": true, "token": true, "subject_token": true, "actor_token": true,
-	"code": true, "code_verifier": true, "device_code": true}
+	"code": true, "code_verifier": true, "device_code": true, "pre-authorized_code": true, "tx_code": true}
 
 func secretHeader(name string) bool {
 	n := strings.ToLower(name)

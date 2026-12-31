@@ -493,6 +493,8 @@ var notDestinations = map[string]bool{
 	"bundle_endpoint_url": true, "endpoint_spiffe_id": true, // where a SPIRE server fetches a federated bundle
 	"expected_aud": true, "origin": true, "expected_origin": true, // compared with what a token or ceremony names, never fetched
 	"nonce": true, "expected_nonce": true,
+	"wreply": true, "whr": true, "relay_state": true, "name_id": true, "session_index": true, // identifiers or return URLs sent or compared, never fetched
+	"in_response_to": true, "expected_id": true, "state": true, "subject": true,
 }
 
 // credentialParams hold private keys or other credentials. They are not
@@ -500,6 +502,8 @@ var notDestinations = map[string]bool{
 // but they are credentials or sign them, so when they come from a profile
 // they are guarded like secrets.
 var credentialParams = map[string]bool{"client_key": true, "mtls_key": true, "dpop_key": true, "sp_key": true, "keytab": true, "armor_keytab": true, "pkinit_key": true, "holder_key": true, "svid_key": true, "tls_key": true, "eap_key": true,
+	"subject_token": true, "actor_token": true, "token": true, "pre_authorized_code": true, // bearer credentials sent to a server
+	"device_code": true, "code_verifier": true, "id_token_hint": true,
 	"headers": true} // SCIM request headers, e.g. Authorization: Basic ...
 
 // storedSecretNames holds every name that some operation takes as a secret
@@ -582,6 +586,16 @@ func guardStoredSecrets(op *Op, args, raw, prof M, stored map[string]string, cli
 			for _, n := range hide {
 				if _, explicit := raw[n]; explicit {
 					return nil, fmt.Errorf("refusing a caller-supplied %s while the stored credential %q is in use: it decides how the credential is protected on the wire, so it can only come from the CLI or the profile", n, secret)
+				}
+			}
+		}
+		// Kerberos etypes decide how the stored password or key protects
+		// the exchange: a caller may narrow them to AES, never add RC4 or DES.
+		if _, explicit := raw["etypes"]; explicit {
+			ets, _ := args["etypes"].([]string)
+			for _, e := range ets {
+				if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(e)), "aes") {
+					return nil, fmt.Errorf("refusing the caller-supplied etype %s while the stored credential %q is in use: only AES types may be chosen in the call; set others from the CLI or in the profile", e, secret)
 				}
 			}
 		}
@@ -958,12 +972,13 @@ func withheldTrace(items []*Exchange) []Exchange {
 
 // mintedKeys name result fields that hold credentials an operation obtained:
 // OAuth and GNAP tokens (GNAP nests them as {"value": ...}), a client secret
-// issued at registration, security tokens shown as XML, and a password a
+// issued at registration, security tokens shown as XML (a SAML message
+// redeemed through artifact resolution among them), and a password a
 // directory generated.
 var mintedKeys = map[string]bool{"access_token": true, "refresh_token": true, "id_token": true,
 	"registration_access_token": true, "issued_token": true, "device_code": true, "client_secret": true,
 	"decrypted_token_xml": true, "decrypted_assertion_xml": true, "wresult_xml": true,
-	"generated_password": true}
+	"generated_password": true, "resolved_xml": true}
 
 // readCredKeys name fields, matched without regard to case, whose values
 // are credentials a stored credential can read at the remote system: LAPS

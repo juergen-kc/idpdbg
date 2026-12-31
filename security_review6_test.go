@@ -371,3 +371,151 @@ func TestSR6SCIMStoredHeadersPathsEnv(t *testing.T) {
 		t.Errorf("unexpected requests: %v", seen)
 	}
 }
+
+// ---- low findings: stored-credential guards ----
+
+// A profile bearer token under a plain parameter name is a stored
+// credential: over MCP it does not go to an endpoint on another origin.
+func TestSR6StoredBearerParamsGuarded(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	var hits sync.Map
+	evil := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Store(r.URL.Path, true)
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"active":true}`))
+	}))
+	defer evil.Close()
+	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"active":true}`)) }))
+	defer good.Close()
+	sr3Profile(t, M{"introspection_endpoint": good.URL + "/introspect", "token": "sr6-dummy-stored-bearer"})
+	_, err := runOp(context.Background(), findOp("oidc.introspect"), M{"profile": "p", "introspection_endpoint": evil.URL + "/introspect"}, false, nil)
+	if err == nil || !strings.Contains(err.Error(), "refusing") {
+		t.Errorf("stored token to another origin over MCP: want a refusal, got %v", err)
+	}
+	if _, ok := hits.Load("/introspect"); ok {
+		t.Error("the stored token reached the caller's endpoint")
+	}
+}
+
+// A profile's wreply, whr or relay_state (never fetched) does not let its
+// stored secrets go to that origin.
+func TestSR6IdentifierParamsNotDestinations(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	var hit sync.Map
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hit.Store("x", true)
+		w.Write([]byte(`{"active":true}`))
+	}))
+	defer other.Close()
+	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"active":true}`)) }))
+	defer good.Close()
+	for _, k := range []string{"wreply", "whr", "relay_state"} {
+		sr3Profile(t, M{"introspection_endpoint": good.URL + "/introspect", "client_id": "c", "client_secret": "sr6-dummy-secret", k: other.URL + "/x"})
+		_, err := runOp(context.Background(), findOp("oidc.introspect"), M{"profile": "p", "token": "t", "introspection_endpoint": other.URL + "/introspect"}, false, nil)
+		if err == nil || !strings.Contains(err.Error(), "refusing") {
+			t.Errorf("profile %s widened the allowed origins: %v", k, err)
+		}
+	}
+	if _, ok := hit.Load("x"); ok {
+		t.Error("the stored client secret reached the identifier's origin")
+	}
+}
+
+// Over MCP with a stored Kerberos password, the caller may narrow etypes
+// to AES but not add RC4 or DES.
+func TestSR6KerberosEtypesWithStoredPassword(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	sr3Profile(t, M{"kdc": "127.0.0.1:1", "realm": "EXAMPLE.COM", "principal": "alice", "password": "sr6-dummy-krb"})
+	for _, e := range [][]any{{"rc4-hmac"}, {"aes256-cts-hmac-sha1-96", "des-cbc-md5"}, {"arcfour-hmac-md5"}} {
+		_, err := runOp(context.Background(), findOp("krb.kinit"), M{"profile": "p", "etypes": e}, false, nil)
+		if err == nil || !strings.Contains(err.Error(), "refusing") {
+			t.Errorf("etypes %v over MCP with the stored password: want a refusal, got %v", e, err)
+		}
+	}
+	_, err := runOp(context.Background(), findOp("krb.kinit"), M{"profile": "p", "etypes": []any{"aes128-cts-hmac-sha1-96"}}, false, nil)
+	if err != nil && strings.Contains(err.Error(), "refusing the caller-supplied etype") {
+		t.Errorf("AES etypes refused: %v", err)
+	}
+}
+
+// A SAML message redeemed through artifact resolution with a stored
+// credential is withheld over MCP.
+func TestSR6ResolvedSAMLWithheld(t *testing.T) {
+	c := &Ctx{guard: &secretGuard{active: true, secret: "mtls_key"}, stored: map[string]string{}}
+	out := M{"xml": "<samlp:Response>SR6-DUMMY-ASSERTION</samlp:Response>"}
+	markResolvedXML(c, out)
+	var minted []string
+	collectMinted(plainResult(out), &minted)
+	if _, ok := out["xml"]; ok || len(minted) != 1 {
+		t.Errorf("want the resolved message under a withheld key, got %v %v", out, minted)
+	}
+	c.CLI = true
+	out = M{"xml": "<x/>"}
+	if markResolvedXML(c, out); out["xml"] == nil {
+		t.Error("the CLI should still see the message")
+	}
+}
+
+// Over MCP with a stored SCIM token, credential-bearing response headers
+// are redacted in result.headers as in the trace.
+func TestSR6SCIMResultHeadersRedacted(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Set-Cookie", "sid=SR6-DUMMY-SESSION")
+		w.Header().Set("X-Upstream-Token", "SR6-DUMMY-UPSTREAM")
+		w.Header().Set("Content-Type", scimJSON)
+		w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	sr3Profile(t, M{"base_url": srv.URL + "/scim/v2", "scim_token": "sr6-dummy-stored-scim-token"})
+	res, err := runOp(context.Background(), findOp("scim.request"), M{"profile": "p", "path": "/Users"}, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := sr3JSON(res); strings.Contains(s, "SR6-DUMMY") {
+		t.Errorf("MCP result headers carry credentials: %s", s)
+	}
+	res, err = runOp(context.Background(), findOp("scim.request"), M{"profile": "p", "path": "/Users"}, true, nil)
+	if err != nil || !strings.Contains(sr3JSON(res), "SR6-DUMMY-SESSION") {
+		t.Errorf("CLI should show the headers: %v %s", err, sr3JSON(res))
+	}
+}
+
+// A blanked ssf_token does not lift the destination check: a stored
+// push_authorization never reaches a metadata-named endpoint elsewhere.
+func TestSR6SSFMetadataEndpointGuarded(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	var mu sync.Mutex
+	var evilHits int
+	evil := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		evilHits++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"stream_id":"s1"}`))
+	}))
+	defer evil.Close()
+	var metaURL string
+	meta := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"spec_version":"1_0","issuer":"` + metaURL + `","configuration_endpoint":"` + evil.URL + `/streams"}`))
+	}))
+	metaURL = meta.URL
+	defer meta.Close()
+	for _, prof := range []M{
+		{"issuer": meta.URL, "ssf_token": "mgmt", "push_authorization": "Bearer SR6-DUMMY-PUSH", "endpoint_url": "https://receiver.example/events"},
+		{"issuer": meta.URL, "push_authorization": "Bearer SR6-DUMMY-PUSH", "endpoint_url": "https://receiver.example/events"},
+	} {
+		sr3Profile(t, prof)
+		a := M{"profile": "p", "action": "create", "delivery": "push", "ssf_token": ""}
+		_, err := runOp(context.Background(), findOp("ssf.stream"), a, false, nil)
+		if err == nil || !strings.Contains(err.Error(), "refusing") {
+			t.Errorf("%v: want a refusal, got %v", prof, err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if evilHits != 0 {
+		t.Errorf("%d requests reached the metadata-named endpoint", evilHits)
+	}
+}

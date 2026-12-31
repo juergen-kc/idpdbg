@@ -216,12 +216,12 @@ func ssfCall(c *Ctx, method, u string, body any) (*httpResult, error) {
 	if u == "" {
 		return nil, errors.New("the transmitter advertises no endpoint for this")
 	}
-	// Endpoints come from the transmitter's metadata or stream config: the
-	// token only goes where a stored credential is allowed to go.
-	if c.Str("ssf_token") != "" {
-		if err := c.allowDestination("the SSF management token", u); err != nil {
-			return nil, err
-		}
+	// Endpoints come from the transmitter's metadata or stream config: with
+	// any stored credential in use (a blanked ssf_token leaves a stored
+	// push_authorization in the body), the request only goes where a stored
+	// credential is allowed to go.
+	if err := c.allowDestination("the SSF request", u); err != nil {
+		return nil, err
 	}
 	h := ssfAuth(c)
 	var b []byte

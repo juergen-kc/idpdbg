@@ -575,7 +575,7 @@ func init() {
 				if len(res.Body) > 0 {
 					cs.warn(isSCIMJSON(res.Header.Get("Content-Type")), "Content-Type is application/scim+json", "Content-Type="+res.Header.Get("Content-Type"), "RFC 7644 §3.1")
 				}
-				return M{"request": req, "status": res.Status, "headers": flatHeaders(res.Header, false), "response": res.payload(), "checks": cs}, nil
+				return M{"request": req, "status": res.Status, "headers": flatHeaders(res.Header, !c.CLI && c.guard != nil && c.guard.active), "response": res.payload(), "checks": cs}, nil
 			},
 		},
 		&Op{

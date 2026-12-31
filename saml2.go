@@ -319,6 +319,20 @@ func parseArtifact(s string) (*samlArtifact, error) {
 
 // resolveArtifact checks an artifact, resolves it over the SOAP binding and
 // returns the protocol message it stood for.
+// markResolvedXML moves a message obtained through artifact resolution to
+// resolved_xml when a stored credential is in use over MCP: that key is
+// withheld like a minted token, since the message (an assertion the caller
+// could present) was redeemed with the operator's credential.
+func markResolvedXML(c *Ctx, out M) {
+	if c.CLI || c.guard == nil || !c.guard.active {
+		return
+	}
+	if x, ok := out["xml"]; ok {
+		out["resolved_xml"] = x
+		delete(out, "xml")
+	}
+}
+
 func resolveArtifact(c *Ctx, sp *spConfig, meta *idpMeta, trusted []*x509.Certificate, artifact string, cs *Checks) ([]byte, M, error) {
 	info := M{}
 	a, err := parseArtifact(artifact)
@@ -691,6 +705,7 @@ func init() {
 					out[k] = v
 				}
 				out["checks"] = append(pre, out["checks"].(Checks)...)
+				markResolvedXML(c, out)
 				return out, nil
 			},
 		},
