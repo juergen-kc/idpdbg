@@ -82,23 +82,37 @@ func ldapConnect(c *Ctx, cs *Checks) (*ldapSession, error) {
 	}
 	timeout := time.Duration(c.Int("timeout")) * time.Second
 	t := time.Now()
-	conn, err := ldap.DialURL(c.Str("url"), ldap.DialWithTLSConfig(cfg), ldap.DialWithDialer(&net.Dialer{Timeout: timeout}))
+	u, err := url.Parse(c.Str("url"))
+	if err != nil {
+		return s, fmt.Errorf("url: %w", err)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"ldap": "389", "ldaps": "636"}[scheme]
+	}
+	raw, err := (&net.Dialer{Timeout: timeout}).Dial("tcp", net.JoinHostPort(u.Hostname(), port))
 	s.step("connect "+c.Str("url"), t, err)
 	if err != nil {
 		return s, fmt.Errorf("connect: %w", err)
 	}
+	starttls := c.Bool("starttls") && scheme == "ldap"
+	if starttls {
+		t = time.Now()
+	}
+	conn, err := dialLDAPBounded(raw, scheme, cfg, timeout, maxResponseBody, starttls)
+	if starttls {
+		s.step("StartTLS", t, err)
+	}
+	if err != nil {
+		if starttls {
+			return s, err
+		}
+		return s, fmt.Errorf("connect: %w", err)
+	}
 	conn.SetTimeout(timeout)
 	s.conn = conn
-	if c.Bool("starttls") {
-		t = time.Now()
-		err = conn.StartTLS(cfg)
-		s.step("StartTLS", t, err)
-		if err != nil {
-			conn.Close()
-			return s, fmt.Errorf("StartTLS: %w", err)
-		}
-	}
-	if st, ok := conn.TLSConnectionState(); ok {
+	if st, ok := ldapTLSState(conn); ok {
 		tlsInfo := M{"version": tlsVersionName(st.Version), "cipher_suite": tls.CipherSuiteName(st.CipherSuite)}
 		if len(st.PeerCertificates) > 0 {
 			tlsInfo["server_certificate"] = certInfo(st.PeerCertificates[0])
@@ -707,7 +721,7 @@ func init() {
 					out["method"] = method
 					if method == "unicodepwd" {
 						const name, ref = "password change (unicodePwd)", "MS-ADTS §3.1.1.3.1.5"
-						if _, encrypted := conn.TLSConnectionState(); !encrypted {
+						if _, encrypted := ldapTLSState(conn); !encrypted {
 							return name, ref, "", errors.New("not sent: Active Directory accepts unicodePwd only over an encrypted connection; use ldaps:// or starttls")
 						}
 						if c.Str("new_password") == "" {

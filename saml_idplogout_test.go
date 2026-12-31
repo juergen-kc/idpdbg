@@ -232,7 +232,7 @@ func TestSAMLIdPInitiatedLogout(t *testing.T) {
 	// on until the IdP's LogoutRequest arrives.
 	t.Run("junk before the LogoutRequest", func(t *testing.T) {
 		port := setup("ok")
-		codes := make(chan int, 2)
+		codes := make(chan int, 4)
 		go func() {
 			time.Sleep(200 * time.Millisecond)
 			if resp, err := http.Get(spSLO + "?junk=1"); err == nil {
@@ -242,6 +242,15 @@ func TestSAMLIdPInitiatedLogout(t *testing.T) {
 			if resp, err := http.PostForm(spSLO, url.Values{"SAMLRequest": {"bm90IHhtbA=="}}); err == nil {
 				codes <- resp.StatusCode
 				resp.Body.Close()
+			}
+			// The same unsigned request twice: neither the original nor its
+			// "replay" ends the wait, and neither marks the ID as seen.
+			unsigned := base64.StdEncoding.EncodeToString([]byte(idpLogoutRequest(spSLO, "alice@example.com", "s-1")))
+			for i := 0; i < 2; i++ {
+				if resp, err := http.PostForm(spSLO, url.Values{"SAMLRequest": {unsigned}}); err == nil {
+					codes <- resp.StatusCode
+					resp.Body.Close()
+				}
 			}
 			signed := signEnvelopedXML(t, idpKey, idpCert, idpLogoutRequest(spSLO, "alice@example.com", "s-1"))
 			if resp, err := http.PostForm(spSLO, url.Values{"SAMLRequest": {base64.StdEncoding.EncodeToString([]byte(signed))}}); err == nil {
@@ -253,9 +262,9 @@ func TestSAMLIdPInitiatedLogout(t *testing.T) {
 		res := run(t, "saml.idp_logout", a, func(string, ...any) {})
 		noFailures(t, res)
 		wantStatus(t, res, "LogoutRequest signed", "pass")
-		for i := 0; i < 2; i++ {
-			if c := <-codes; c != http.StatusBadRequest {
-				t.Errorf("junk request %d: HTTP %d, want 400", i, c)
+		for i, want := range []int{http.StatusBadRequest, http.StatusBadRequest, http.StatusForbidden, http.StatusForbidden} {
+			if c := <-codes; c != want {
+				t.Errorf("request %d before the genuine one: HTTP %d, want %d", i, c, want)
 			}
 		}
 	})

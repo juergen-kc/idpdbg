@@ -46,6 +46,27 @@ type xpNode struct {
 	str *string // an attribute or text() result
 }
 
+// size is len(n.value()), without building it.
+func (n xpNode) size() int {
+	if n.str != nil {
+		return len(*n.str)
+	}
+	total := 0
+	var walk func(e *etree.Element)
+	walk = func(e *etree.Element) {
+		for _, t := range e.Child {
+			switch c := t.(type) {
+			case *etree.CharData:
+				total += len(c.Data)
+			case *etree.Element:
+				walk(c)
+			}
+		}
+	}
+	walk(n.el)
+	return total
+}
+
 func (n xpNode) value() string {
 	if n.str != nil {
 		return *n.str
@@ -403,7 +424,15 @@ func (e *xeval) selector(el *etree.Element) (*xbag, *xerr) {
 		if err != nil {
 			return nil, perr("AttributeSelector %s: %s", path, err)
 		}
+		if err := e.charge(len(nodes)); err != nil {
+			return nil, err
+		}
 		for _, n := range nodes {
+			// Charged before it is built: nested nodes repeat their
+			// descendants' text.
+			if err := e.chargeBytes(n.size() + 16); err != nil {
+				return nil, err
+			}
 			v, err := parseXV(t, strings.TrimSpace(n.value()))
 			if err != nil {
 				return nil, &xerr{stSyntax, "AttributeSelector " + path + ": " + err.Error()}

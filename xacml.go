@@ -318,6 +318,8 @@ type xeval struct {
 	depth    int
 	ctx      context.Context
 	steps    int
+	work     int                       // size-dependent work inside steps (comparisons, regexp cost)
+	bytes    int                       // bytes of values built
 	halt     *xerr                     // the budget ran out or ctx was cancelled
 	memo     map[*etree.Element]*xmemo // VariableDefinition values
 }
@@ -327,6 +329,9 @@ type xeval struct {
 const (
 	xacmlMaxSteps  = 100000 // expression, rule and policy evaluations
 	xacmlMaxString = 1 << 20
+	xacmlMaxWork   = 20_000_000 // comparisons and regexp cost within those steps
+	xacmlMaxBytes  = 64 << 20   // bytes of values the evaluation builds
+	xacmlMaxRegexp = 4 << 10    // bytes of a regexp-match pattern
 	xacmlMaxTrace  = 10000
 )
 
@@ -348,6 +353,82 @@ func (e *xeval) tick() *xerr {
 		e.halt = perr("evaluation cancelled: %v", e.ctx.Err())
 	}
 	return e.halt
+}
+
+// charge counts n units of work done inside one step (a set function's
+// comparisons, a regexp's cost), so that one call cannot do unbounded work
+// that cancellation cannot interrupt.
+func (e *xeval) charge(n int) *xerr {
+	if e.halt != nil {
+		return e.halt
+	}
+	if e.work += n; e.work > xacmlMaxWork {
+		e.halt = perr("evaluation stopped: more than %d units of work (bags or patterns too large)", xacmlMaxWork)
+	} else if e.ctx != nil && e.ctx.Err() != nil {
+		e.halt = perr("evaluation cancelled: %v", e.ctx.Err())
+	}
+	return e.halt
+}
+
+// chargeBytes counts n bytes of values built, so that selectors, maps and
+// repeated references cannot inflate a small input into a huge result.
+func (e *xeval) chargeBytes(n int) *xerr {
+	if e.halt != nil {
+		return e.halt
+	}
+	if e.bytes += n; e.bytes > xacmlMaxBytes {
+		e.halt = perr("evaluation stopped: the values built exceed %d bytes", xacmlMaxBytes)
+	}
+	return e.halt
+}
+
+// valueBytes is the size of a function result for chargeBytes.
+func valueBytes(r any) int {
+	switch v := r.(type) {
+	case xv:
+		return len(v.S) + 16
+	case *xbag:
+		n := 0
+		for _, x := range v.V {
+			n += len(x.S) + 16
+		}
+		return n
+	}
+	return 0
+}
+
+// chargeCall charges the work a first-order function does in proportion
+// to its inputs, before it runs, and refuses an oversized regexp pattern.
+func (e *xeval) chargeCall(name string, a []any) *xerr {
+	bagLen := func(i int) int {
+		if i < len(a) {
+			if b, ok := a[i].(*xbag); ok {
+				return len(b.V)
+			}
+		}
+		return 1
+	}
+	strLen := func(i int) int {
+		if i < len(a) {
+			if v, ok := a[i].(xv); ok {
+				return len(v.S)
+			}
+		}
+		return 0
+	}
+	switch _, op := splitFn(name); op {
+	case "intersection", "union", "at-least-one-member-of", "subset", "set-equals":
+		n := bagLen(0) + bagLen(1)
+		return e.charge(n * n)
+	case "is-in":
+		return e.charge(bagLen(1))
+	case "regexp-match":
+		if strLen(0) > xacmlMaxRegexp {
+			return perr("%s: the pattern is %d bytes, more than %d", name, strLen(0), xacmlMaxRegexp)
+		}
+		return e.charge(1 + strLen(0)*strLen(1)/64)
+	}
+	return nil
 }
 
 func (e *xeval) addTrace(m M) {
@@ -373,6 +454,9 @@ func (e *xeval) designator(el *etree.Element) (*xbag, *xerr) {
 	cat, id, t := el.SelectAttrValue("Category", ""), el.SelectAttrValue("AttributeId", ""), shortType(el.SelectAttrValue("DataType", ""))
 	iss := el.SelectAttrValue("Issuer", "")
 	b := &xbag{T: t}
+	if err := e.charge(len(e.req.attrs)); err != nil {
+		return nil, err
+	}
 	for _, a := range e.req.attrs {
 		if a.Cat == cat && a.ID == id && a.V.T == t && (iss == "" || a.Issuer == iss) {
 			b.V = append(b.V, a.V)
@@ -505,9 +589,16 @@ func (e *xeval) apply(name string, args []*etree.Element) (any, *xerr) {
 	switch name {
 	case "any-of", "all-of", "any-of-any", "all-of-any", "any-of-all", "all-of-all", "map":
 		// Their cross products count against the same budget, per call.
-		return higherOrder(name, vals, e.tick)
+		return higherOrder(name, vals, e)
 	}
-	return callFn(name, vals)
+	if err := e.chargeCall(name, vals); err != nil {
+		return nil, err
+	}
+	r, err := callFn(name, vals)
+	if err == nil {
+		err = e.chargeBytes(valueBytes(r))
+	}
+	return r, err
 }
 
 func boolV(b bool) xv { return xv{T: "boolean", B: b} }
@@ -877,10 +968,11 @@ func supportedFn(n string) bool {
 	return t != "" && (typedOps[op] || (t == "string" && strings.HasPrefix(op, "from-")))
 }
 
-// higherOrder applies a function across bags. tick, when set, counts each
-// call against the evaluation's budget, so a cross product of a few bags
-// cannot run (or allocate) past it or past cancellation.
-func higherOrder(name string, a []any, tick func() *xerr) (any, *xerr) {
+// higherOrder applies a function across bags. e, when set, counts each
+// call and its results against the evaluation's budgets, so a cross
+// product of a few bags cannot run (or allocate) past them or past
+// cancellation.
+func higherOrder(name string, a []any, e *xeval) (any, *xerr) {
 	if len(a) < 2 {
 		return nil, perr("%s takes a function and arguments", name)
 	}
@@ -889,18 +981,26 @@ func higherOrder(name string, a []any, tick func() *xerr) (any, *xerr) {
 		return nil, perr("%s: the first argument must be a Function", name)
 	}
 	call := func(args ...xv) (xv, *xerr) {
-		if tick != nil {
-			if err := tick(); err != nil {
-				return xv{}, err
-			}
-		}
 		in := make([]any, len(args))
 		for i := range args {
 			in[i] = args[i]
 		}
+		if e != nil {
+			if err := e.tick(); err != nil {
+				return xv{}, err
+			}
+			if err := e.chargeCall(f.name, in); err != nil {
+				return xv{}, err
+			}
+		}
 		r, err := callFn(f.name, in)
 		if err != nil {
 			return xv{}, err
+		}
+		if e != nil {
+			if err := e.chargeBytes(valueBytes(r)); err != nil {
+				return xv{}, err
+			}
 		}
 		v, ok := r.(xv)
 		if !ok {
@@ -1042,6 +1142,19 @@ func (e *xeval) match(m *etree.Element) (string, *xerr) {
 		return "Indeterminate", perr("Match designator did not produce a bag")
 	}
 	fn := fnName(m.SelectAttrValue("MatchId", ""))
+	if err := e.charge(len(bag.V)); err != nil {
+		return "Indeterminate", err
+	}
+	if s, ok := lv.(xv); ok && strings.HasSuffix(fn, "regexp-match") {
+		if len(s.S) > xacmlMaxRegexp {
+			return "Indeterminate", perr("%s: the pattern is %d bytes, more than %d", fn, len(s.S), xacmlMaxRegexp)
+		}
+		for _, v := range bag.V {
+			if err := e.charge(1 + len(s.S)*len(v.S)/64); err != nil {
+				return "Indeterminate", err
+			}
+		}
+	}
 	var firstErr *xerr
 	for _, v := range bag.V {
 		r, err := callFn(fn, []any{lv, v})
@@ -1123,6 +1236,10 @@ func (e *xeval) assignments(el *etree.Element, effect string, tag, idAttr, onAtt
 				case err != nil:
 					entry["error"] = err.msg
 				default:
+					if berr := e.chargeBytes(valueBytes(v)); berr != nil {
+						entry["error"] = berr.msg
+						break
+					}
 					switch x := v.(type) {
 					case xv:
 						entry["value"] = x.String()

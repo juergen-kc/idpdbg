@@ -103,8 +103,8 @@ func (l *idpLogout) receive(w http.ResponseWriter, req *http.Request) (M, bool) 
 		if err != nil {
 			return refuse(http.StatusBadRequest, err.Error())
 		}
-		doc := etree.NewDocument()
-		if err := doc.ReadFromBytes(body); err != nil || doc.Root() == nil || doc.Root().Tag != "Envelope" {
+		doc, err := readMessageXML(body)
+		if err != nil || doc.Root() == nil || doc.Root().Tag != "Envelope" {
 			return refuse(http.StatusBadRequest, "expected a SOAP envelope")
 		}
 		var lr []*etree.Element
@@ -161,18 +161,17 @@ func (l *idpLogout) receive(w http.ResponseWriter, req *http.Request) (M, bool) 
 
 	// Who sent it, to whom, and when.
 	cs.ok(reqID != "", "LogoutRequest: ID present", "", "SAML Core §3.2.1")
+	// A replay never ends the wait. The ID is recorded only once the
+	// request passes the signature gate below, so unverified requests from
+	// anyone cannot mark an ID as seen.
 	if reqID != "" {
 		l.mu.Lock()
 		replay := l.seen[reqID]
-		if l.seen == nil {
-			l.seen = map[string]bool{}
-		}
-		l.seen[reqID] = true
 		l.mu.Unlock()
 		if replay {
 			cs.add("LogoutRequest: not a replay", "fail", "this ID was already received: a replayed request; not answered", "SAML Core §3.2.1")
 			http.Error(w, "idpdbg: replayed LogoutRequest", http.StatusBadRequest)
-			return out, true
+			return out, false
 		}
 	}
 	if l.meta != nil {
@@ -217,6 +216,14 @@ func (l *idpLogout) receive(w http.ResponseWriter, req *http.Request) (M, bool) 
 	if !verified && len(l.trusted) > 0 {
 		http.Error(w, "idpdbg: the LogoutRequest's signature does not verify against the IdP's certificate; still waiting for a signed one", http.StatusForbidden)
 		return out, false
+	}
+	if reqID != "" {
+		l.mu.Lock()
+		if l.seen == nil {
+			l.seen = map[string]bool{}
+		}
+		l.seen[reqID] = true
+		l.mu.Unlock()
 	}
 
 	// Whose session.

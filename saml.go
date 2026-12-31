@@ -1352,7 +1352,11 @@ func samlCorrelated(vals url.Values, r *builtRequest) bool {
 		b, _, err := decodeSAMLInput(msg)
 		return err == nil && samlRootAttr(b, "InResponseTo") == r.ID
 	}
-	// An artifact carries nothing else to match.
+	// An artifact carries nothing else to match. With a RelayState the
+	// caller chose (it must reach the app unchanged, so no per-run value can
+	// be added), someone who guesses it can end the wait with their own
+	// artifact, but not pass: it is resolved at the IdP's own resolution
+	// service, and the Response must answer this run's request ID.
 	return vals.Get("SAMLart") != "" && r.RelayState != "" && vals.Get("RelayState") == r.RelayState
 }
 

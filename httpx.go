@@ -574,10 +574,18 @@ func (r *httpResult) obj() M {
 	return m
 }
 
-// payload is the parsed JSON body, or the raw text when it is not JSON.
+// maxJSONBody bounds a response body decoded as JSON, and maxEchoBody the
+// raw text a result echoes when it is not JSON.
+var maxJSONBody, maxEchoBody = 16 << 20, 1 << 20
+
+// payload is the parsed JSON body, or the raw text when it is not JSON
+// (cut at maxEchoBody).
 func (r *httpResult) payload() any {
 	if r.JSON != nil {
 		return r.JSON
+	}
+	if len(r.Body) > maxEchoBody {
+		return fmt.Sprintf("%s…[truncated: %d bytes in all]", r.Body[:maxEchoBody], len(r.Body))
 	}
 	return string(r.Body)
 }
@@ -707,9 +715,13 @@ func (c *Ctx) doCtx(ctx context.Context, method, u string, headers map[string]st
 		}
 	}
 	res := &httpResult{Status: resp.StatusCode, Header: resp.Header, Body: b}
-	var v any
-	if json.Unmarshal(b, &v) == nil {
-		res.JSON = v
+	// A generic JSON tree costs many times the bytes it came from; no
+	// protocol document idpdbg reads as JSON comes near this size.
+	if len(b) <= maxJSONBody {
+		var v any
+		if json.Unmarshal(b, &v) == nil {
+			res.JSON = v
+		}
 	}
 	return res, nil
 }

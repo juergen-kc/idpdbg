@@ -401,10 +401,10 @@ func resolveArtifact(c *Ctx, sp *spConfig, meta *idpMeta, trusted []*x509.Certif
 	if !cs.ok(res.Status == http.StatusOK, "artifact resolution: HTTP 200", fmt.Sprintf("HTTP %d", res.Status), "SAML Bindings §3.2.3.3") {
 		return nil, info, fmt.Errorf("artifact resolution returned HTTP %d", res.Status)
 	}
-	rdoc := etree.NewDocument()
-	if err := rdoc.ReadFromBytes(res.Body); err != nil || rdoc.Root() == nil {
-		cs.add("artifact resolution: SOAP response", "fail", "not XML", "SAML Bindings §3.2.3")
-		return nil, info, errors.New("the artifact resolution response is not XML")
+	rdoc, err := readMessageXML(res.Body)
+	if err != nil || rdoc.Root() == nil {
+		cs.add("artifact resolution: SOAP response", "fail", fmt.Sprint("not usable XML: ", err), "SAML Bindings §3.2.3")
+		return nil, info, fmt.Errorf("the artifact resolution response is not usable XML: %v", err)
 	}
 	var found []*etree.Element
 	findAll(rdoc.Root(), "ArtifactResponse", &found)

@@ -4,6 +4,7 @@ package main
 // dummy secrets only.
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -12,16 +13,25 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"fmt"
+	"io"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/beevik/etree"
+	forkasn1 "github.com/jcmturner/gofork/encoding/asn1"
+	"github.com/jcmturner/gokrb5/v8/iana/adtype"
+	"github.com/jcmturner/gokrb5/v8/keytab"
+	"github.com/jcmturner/gokrb5/v8/messages"
+	"github.com/jcmturner/gokrb5/v8/types"
 )
 
 // Over MCP, credentials that the stored bind can read (a computer's LAPS
@@ -667,5 +677,212 @@ func TestSR6OversizedRSAKeysRefused(t *testing.T) {
 	}
 	if d := time.Since(start); d > 2*time.Second {
 		t.Errorf("refusing oversized keys took %s", d)
+	}
+}
+
+// ---- low findings: byte and CPU bounds ----
+
+// The delegated ticket's PAC in krb.s4u goes through the bounded parser: a
+// PAC claiming 2^32-1 buffers is refused, not handed to gokrb5 (which
+// would try to allocate them and crash the process).
+func TestSR6S4UDelegatedPACBounded(t *testing.T) {
+	huge := []byte{0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0}
+	inner, err := forkasn1.Marshal(types.AuthorizationData{{ADType: adtype.ADWin2KPAC, ADData: huge}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tkt := messages.Ticket{}
+	tkt.DecryptedEncPart.AuthorizationData = types.AuthorizationData{{ADType: adtype.ADIfRelevant, ADData: inner}}
+	isPAC, _, err := ticketPACFromKeytab(tkt, keytab.New())
+	if !isPAC || err == nil || !strings.Contains(err.Error(), "buffers") {
+		t.Errorf("hostile PAC: isPAC=%v err=%v", isPAC, err)
+	}
+	// No operation may parse a ticket's PAC with gokrb5 directly.
+	for _, f := range []string{"krb.go", "krb_s4u.go", "krb_pkinit.go", "spnego.go"} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		if strings.Contains(string(b), ".GetPACType(") {
+			t.Errorf("%s calls GetPACType directly, skipping pacBoundsOK", f)
+		}
+	}
+}
+
+// A directory's reply is read as one whole, checked LDAPMessage before
+// go-ldap decodes it: too many elements, or a length beyond the cap, is
+// refused without building the packet tree.
+func TestSR6LDAPReadsBounded(t *testing.T) {
+	msg := func(n int) []byte {
+		body := bytes.Repeat([]byte{0x04, 0x00}, n)
+		l := len(body)
+		return append([]byte{0x30, 0x84, byte(l >> 24), byte(l >> 16), byte(l >> 8), byte(l)}, body...)
+	}
+	if _, err := readLDAPMessage(bytes.NewReader(msg(1001)), 1<<20, 1000); err == nil || !strings.Contains(err.Error(), "elements") {
+		t.Errorf("element bomb: %v", err)
+	}
+	if _, err := readLDAPMessage(bytes.NewReader(msg(999)), 1<<20, 1000); err != nil {
+		t.Errorf("a message within the bounds: %v", err)
+	}
+	huge := []byte{0x30, 0x84, 0x40, 0, 0, 0} // claims 1 GiB, sends nothing
+	if _, err := readLDAPMessage(bytes.NewReader(huge), 64<<20, 1000); err == nil || !strings.Contains(err.Error(), "more than") {
+		t.Errorf("oversized length: %v", err)
+	}
+	for _, bad := range [][]byte{{0x30, 0x80, 0, 0}, {0x30, 0x02, 0x04, 0x05}, {0x30, 0x03, 0x04, 0x85, 1}} {
+		if _, err := readLDAPMessage(bytes.NewReader(bad), 1<<20, 1000); err == nil {
+			t.Errorf("malformed %x accepted", bad)
+		}
+	}
+
+	// Through ldap.rootdse: a directory answering with 600k empty elements
+	// (1.2 MB) fails the call instead of costing ~120 MB of heap.
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				c.Read(make([]byte, 4096))
+				c.Write(msg(600_000))
+				io.Copy(io.Discard, c)
+			}()
+		}
+	}()
+	res, err := tryOp(t, "ldap.rootdse", M{"url": "ldap://" + l.Addr().String(), "timeout": 5})
+	if out := fmt.Sprint(err) + sr3JSON(res); !strings.Contains(out, "elements") {
+		t.Errorf("element bomb through ldap.rootdse: %s", out)
+	}
+
+	// A CRL above maxCRLBytes is refused before x509 parses it.
+	p := newCRLPKI(t)
+	crl := mkTestCRL(t, p, 1, 0, nil, "")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(crl) }))
+	defer srv.Close()
+	now := time.Now()
+	leaf := mkCert(t, &x509.Certificate{SerialNumber: big.NewInt(0x5151), Subject: pkix.Name{CommonName: "x"}, NotBefore: now.Add(-time.Hour),
+		NotAfter: now.Add(time.Hour), CRLDistributionPoints: []string{srv.URL + "/ca.crl"}}, p.ca, &p.leafKey.PublicKey, p.caKey)
+	old := maxCRLBytes
+	maxCRLBytes = len(crl) - 1
+	defer func() { maxCRLBytes = old }()
+	r := run(t, "pki.crl", M{"cert": pemOf(leaf, p.ca), "allow_private_urls": true}, nil)
+	if c := checkOf(r, "CRL download"); c == nil || c.Status != "fail" || !strings.Contains(c.Detail, "bytes idpdbg parses") {
+		t.Errorf("oversized CRL: %+v", c)
+	}
+	if checkOf(r, "CRL parses") != nil {
+		t.Error("parsed a CRL above the cap")
+	}
+}
+
+// The ArtifactResolve reply is one SAML message: parsed with the message
+// bounds (bytes and tokens), not up to the metadata-sized response cap.
+func TestSR6ArtifactReplyBounded(t *testing.T) {
+	t.Setenv("IDPDBG_CONFIG", t.TempDir()+"/config.json")
+	ars := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "text/xml")
+		io.WriteString(w, "<r>"+strings.Repeat("<b/>", maxMessageXMLTokens+10)+"</r>")
+	}))
+	defer ars.Close()
+	art := make([]byte, 44)
+	art[1], art[3] = 4, 1 // type 0x0004, endpoint index 1
+	res, err := tryOp(t, "saml.resolve_artifact", M{"artifact": base64.StdEncoding.EncodeToString(art), "ars_url": ars.URL + "/ars",
+		"allow_private_urls": true, "timeout": 5})
+	if err == nil || !strings.Contains(err.Error(), "more than") {
+		t.Errorf("a flat ArtifactResponse over the token bound: err=%v res=%s", err, sr3JSON(res))
+	}
+}
+
+// A large response is neither decoded into a generic JSON tree above
+// maxJSONBody nor echoed whole as raw text.
+func TestSR6HTTPBodyAmplificationBounded(t *testing.T) {
+	big := "[" + strings.Repeat("0,", 3000) + "0]" // 6 KB of JSON
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, big) }))
+	defer srv.Close()
+	oldJ, oldE := maxJSONBody, maxEchoBody
+	maxJSONBody, maxEchoBody = 4096, 1024
+	defer func() { maxJSONBody, maxEchoBody = oldJ, oldE }()
+	c := &Ctx{Context: t.Context(), Args: M{"timeout": 5}, Rec: &Recorder{base: http.DefaultTransport}, Log: func(string, ...any) {}}
+	res, err := c.do("GET", srv.URL, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.JSON != nil {
+		t.Error("decoded a JSON body above maxJSONBody")
+	}
+	p, _ := res.payload().(string)
+	if len(p) > maxEchoBody+100 || !strings.Contains(p, "truncated") {
+		t.Errorf("echoed %d bytes of a %d-byte body", len(p), len(big))
+	}
+	maxJSONBody = len(big)
+	if res, err = c.do("GET", srv.URL, nil, nil); err != nil || res.JSON == nil {
+		t.Errorf("a JSON body within the cap was not decoded: %v", err)
+	}
+}
+
+// Work inside one XACML step is charged to the evaluation's budget: a
+// set function over two large bags, or a selector or bag that inflates a
+// small input, ends Indeterminate promptly instead of running unbounded.
+func TestSR6XACMLWorkAndBytesBudgets(t *testing.T) {
+	const fn = "urn:oasis:names:tc:xacml:1.0:function:"
+	vals := func(prefix string, n int) string {
+		v := make([]string, n)
+		for i := range v {
+			v[i] = fmt.Sprintf("%q", fmt.Sprintf("%s%d", prefix, i))
+		}
+		return "[" + strings.Join(v, ",") + "]"
+	}
+	req := `{"Request":{"AccessSubject":{"Attribute":[{"AttributeId":"a","Value":` + vals("v", 20000) + `},{"AttributeId":"b","Value":` + vals("v", 20000) + `}]}}}`
+	setEq := xpolicy("deny-unless-permit", `<Rule RuleId="r" Effect="Permit"><Condition><Apply FunctionId="`+fn+`string-set-equals">`+
+		`<AttributeDesignator Category="`+catSubject+`" AttributeId="a" DataType="`+xsString+`" MustBePresent="false"/>`+
+		`<AttributeDesignator Category="`+catSubject+`" AttributeId="b" DataType="`+xsString+`" MustBePresent="false"/></Apply></Condition></Rule>`)
+	start := time.Now()
+	res := run(t, "xacml.evaluate", M{"policy": setEq, "request": req}, nil)
+	if d := time.Since(start); d > 3*time.Second {
+		t.Errorf("set-equals over two 20000-value bags took %s", d)
+	}
+	if !strings.Contains(sr3JSON(res), "units of work") {
+		t.Errorf("set-equals over two 20000-value bags: %v %v", res["decision"], res["status"])
+	}
+	small := `{"Request":{"AccessSubject":{"Attribute":[{"AttributeId":"a","Value":` + vals("v", 50) + `},{"AttributeId":"b","Value":` + vals("v", 50) + `}]}}}`
+	if r := run(t, "xacml.evaluate", M{"policy": setEq, "request": small}, nil); r["decision"] != "Permit" {
+		t.Errorf("set-equals within the budget: %v %v", r["decision"], r["status"])
+	}
+
+	// An oversized regexp pattern is refused.
+	re := xpolicy("deny-unless-permit", `<Rule RuleId="r" Effect="Permit"><Condition><Apply FunctionId="`+fn+`string-regexp-match">`+
+		`<AttributeValue DataType="`+xsString+`">`+strings.Repeat("a?", 3000)+`</AttributeValue>`+
+		`<AttributeValue DataType="`+xsString+`">aaaa</AttributeValue></Apply></Condition></Rule>`)
+	if r := run(t, "xacml.evaluate", M{"policy": re, "request": emptyRequest}, nil); !strings.Contains(sr3JSON(r), "the pattern is") {
+		t.Errorf("oversized pattern: %v %v", r["decision"], r["status"])
+	}
+
+	// 300 references to a 256 KiB literal in one bag: 75 MiB of values.
+	lit := strings.Repeat("x", 256<<10)
+	refs := strings.Repeat(`<VariableReference VariableId="big"/>`, 300)
+	bag := `<Policy xmlns="urn:oasis:names:tc:xacml:3.0:core:schema:wd-17" PolicyId="p" Version="1" RuleCombiningAlgId="urn:oasis:names:tc:xacml:3.0:rule-combining-algorithm:deny-unless-permit">` +
+		`<VariableDefinition VariableId="big"><AttributeValue DataType="` + xsString + `">` + lit + `</AttributeValue></VariableDefinition>` +
+		`<Rule RuleId="r" Effect="Permit"><Condition><Apply FunctionId="` + fn + `string-is-in"><AttributeValue DataType="` + xsString + `">y</AttributeValue>` +
+		`<Apply FunctionId="` + fn + `string-bag">` + refs + `</Apply></Apply></Condition></Rule></Policy>`
+	if r := run(t, "xacml.evaluate", M{"policy": bag, "request": emptyRequest}, nil); !strings.Contains(sr3JSON(r), "exceed") {
+		t.Errorf("bag of repeated references: %v %v", r["decision"], r["status"])
+	}
+
+	// //a over a 1000-deep chain whose innermost node holds 128 KiB of
+	// text: each selected node repeats it, 125 MiB in all.
+	chain := `<a xmlns="">` + strings.Repeat("<a>", 999) + strings.Repeat("t", 128<<10) + strings.Repeat("</a>", 1000)
+	sel := `<Policy xmlns="urn:oasis:names:tc:xacml:3.0:core:schema:wd-17" PolicyId="p" Version="1" RuleCombiningAlgId="urn:oasis:names:tc:xacml:3.0:rule-combining-algorithm:deny-unless-permit">` +
+		`<Rule RuleId="r" Effect="Permit"><Condition><Apply FunctionId="` + fn + `string-is-in"><AttributeValue DataType="` + xsString + `">y</AttributeValue>` +
+		`<AttributeSelector Category="urn:oasis:names:tc:xacml:3.0:attribute-category:resource" Path="//a" DataType="` + xsString + `" MustBePresent="false"/></Apply></Condition></Rule></Policy>`
+	selReq := `<Request xmlns="urn:oasis:names:tc:xacml:3.0:core:schema:wd-17" ReturnPolicyIdList="false" CombinedDecision="false">` +
+		`<Attributes Category="urn:oasis:names:tc:xacml:3.0:attribute-category:resource"><Content>` + chain + `</Content></Attributes></Request>`
+	if r := run(t, "xacml.evaluate", M{"policy": sel, "request": selReq}, nil); !strings.Contains(sr3JSON(r), "exceed") {
+		t.Errorf("selector over a deep chain: %v %v", r["decision"], r["status"])
 	}
 }

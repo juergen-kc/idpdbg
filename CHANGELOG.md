@@ -71,6 +71,27 @@ as the release notes, and refuses a tag without one.
   message signatures and composite signatures. Certificates with such keys
   are left out of chain building. One crafted key could otherwise hold a
   CPU core for minutes in a call that cannot be cancelled.
+- `saml.idp_logout` records a LogoutRequest ID as seen only after the
+  request passes the signature check, and a replay never ends the wait.
+- `krb.s4u` with `target_keytab` parses the delegated ticket's PAC through
+  the bounded parser, like the other Kerberos operations; a PAC claiming
+  billions of buffers no longer crashes the process.
+- Every LDAP connection (the `ldap.*` operations, CRL directories and the
+  `tls.probe` LDAP StartTLS) reads whole LDAPMessages and refuses one over
+  64 MiB or with more than 500,000 elements before decoding it. The
+  `ldap.*` connection as a whole is capped like an HTTP response. A small
+  reply of empty elements could otherwise cost about a hundred times its
+  size.
+- A CRL over 32 MiB, from HTTP or LDAP, is refused before it is parsed.
+- The SAML 2.0 ArtifactResolve reply and the SOAP logout request are parsed
+  with the per-message XML bounds.
+- HTTP response bodies above 16 MiB are not decoded as JSON, and a raw body
+  a result echoes is cut at 1 MiB.
+- `xacml.evaluate` charges work within a step (set functions, `is-in`,
+  regexp-match, designators and Match) to a work budget, refuses regexp
+  patterns over 4 KiB, and stops once the values it builds (selector
+  results, function and `map` results, obligation and advice values)
+  exceed 64 MiB. Either ends the decision as Indeterminate.
 
 ## [0.75.0] - 2026-12-30
 

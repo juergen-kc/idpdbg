@@ -340,7 +340,7 @@ func runS4U(c *Ctx) (M, error) {
 		}
 		if cs.ok(prep.Ticket.DecryptEncPart(kt, nil) == nil, "delegated ticket decrypts with the target's keytab", "", "RFC 4120 §3.2.3") {
 			out["s4u2proxy_ticket_contents"] = describeEncTicketPart(prep.Ticket.DecryptedEncPart)
-			isPAC, p, perr := prep.Ticket.GetPACType(kt, nil, log.New(io.Discard, "", 0))
+			isPAC, p, perr := ticketPACFromKeytab(prep.Ticket, kt)
 			switch {
 			case !isPAC:
 				cs.add("delegated ticket PAC", "info", "no PAC: not an Active Directory KDC, or PACs are disabled", "MS-PAC")
@@ -461,8 +461,11 @@ func pacServerSignature(p *pac.PACType) (int32, []byte, []byte, error) {
 func ticketPACFromKeytab(tkt messages.Ticket, kt *keytab.Keytab) (bool, pac.PACType, error) {
 	key, _, err := kt.GetEncryptionKey(tkt.SName, tkt.Realm, tkt.EncPart.KVNO, tkt.EncPart.EType)
 	if err != nil {
-		p, isPAC, _ := ticketPAC(tkt.DecryptedEncPart, types.EncryptionKey{})
+		p, isPAC, perr := ticketPAC(tkt.DecryptedEncPart, types.EncryptionKey{})
 		if p == nil {
+			if perr != nil {
+				err = perr // a PAC that cannot be parsed says more than the missing key
+			}
 			return isPAC, pac.PACType{}, err
 		}
 		return isPAC, *p, err

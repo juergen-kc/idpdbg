@@ -158,19 +158,14 @@ func fetchLDAPCRL(c *Ctx, raw string, allowPrivate bool) (crl []byte, target str
 		cfg.ServerName = host
 	}
 	timeout := time.Duration(c.Int("timeout")) * time.Second
-	conn, err := dialLDAPCapped(scheme, ips, port, cfg, timeout)
+	conn, err := dialLDAPCapped(scheme, ips, port, cfg, timeout, c.Bool("starttls") && scheme == "ldap")
 	if err != nil {
 		return nil, target, false, fmt.Errorf("connect to %s: %w", target, err)
 	}
 	defer conn.Close()
 	conn.SetTimeout(timeout)
-	if c.Bool("starttls") && scheme == "ldap" {
-		if err := conn.StartTLS(cfg); err != nil {
-			return nil, target, false, fmt.Errorf("StartTLS with %s: %w", target, err)
-		}
-	}
 	if bind {
-		if _, encrypted := conn.TLSConnectionState(); !encrypted {
+		if _, encrypted := ldapTLSState(conn); !encrypted {
 			return nil, target, false, fmt.Errorf("refusing to send the bind password for the CRL over unencrypted %s; use ldaps://, starttls, or no bind_dn", target)
 		}
 		if err := conn.Bind(c.Str("bind_dn"), c.Str("ldap_password")); err != nil {
@@ -221,12 +216,12 @@ func ldapCRLAttrRead(l *ldapCRLURL) bool {
 // a directory cannot make idpdbg hold more than an HTTP response may.
 type cappedConn struct {
 	net.Conn
-	left int64
+	left, limit int64
 }
 
 func (c *cappedConn) Read(p []byte) (int, error) {
 	if c.left <= 0 {
-		return 0, fmt.Errorf("the directory sent more than %d bytes", maxResponseBody)
+		return 0, fmt.Errorf("the directory sent more than %d bytes", c.limit)
 	}
 	if int64(len(p)) > c.left {
 		p = p[:c.left]
@@ -236,7 +231,14 @@ func (c *cappedConn) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func dialLDAPCapped(scheme string, ips []net.IP, port string, cfg *tls.Config, timeout time.Duration) (*ldap.Conn, error) {
+// maxCRLBytes bounds a CRL idpdbg parses: x509.ParseRevocationList keeps
+// about ten times its size (two Go structures per entry), and a CRL comes
+// from wherever a certificate's distribution point names.
+var maxCRLBytes = 32 << 20
+
+// dialLDAPCapped dials a CRL directory: whole checked messages, and at most
+// a CRL's worth of bytes (with room for the protocol around it).
+func dialLDAPCapped(scheme string, ips []net.IP, port string, cfg *tls.Config, timeout time.Duration, starttls bool) (*ldap.Conn, error) {
 	var raw net.Conn
 	var err error
 	for _, ip := range ips {
@@ -247,20 +249,7 @@ func dialLDAPCapped(scheme string, ips []net.IP, port string, cfg *tls.Config, t
 	if err != nil {
 		return nil, err
 	}
-	var nc net.Conn = &cappedConn{Conn: raw, left: maxResponseBody}
-	if scheme == "ldaps" {
-		tc := tls.Client(nc, cfg)
-		raw.SetDeadline(time.Now().Add(timeout))
-		if err := tc.Handshake(); err != nil {
-			raw.Close()
-			return nil, err
-		}
-		raw.SetDeadline(time.Time{})
-		nc = tc
-	}
-	conn := ldap.NewConn(nc, scheme == "ldaps")
-	conn.Start()
-	return conn, nil
+	return dialLDAPBounded(raw, scheme, cfg, timeout, min(maxResponseBody, int64(maxCRLBytes)+1<<20), starttls)
 }
 
 // fetchCRLBytes downloads a CRL from an http(s) or ldap(s) distribution
@@ -277,6 +266,9 @@ func fetchCRLBytes(c *Ctx, u string, allowPrivate bool) ([]byte, string, error) 
 		} else if c.Str("bind_dn") != "" {
 			how = "anonymous: bind_dn is used only for the directory in ldap_url"
 		}
+		if len(b) > maxCRLBytes {
+			return nil, "", fmt.Errorf("CRL of %d bytes from %s: more than the %d bytes idpdbg parses", len(b), u, maxCRLBytes)
+		}
 		return b, fmt.Sprintf("LDAP %s, %s (%d bytes)", target, how, len(b)), nil
 	}
 	res, err := c.doPublic(allowPrivate, "GET", u, nil, nil)
@@ -285,6 +277,9 @@ func fetchCRLBytes(c *Ctx, u string, allowPrivate bool) ([]byte, string, error) 
 	}
 	if res.Status != 200 {
 		return nil, "", fmt.Errorf("HTTP %d from %s", res.Status, u)
+	}
+	if len(res.Body) > maxCRLBytes {
+		return nil, "", fmt.Errorf("CRL of %d bytes from %s: more than the %d bytes idpdbg parses", len(res.Body), u, maxCRLBytes)
 	}
 	return res.Body, fmt.Sprintf("HTTP %d from %s (%d bytes)", res.Status, u, len(res.Body)), nil
 }

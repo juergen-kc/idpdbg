@@ -15,8 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/go-ldap/ldap/v3"
 )
 
 // A TLS client that reports what the server does rather than just whether
@@ -90,15 +88,15 @@ func handshake(c *Ctx, t *probeTarget, cfg *tls.Config) (tls.ConnectionState, fu
 	timeout := time.Duration(c.Int("timeout")) * time.Second
 	switch t.StartTLS {
 	case "ldap":
-		conn, err := ldap.DialURL("ldap://"+addr, ldap.DialWithDialer(&net.Dialer{Timeout: timeout}))
+		raw, err := (&net.Dialer{Timeout: timeout}).Dial("tcp", addr)
 		if err != nil {
 			return tls.ConnectionState{}, nil, err
 		}
-		if err := conn.StartTLS(cfg); err != nil {
-			conn.Close()
-			return tls.ConnectionState{}, nil, fmt.Errorf("LDAP StartTLS: %w", err)
+		conn, err := dialLDAPBounded(raw, "ldap", cfg, timeout, maxResponseBody, true)
+		if err != nil {
+			return tls.ConnectionState{}, nil, fmt.Errorf("LDAP %w", err)
 		}
-		st, _ := conn.TLSConnectionState()
+		st, _ := ldapTLSState(conn)
 		return st, func() { conn.Close() }, nil
 	case "smtp":
 		raw, err := net.DialTimeout("tcp", addr, timeout)
