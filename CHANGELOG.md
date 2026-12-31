@@ -88,13 +88,16 @@ as the release notes, and refuses a tag without one.
   with the per-message XML bounds.
 - HTTP response bodies above 16 MiB are not decoded as JSON, and a raw body
   a result echoes is cut at 1 MiB, with any secret across the cut redacted
-  whole. A JSON body too large to decode is not echoed at all.
+  whole. A JSON body too large to decode, or one served as JSON, is not
+  echoed at all.
 - `ldap.*` operations refuse a URL without a host.
 - `xacml.evaluate` charges work within a step (set functions, `is-in`,
   regexp-match by its compiled size, designators and Match) to a work
   budget, refuses regexp patterns over 4 KiB or 5000 instructions, and stops once the values it builds (selector
   results, function and `map` results, obligation and advice values)
-  exceed 64 MiB. Either ends the decision as Indeterminate.
+  exceed 64 MiB. Either ends the decision as Indeterminate. A pattern's
+  size is estimated before it is compiled, and a request, its Content or a
+  policy nested more than 256 elements deep is refused.
 
 ## [0.75.0] - 2026-12-30
 

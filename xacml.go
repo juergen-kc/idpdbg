@@ -193,6 +193,31 @@ var jsonCategories = map[string]string{
 	"RequestingMachine":   "urn:oasis:names:tc:xacml:1.0:subject-category:requesting-machine",
 }
 
+// xacmlMaxDepth bounds the nesting of a request, its Content and a policy:
+// the evaluator, the XPath subset and value() walk them recursively.
+const xacmlMaxDepth = 256
+
+// xmlDepthOK walks root without recursion and refuses nesting deeper than
+// xacmlMaxDepth.
+func xmlDepthOK(root *etree.Element, what string) error {
+	type item struct {
+		el    *etree.Element
+		depth int
+	}
+	stack := []item{{root, 1}}
+	for len(stack) > 0 {
+		it := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if it.depth > xacmlMaxDepth {
+			return fmt.Errorf("%s is nested more than %d elements deep", what, xacmlMaxDepth)
+		}
+		for _, c := range it.el.ChildElements() {
+			stack = append(stack, item{c, it.depth + 1})
+		}
+	}
+	return nil
+}
+
 func parseXACMLRequest(s string) (*xrequest, error) {
 	s = strings.TrimSpace(s)
 	r := &xrequest{content: map[string]*etree.Element{}}
@@ -200,6 +225,9 @@ func parseXACMLRequest(s string) (*xrequest, error) {
 		doc := etree.NewDocument()
 		if err := doc.ReadFromString(s); err != nil || doc.Root() == nil {
 			return nil, fmt.Errorf("request is not XML: %v", err)
+		}
+		if err := xmlDepthOK(doc.Root(), "the request"); err != nil {
+			return nil, err
 		}
 		for _, as := range kids(doc.Root(), "Attributes") {
 			cat := as.SelectAttrValue("Category", "")
@@ -247,6 +275,9 @@ func parseXACMLRequest(s string) (*xrequest, error) {
 				d := etree.NewDocument()
 				if err := d.ReadFromString("<Content>" + ct + "</Content>"); err != nil {
 					return fmt.Errorf("Content of %s is not XML: %w", cat, err)
+				}
+				if err := xmlDepthOK(d.Root(), "Content of "+cat); err != nil {
+					return err
 				}
 				r.content[cat] = d.Root()
 			}
@@ -321,6 +352,7 @@ type xeval struct {
 	ctx      context.Context
 	steps    int
 	work     int                       // size-dependent work inside steps (comparisons, regexp cost)
+	reInsts  map[string]int            // compiled size of each regexp pattern seen
 	bytes    int                       // bytes of values built
 	halt     *xerr                     // the budget ran out or ctx was cancelled
 	memo     map[*etree.Element]*xmemo // VariableDefinition values
@@ -411,22 +443,65 @@ func (e *xeval) regexpCost(name, pattern string, valueLens ...int) *xerr {
 	if len(pattern) > xacmlMaxRegexp {
 		return perr("%s: the pattern is %d bytes, more than %d", name, len(pattern), xacmlMaxRegexp)
 	}
-	re, err := syntax.Parse(pattern, syntax.Perl)
-	if err != nil {
-		return nil // callFn reports the bad pattern
+	insts, seen := e.reInsts[pattern]
+	if !seen {
+		// Parsing is linear in the pattern; compiling is not (nested
+		// repeats multiply), so the size is estimated from the tree first.
+		if err := e.charge(len(pattern)); err != nil {
+			return err
+		}
+		re, err := syntax.Parse(pattern, syntax.Perl)
+		if err != nil {
+			return nil // callFn reports the bad pattern
+		}
+		if est := regexpSize(re, xacmlMaxRegexpInst+1); est > xacmlMaxRegexpInst {
+			insts = est
+		} else if prog, err := syntax.Compile(re.Simplify()); err == nil {
+			insts = len(prog.Inst)
+		}
+		if e.reInsts == nil {
+			e.reInsts = map[string]int{}
+		}
+		e.reInsts[pattern] = insts
 	}
-	prog, err := syntax.Compile(re.Simplify())
-	if err != nil {
-		return nil
+	if insts > xacmlMaxRegexpInst {
+		return perr("%s: the pattern compiles to more than %d instructions", name, xacmlMaxRegexpInst)
 	}
-	if len(prog.Inst) > xacmlMaxRegexpInst {
-		return perr("%s: the pattern compiles to %d instructions, more than %d", name, len(prog.Inst), xacmlMaxRegexpInst)
-	}
-	cost := len(prog.Inst) + len(pattern)
+	cost := insts + len(pattern)
 	for _, n := range valueLens {
-		cost += len(prog.Inst) * (n + 1) / 4
+		cost += insts * (n + 1) / 4
 	}
 	return e.charge(cost)
+}
+
+// regexpSize estimates a parsed pattern's compiled size, expanding counted
+// repeats, and stops counting past limit.
+func regexpSize(re *syntax.Regexp, limit int) int {
+	sub := func() int {
+		n := 0
+		for _, s := range re.Sub {
+			if n += regexpSize(s, limit); n > limit {
+				return limit + 1
+			}
+		}
+		return n
+	}
+	var n int
+	switch re.Op {
+	case syntax.OpLiteral:
+		n = len(re.Rune)
+	case syntax.OpRepeat:
+		times := re.Max
+		if times < 0 {
+			times = re.Min + 1
+		}
+		n = sub() * max(times, 1)
+	case syntax.OpConcat, syntax.OpAlternate, syntax.OpCapture, syntax.OpStar, syntax.OpPlus, syntax.OpQuest:
+		n = sub() + len(re.Sub)
+	default:
+		n = 1
+	}
+	return min(n+1, limit+1)
 }
 
 // chargeCall charges the work a first-order function does in proportion
@@ -1607,6 +1682,9 @@ func runXACML(c *Ctx) (M, error) {
 		doc := etree.NewDocument()
 		if err := doc.ReadFromString(c.Str("policy")); err != nil || doc.Root() == nil {
 			return nil, fmt.Errorf("policy is neither XML nor ALFA: %v", err)
+		}
+		if err := xmlDepthOK(doc.Root(), "the policy"); err != nil {
+			return nil, err
 		}
 		root = doc.Root()
 	}

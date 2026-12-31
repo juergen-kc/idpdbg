@@ -588,7 +588,8 @@ func (r *httpResult) payload() any {
 	if len(r.Body) > maxEchoBody {
 		// JSON too large to decode would bypass the key-based withholding
 		// of credentials in results: not echoed at all.
-		if t := bytes.TrimLeft(r.Body[:min(len(r.Body), 64)], " \t\r\n"); len(t) > 0 && (t[0] == '{' || t[0] == '[') {
+		t := bytes.TrimLeft(bytes.TrimPrefix(r.Body, []byte("\xef\xbb\xbf")), " \t\r\n")
+		if len(t) == 0 || t[0] == '{' || t[0] == '[' || strings.Contains(strings.ToLower(r.Header.Get("Content-Type")), "json") {
 			return fmt.Sprintf("[withheld: a %d-byte JSON body, too large to decode]", len(r.Body))
 		}
 		head := string(r.Body[:maxEchoBody])

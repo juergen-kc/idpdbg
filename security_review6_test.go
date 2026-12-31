@@ -874,9 +874,9 @@ func TestSR6XACMLWorkAndBytesBudgets(t *testing.T) {
 		t.Errorf("bag of repeated references: %v %v", r["decision"], r["status"])
 	}
 
-	// //a over a 1000-deep chain whose innermost node holds 128 KiB of
+	// //a over a 250-deep chain whose innermost node holds 512 KiB of
 	// text: each selected node repeats it, 125 MiB in all.
-	chain := `<a xmlns="">` + strings.Repeat("<a>", 999) + strings.Repeat("t", 128<<10) + strings.Repeat("</a>", 1000)
+	chain := `<a xmlns="">` + strings.Repeat("<a>", 249) + strings.Repeat("t", 512<<10) + strings.Repeat("</a>", 250)
 	sel := `<Policy xmlns="urn:oasis:names:tc:xacml:3.0:core:schema:wd-17" PolicyId="p" Version="1" RuleCombiningAlgId="urn:oasis:names:tc:xacml:3.0:rule-combining-algorithm:deny-unless-permit">` +
 		`<Rule RuleId="r" Effect="Permit"><Condition><Apply FunctionId="` + fn + `string-is-in"><AttributeValue DataType="` + xsString + `">y</AttributeValue>` +
 		`<AttributeSelector Category="urn:oasis:names:tc:xacml:3.0:attribute-category:resource" Path="//a" DataType="` + xsString + `" MustBePresent="false"/></Apply></Condition></Rule></Policy>`
@@ -937,5 +937,43 @@ func TestSR6BoundsFollowUps(t *testing.T) {
 	r = &httpResult{Body: []byte(text), rec: rec}
 	if p, _ := r.payload().(string); strings.Contains(p, secret[:10]) {
 		t.Errorf("a secret across the cut leaked its prefix: …%s", p[len(p)-60:])
+	}
+}
+
+// Second round of review follow-ups: XACML inputs nested too deep are
+// refused at parse time, a pattern whose expansion is huge is refused
+// without compiling it, and a JSON body behind long whitespace or with a
+// JSON content type is still withheld.
+func TestSR6BoundsFollowUps2(t *testing.T) {
+	deep := strings.Repeat("<a>", 300) + strings.Repeat("</a>", 300)
+	req := `<Request xmlns="urn:oasis:names:tc:xacml:3.0:core:schema:wd-17"><Attributes Category="urn:oasis:names:tc:xacml:3.0:attribute-category:resource"><Content>` + deep + `</Content></Attributes></Request>`
+	if _, err := tryOp(t, "xacml.evaluate", M{"policy": xpolicy("deny-overrides"), "request": req}); err == nil || !strings.Contains(err.Error(), "nested more than") {
+		t.Errorf("300-deep content: %v", err)
+	}
+
+	pat := strings.Repeat("(?:x{1000})", 360) // 3960 bytes, about 360k instructions
+	e := &xeval{}
+	start := time.Now()
+	if err := e.regexpCost("string-regexp-match", pat, 1); err == nil || !strings.Contains(err.Error(), "instructions") {
+		t.Errorf("huge expansion: %v", err)
+	}
+	if d := time.Since(start); d > 200*time.Millisecond {
+		t.Errorf("refusing a huge expansion took %s (compiled it?)", d)
+	}
+	if err := e.regexpCost("string-regexp-match", "^[a-z]+@example\\.com$", 20); err != nil {
+		t.Errorf("an ordinary pattern: %v", err)
+	}
+
+	old := maxEchoBody
+	maxEchoBody = 1024
+	defer func() { maxEchoBody = old }()
+	for _, r := range []*httpResult{
+		{Body: []byte(strings.Repeat(" ", 2000) + `{"a":1}`)},
+		{Body: []byte("\xef\xbb\xbf" + strings.Repeat("\n", 2000) + `[1]`)},
+		{Body: []byte(strings.Repeat("z", 2000)), Header: http.Header{"Content-Type": {"application/json"}}},
+	} {
+		if p, _ := r.payload().(string); !strings.HasPrefix(p, "[withheld") {
+			t.Errorf("echoed: %.40q", p)
+		}
 	}
 }
