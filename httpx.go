@@ -581,17 +581,20 @@ var maxJSONBody, maxEchoBody = 16 << 20, 1 << 20
 
 // payload is the parsed JSON body, or the raw text when it is not JSON
 // (cut at maxEchoBody).
-// bodyDetail is a short excerpt of a response body for a check detail:
+// bodyDetail is a short excerpt of a response body for a check detail.
 // payload() already carries the body, bounded and withheld as needed, so a
-// detail never repeats more than its first 300 bytes, and nothing of a
-// body payload() withholds.
+// detail repeats at most 300 bytes of a text body, with recorded secrets
+// redacted before the cut, and nothing of a JSON body: credential fields
+// in it are withheld by key in the result, which a string would bypass.
 func bodyDetail(r *httpResult) string {
 	if p, ok := r.payload().(string); ok && strings.HasPrefix(p, "[withheld") {
 		return p
 	}
 	if r.JSON != nil {
-		b, _ := json.Marshal(r.JSON)
-		return excerpt(b)
+		return "(JSON body: see the response)"
+	}
+	if r.rec != nil {
+		return excerpt([]byte(r.rec.scrubPrefix(r.Body, 300)))
 	}
 	return excerpt(r.Body)
 }

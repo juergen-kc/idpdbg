@@ -382,7 +382,11 @@ func evalXPathIdx(ctx *etree.Element, steps []xpStep, ix *xpIndex) ([]xpNode, in
 			var cand []*etree.Element
 			switch st.axis {
 			case "child":
-				for _, c := range n.el.ChildElements() {
+				kids := n.el.ChildElements()
+				if work += len(kids); work > xpMaxWork {
+					return nil, work, fmt.Errorf("the path visits more than %d elements", xpMaxWork)
+				}
+				for _, c := range kids {
 					if xpNameMatch(c, st.name, st.ns) {
 						cand = append(cand, c)
 					}
@@ -423,12 +427,14 @@ func evalXPathIdx(ctx *etree.Element, steps []xpStep, ix *xpIndex) ([]xpNode, in
 				continue
 			}
 			if work += len(cand); work > xpMaxWork {
-				return nil, 0, fmt.Errorf("the path visits more than %d elements", xpMaxWork)
+				return nil, work, fmt.Errorf("the path visits more than %d elements", xpMaxWork)
 			}
 			for _, pr := range st.preds {
 				var keep []*etree.Element
 				for i, c := range cand {
-					work += xpPredCost(c, pr, ix.sizes)
+					if work += xpPredCost(c, pr, ix.sizes); work > xpMaxWork {
+						return nil, work, fmt.Errorf("the path's predicates do more than %d units of work", xpMaxWork)
+					}
 					if pr.pos > 0 && i+1 == pr.pos || pr.pos == 0 && xpPredOK(c, pr) {
 						keep = append(keep, c)
 					}
@@ -443,7 +449,7 @@ func evalXPathIdx(ctx *etree.Element, steps []xpStep, ix *xpIndex) ([]xpNode, in
 			}
 		}
 		if len(next) > xpMaxNodes {
-			return nil, 0, fmt.Errorf("a step selects more than %d nodes", xpMaxNodes)
+			return nil, work, fmt.Errorf("a step selects more than %d nodes", xpMaxNodes)
 		}
 		sort.SliceStable(next, func(i, j int) bool { return order[next[i].el] < order[next[j].el] })
 		cur = next
@@ -454,7 +460,7 @@ func evalXPathIdx(ctx *etree.Element, steps []xpStep, ix *xpIndex) ([]xpNode, in
 // xpPredCost is the work of testing pr on c: building a string value costs
 // one unit per 64 bytes of the text under it.
 func xpPredCost(c *etree.Element, pr xpPred, sizes map[*etree.Element]int) int {
-	if sizes == nil || pr.pos > 0 {
+	if pr.pos > 0 {
 		return 0
 	}
 	switch pr.kind {
@@ -463,13 +469,16 @@ func xpPredCost(c *etree.Element, pr xpPred, sizes map[*etree.Element]int) int {
 	case "child":
 		n := 1
 		for _, k := range c.ChildElements() {
+			n++
 			if xpNameMatch(k, pr.name, pr.ns) {
-				n += 1 + sizes[k]/64
+				n += sizes[k] / 64
 			}
 		}
 		return n
+	case "attr":
+		return 1 + len(c.Attr)
 	}
-	return 0
+	return 1
 }
 
 // nsResolver resolves prefixes through the namespace declarations in scope
@@ -504,11 +513,12 @@ func (e *xeval) selector(el *etree.Element) (*xbag, *xerr) {
 			return nil, ierr
 		}
 		nodes, work, err := evalXPathIdx(content, steps, ix)
+		// Work done before an error counts too.
+		if cerr := e.charge(work + len(nodes)); cerr != nil {
+			return nil, cerr
+		}
 		if err != nil {
 			return nil, perr("AttributeSelector %s: %s", path, err)
-		}
-		if err := e.charge(work + len(nodes)); err != nil {
-			return nil, err
 		}
 		// Sizes cover the whole document: a parent step can select
 		// elements outside Content, whose text is built all the same.

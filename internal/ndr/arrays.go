@@ -257,7 +257,7 @@ func (dec *Decoder) fillUniDimensionalVaryingArray(v reflect.Value, tag reflect.
 	}
 	t := v.Type()
 	// Total size of the array is the offset in the index being passed plus the actual count of elements being passed.
-	n := int(s) + int(o)
+	n := int(s + o) // 32-bit sum, as upstream
 	if err := dec.countOK(n); err != nil {
 		return err
 	}
@@ -355,14 +355,17 @@ func (dec *Decoder) fillUniDimensionalConformantVaryingArray(v reflect.Value, ta
 	if err != nil {
 		return fmt.Errorf("could not establish actual count of uni-dimensional conformant varying array: %v", err)
 	}
-	if uint64(m) < uint64(o)+uint64(s) {
-		return errors.New("max count is less than the offset plus actual count")
-	}
-	t := v.Type()
+	// Exactly upstream's checks (o+s in 32 bits, wrapping included), plus
+	// the count bound: a check stricter than upstream would stop here and
+	// leave later counts, which gokrb5 does decode, unchecked.
 	n := int(s)
 	if err := dec.countOK(n); err != nil {
 		return err
 	}
+	if m < o+s {
+		return errors.New("max count is less than the offset plus actual count")
+	}
+	t := v.Type()
 	a := reflect.MakeSlice(t, n, n)
 	for i := int(o); i < n; i++ {
 		err := dec.fill(a.Index(i), tag, def)

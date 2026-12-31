@@ -43,28 +43,38 @@ func pacNDROK(p *pac.PACType) error {
 	return nil
 }
 
+// ndrDecode reports only a count the bounded decoder refused: gokrb5 makes
+// its own decision about any other malformed buffer (it skips most kinds),
+// so pacNDROK must not turn those into failures.
 func ndrDecode(b []byte, v any) error {
-	return ndr.NewDecoder(bytes.NewReader(b)).Decode(v)
+	d := ndr.NewDecoder(bytes.NewReader(b))
+	d.Decode(v)
+	return d.Refused()
 }
 
 // claimsNDROK checks a claims buffer as gokrb5 decodes it: the metadata,
 // then the claims set it carries, Huffman-decoded when so compressed.
 func claimsNDROK(b []byte) error {
+	if len(b) == 0 {
+		return nil // gokrb5 skips an empty claims buffer
+	}
 	var m mstypes.ClaimsSetMetadata
-	if err := ndrDecode(b, &m); err != nil {
-		return err
+	d := ndr.NewDecoder(bytes.NewReader(b))
+	if err := d.Decode(&m); err != nil {
+		return d.Refused() // gokrb5 stops at a metadata error too
 	}
 	cs := m.ClaimsSetBytes
+	// The same switch as mstypes.ClaimsSetMetadata.ClaimsSet: every format
+	// but these two reaches the NDR decoder.
 	switch m.CompressionFormat {
-	case mstypes.CompressionFormatNone:
+	case mstypes.CompressionFormatLZNT1, mstypes.CompressionFormatXPress:
+		return nil
 	case mstypes.CompressionFormatXPressHuff:
 		var out bytes.Buffer
 		if _, err := hpack.HuffmanDecode(&out, cs); err != nil {
 			return nil // gokrb5 stops here too
 		}
 		cs = out.Bytes()
-	default:
-		return nil // formats gokrb5 refuses without decoding
 	}
 	if len(cs) == 0 {
 		return nil

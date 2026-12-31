@@ -27,6 +27,8 @@ const (
 type Decoder struct {
 	r             *bufio.Reader // source of the data
 	src           *bytes.Reader // the bytes behind r, when NewDecoder was given a *bytes.Reader
+	allocated     int           // elements allocated so far from counts in the stream
+	refused       error         // the first count countOK refused
 	size          int           // initial size of bytes in buffer
 	ch            CommonHeader  // NDR common header
 	ph            PrivateHeader // NDR private header
@@ -402,29 +404,47 @@ func (dec *Decoder) remaining() int {
 // than the bytes left: every element takes at least one byte, so such a
 // count is malformed, and it would otherwise size an allocation of up to
 // 2^32 elements before the stream runs out (idpdbg change).
+//
+// The elements allocated over the whole decode are bounded the same way, by
+// the size of the input, since each one read takes at least one byte of it.
 func (dec *Decoder) countOK(counts ...int) error {
+	if dec.refused != nil {
+		return dec.refused
+	}
 	left := dec.remaining()
 	total := 1
 	for _, n := range counts {
 		if n < 0 || n > left {
-			return fmt.Errorf("element count %d is larger than the %d bytes left", n, left)
+			dec.refused = fmt.Errorf("element count %d is larger than the %d bytes left", n, left)
+			return dec.refused
 		}
 		if n == 0 {
 			return nil
 		}
 		total *= n
 		if total > left {
-			return fmt.Errorf("element counts %v are larger than the %d bytes left", counts, left)
+			dec.refused = fmt.Errorf("element counts %v are larger than the %d bytes left", counts, left)
+			return dec.refused
+		}
+	}
+	if dec.src != nil {
+		if dec.allocated += total; dec.allocated > int(dec.src.Size()) {
+			dec.refused = fmt.Errorf("the decode would allocate more than %d elements, one per byte of input", dec.src.Size())
+			return dec.refused
 		}
 	}
 	return nil
 }
 
+// Refused returns the first element count the decoder refused as larger
+// than its input allows, whatever error Decode reported (idpdbg change).
+func (dec *Decoder) Refused() error { return dec.refused }
+
 // readBytes returns a number of bytes from the NDR byte stream.
 func (dec *Decoder) readBytes(n int) ([]byte, error) {
 	//TODO make this take an int64 as input to allow for larger values on all systems?
-	if err := dec.countOK(n); err != nil {
-		return nil, err
+	if left := dec.remaining(); n < 0 || n > left {
+		return nil, fmt.Errorf("error reading bytes from stream: %d bytes wanted, %d left", n, left)
 	}
 	b := make([]byte, n, n)
 	m, err := dec.r.Read(b)

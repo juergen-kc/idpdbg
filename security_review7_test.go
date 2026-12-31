@@ -504,3 +504,42 @@ func TestSR7XACMLSelectorWorkCharged(t *testing.T) {
 		t.Errorf("each later selector charged %d units: the index is rebuilt", per)
 	}
 }
+
+// An empty claims buffer (as Samba issues) and other buffers gokrb5 skips
+// do not make pacNDROK fail; only refused counts do.
+func TestSR7PACNDRToleratesWhatGokrb5Skips(t *testing.T) {
+	_, good := sr7PACTicket(t, 26)
+	// Add a second, empty buffer of type 13 (client claims).
+	kvi := good[24:]
+	pacb := make([]byte, 40, 40+len(kvi))
+	binary.LittleEndian.PutUint32(pacb[0:], 2)
+	binary.LittleEndian.PutUint32(pacb[8:], 1)
+	binary.LittleEndian.PutUint32(pacb[12:], uint32(len(kvi)))
+	binary.LittleEndian.PutUint64(pacb[16:], 40)
+	binary.LittleEndian.PutUint32(pacb[24:], 13)
+	binary.LittleEndian.PutUint32(pacb[28:], 0)
+	binary.LittleEndian.PutUint64(pacb[32:], uint64(40+len(kvi)))
+	pacb = append(pacb, kvi...)
+	if _, err := tryOp(t, "krb.pac", M{"pac": hex.EncodeToString(pacb)}); err != nil {
+		t.Errorf("PAC with an empty claims buffer: %v", err)
+	}
+	// A truncated device-info buffer is skipped by gokrb5, so not refused.
+	if err := ndrDecode([]byte{1, 0x10, 8, 0}, new(struct{ A []uint32 })); err != nil {
+		t.Errorf("a malformed buffer with no oversized count: %v", err)
+	}
+}
+
+// Check details carry no JSON body (whose credential fields are withheld
+// by key only in the result) and redact recorded secrets before the cut.
+func TestSR7BodyDetailRedacts(t *testing.T) {
+	const secret = "SR7-DUMMY-SECRET-0123456789"
+	if d := bodyDetail(&httpResult{Status: 400, JSON: M{"authorization_header": secret}, Body: []byte(`{"authorization_header":"` + secret + `"}`)}); strings.Contains(d, secret) {
+		t.Errorf("JSON credential in a check detail: %s", d)
+	}
+	rec := &Recorder{}
+	rec.addSecret(secret)
+	body := strings.Repeat("x", 290) + secret + strings.Repeat("y", 50)
+	if d := bodyDetail(&httpResult{Status: 400, Body: []byte(body), rec: rec}); strings.Contains(d, secret[:8]) {
+		t.Errorf("a secret across the 300-byte cut leaked: …%s", d[len(d)-40:])
+	}
+}
