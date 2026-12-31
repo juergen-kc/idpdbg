@@ -817,7 +817,7 @@ func TestSR6HTTPBodyAmplificationBounded(t *testing.T) {
 		t.Error("decoded a JSON body above maxJSONBody")
 	}
 	p, _ := res.payload().(string)
-	if len(p) > maxEchoBody+100 || !strings.Contains(p, "truncated") {
+	if len(p) > maxEchoBody+100 || !strings.Contains(p, "withheld") {
 		t.Errorf("echoed %d bytes of a %d-byte body", len(p), len(big))
 	}
 	maxJSONBody = len(big)
@@ -884,5 +884,58 @@ func TestSR6XACMLWorkAndBytesBudgets(t *testing.T) {
 		`<Attributes Category="urn:oasis:names:tc:xacml:3.0:attribute-category:resource"><Content>` + chain + `</Content></Attributes></Request>`
 	if r := run(t, "xacml.evaluate", M{"policy": sel, "request": selReq}, nil); !strings.Contains(sr3JSON(r), "exceed") {
 		t.Errorf("selector over a deep chain: %v %v", r["decision"], r["status"])
+	}
+}
+
+// ldapConnect refuses a URL without a host, and the bounded dialer any
+// scheme but ldap and ldaps, rather than falling through to plain LDAP.
+func TestSR6LDAPURLChecked(t *testing.T) {
+	if _, err := tryOp(t, "ldap.rootdse", M{"url": "ldap:///dc=example", "timeout": 2}); err == nil || !strings.Contains(err.Error(), "no host") {
+		t.Errorf("hostless URL: %v", err)
+	}
+	a, b := net.Pipe()
+	defer b.Close()
+	if _, err := dialLDAPBounded(a, "cldap", nil, time.Second, 1<<20, false); err == nil {
+		t.Error("dialLDAPBounded accepted the cldap scheme")
+	}
+}
+
+// Follow-ups from review: nesting depth and a per-connection element
+// budget in the LDAP framer; regexp cost from the compiled program; an
+// undecoded large JSON body is not echoed; a secret across the echo cut
+// is redacted whole.
+func TestSR6BoundsFollowUps(t *testing.T) {
+	deep := []byte{}
+	for i := 0; i < 40; i++ {
+		deep = append([]byte{0x30, byte(len(deep))}, deep...)
+	}
+	if err := berElementsOK(deep, 1000); err == nil || !strings.Contains(err.Error(), "nested") {
+		t.Errorf("40-deep message: %v", err)
+	}
+	// A child running past its parent.
+	if err := berElementsOK([]byte{0x30, 0x02, 0x04, 0x03, 0x41, 0x42, 0x43}, 1000); err == nil {
+		t.Error("a child past its parent's end was accepted")
+	}
+
+	e := &xeval{}
+	if err := e.regexpCost("string-regexp-match", "a{1000}b{1000}c{1000}d{1000}e{1000}f{1000}", 10); err == nil || !strings.Contains(err.Error(), "instructions") {
+		t.Errorf("a short pattern with a huge program: %v", err)
+	}
+
+	big := []byte("{" + strings.Repeat(" ", 2048) + "}")
+	r := &httpResult{Body: big}
+	old := maxEchoBody
+	maxEchoBody = 1024
+	defer func() { maxEchoBody = old }()
+	if p, _ := r.payload().(string); !strings.HasPrefix(p, "[withheld") {
+		t.Errorf("large undecoded JSON echoed: %.60s", p)
+	}
+	const secret = "SR6-DUMMY-SECRET-0123456789"
+	rec := &Recorder{}
+	rec.addSecret(secret)
+	text := strings.Repeat("x", 1024-10) + secret + strings.Repeat("y", 100)
+	r = &httpResult{Body: []byte(text), rec: rec}
+	if p, _ := r.payload().(string); strings.Contains(p, secret[:10]) {
+		t.Errorf("a secret across the cut leaked its prefix: …%s", p[len(p)-60:])
 	}
 }

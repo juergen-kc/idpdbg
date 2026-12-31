@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 	"weak"
@@ -23,7 +24,9 @@ import (
 // go-ldap decodes it.
 const (
 	maxLDAPMessage  = 64 << 20
-	maxLDAPElements = 500_000
+	maxLDAPElements = 500_000   // per message
+	maxLDAPConnElts = 4_000_000 // per connection: go-ldap keeps every search entry
+	maxLDAPDepth    = 32        // LDAP needs about ten levels
 )
 
 // ldapFramer hands go-ldap one checked LDAPMessage at a time. LDAP messages
@@ -31,14 +34,19 @@ const (
 type ldapFramer struct {
 	net.Conn
 	pending []byte
+	elems   int // elements delivered on this connection
 }
 
 func (f *ldapFramer) Read(p []byte) (int, error) {
 	if len(f.pending) == 0 {
-		msg, err := readLDAPMessage(f.Conn, maxLDAPMessage, maxLDAPElements)
+		msg, err := readLDAPMessage(f.Conn, maxLDAPMessage, min(maxLDAPElements, maxLDAPConnElts-f.elems))
 		if err != nil {
+			if f.elems > 0 && strings.Contains(err.Error(), "elements") {
+				err = fmt.Errorf("the directory sent more than %d elements on this connection", maxLDAPConnElts)
+			}
 			return 0, err
 		}
+		f.elems += berCount(msg)
 		f.pending = msg
 	}
 	n := copy(p, f.pending)
@@ -90,13 +98,36 @@ func readLDAPMessage(r io.Reader, maxBytes int64, maxElems int) ([]byte, error) 
 	return msg, nil
 }
 
+// berCount is the number of elements in a message berElementsOK accepted.
+func berCount(msg []byte) int {
+	n := 0
+	berWalk(msg, 1<<30, func() { n++ })
+	return n
+}
+
 // berElementsOK counts the TLV elements in b, constructed ones included, in
 // one flat pass (a constructed element's contents are themselves TLVs), and
-// refuses more than max or a malformed encoding.
+// refuses more than max, nesting deeper than maxLDAPDepth, a child that
+// runs past its parent, or a malformed encoding.
 func berElementsOK(b []byte, max int) error {
-	bad := errors.New("the directory sent a malformed LDAPMessage")
 	n := 0
+	err := berWalk(b, maxLDAPDepth, func() { n++ })
+	if err == nil && n > max {
+		err = fmt.Errorf("the directory sent an LDAPMessage of more than %d elements", max)
+	}
+	return err
+}
+
+func berWalk(b []byte, maxDepth int, each func()) error {
+	bad := errors.New("the directory sent a malformed LDAPMessage")
+	var ends []int // end offsets of the open constructed elements
 	for i := 0; i < len(b); {
+		for len(ends) > 0 && i >= ends[len(ends)-1] {
+			if i > ends[len(ends)-1] {
+				return bad
+			}
+			ends = ends[:len(ends)-1]
+		}
 		tag := b[i]
 		i++
 		if tag&0x1f == 0x1f { // high tag number: base-128 octets
@@ -124,14 +155,17 @@ func berElementsOK(b []byte, max int) error {
 				i++
 			}
 		}
-		if l > int64(len(b)-i) {
+		if l > int64(len(b)-i) || (len(ends) > 0 && i+int(l) > ends[len(ends)-1]) {
 			return bad
 		}
-		if n++; n > max {
-			return fmt.Errorf("the directory sent an LDAPMessage of more than %d elements", max)
-		}
+		each()
 		if tag&0x20 == 0 { // primitive: skip its contents
 			i += int(l)
+		} else {
+			if len(ends) >= maxDepth {
+				return fmt.Errorf("the directory sent an LDAPMessage nested more than %d deep", maxDepth)
+			}
+			ends = append(ends, i+int(l))
 		}
 	}
 	return nil
@@ -195,6 +229,10 @@ func ldapTLSState(conn *ldap.Conn) (tls.ConnectionState, bool) {
 // TLS first for ldaps or StartTLS before go-ldap takes over. raw is closed
 // on error.
 func dialLDAPBounded(raw net.Conn, scheme string, cfg *tls.Config, timeout time.Duration, limit int64, starttls bool) (*ldap.Conn, error) {
+	if scheme != "ldap" && scheme != "ldaps" {
+		raw.Close()
+		return nil, fmt.Errorf("unsupported LDAP scheme %q: use ldap:// or ldaps://", scheme)
+	}
 	var nc net.Conn = &cappedConn{Conn: raw, left: limit, limit: limit}
 	var tc *tls.Conn
 	switch {

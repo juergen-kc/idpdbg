@@ -87,6 +87,9 @@ func ldapConnect(c *Ctx, cs *Checks) (*ldapSession, error) {
 		return s, fmt.Errorf("url: %w", err)
 	}
 	scheme := strings.ToLower(u.Scheme)
+	if u.Hostname() == "" {
+		return s, errors.New("url: no host")
+	}
 	port := u.Port()
 	if port == "" {
 		port = map[string]string{"ldap": "389", "ldaps": "636"}[scheme]

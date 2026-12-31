@@ -78,7 +78,8 @@ as the release notes, and refuses a tag without one.
   billions of buffers no longer crashes the process.
 - Every LDAP connection (the `ldap.*` operations, CRL directories and the
   `tls.probe` LDAP StartTLS) reads whole LDAPMessages and refuses one over
-  64 MiB or with more than 500,000 elements before decoding it. The
+  64 MiB, nested more than 32 deep, or with more than 500,000 elements
+  (4 million on one connection) before decoding it. The
   `ldap.*` connection as a whole is capped like an HTTP response. A small
   reply of empty elements could otherwise cost about a hundred times its
   size.
@@ -86,10 +87,12 @@ as the release notes, and refuses a tag without one.
 - The SAML 2.0 ArtifactResolve reply and the SOAP logout request are parsed
   with the per-message XML bounds.
 - HTTP response bodies above 16 MiB are not decoded as JSON, and a raw body
-  a result echoes is cut at 1 MiB.
+  a result echoes is cut at 1 MiB, with any secret across the cut redacted
+  whole. A JSON body too large to decode is not echoed at all.
+- `ldap.*` operations refuse a URL without a host.
 - `xacml.evaluate` charges work within a step (set functions, `is-in`,
-  regexp-match, designators and Match) to a work budget, refuses regexp
-  patterns over 4 KiB, and stops once the values it builds (selector
+  regexp-match by its compiled size, designators and Match) to a work
+  budget, refuses regexp patterns over 4 KiB or 5000 instructions, and stops once the values it builds (selector
   results, function and `map` results, obligation and advice values)
   exceed 64 MiB. Either ends the decision as Indeterminate.
 

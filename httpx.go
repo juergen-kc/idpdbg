@@ -565,7 +565,8 @@ type httpResult struct {
 	Status int
 	Header http.Header
 	Body   []byte
-	JSON   any // nil when the body is not JSON
+	JSON   any       // nil when the body is not JSON
+	rec    *Recorder // for cutting an echoed body without splitting a secret
 }
 
 // obj returns the body as a JSON object, or nil.
@@ -585,7 +586,16 @@ func (r *httpResult) payload() any {
 		return r.JSON
 	}
 	if len(r.Body) > maxEchoBody {
-		return fmt.Sprintf("%s…[truncated: %d bytes in all]", r.Body[:maxEchoBody], len(r.Body))
+		// JSON too large to decode would bypass the key-based withholding
+		// of credentials in results: not echoed at all.
+		if t := bytes.TrimLeft(r.Body[:min(len(r.Body), 64)], " \t\r\n"); len(t) > 0 && (t[0] == '{' || t[0] == '[') {
+			return fmt.Sprintf("[withheld: a %d-byte JSON body, too large to decode]", len(r.Body))
+		}
+		head := string(r.Body[:maxEchoBody])
+		if r.rec != nil {
+			head = r.rec.scrubPrefix(r.Body, maxEchoBody) // a secret across the cut is redacted whole
+		}
+		return fmt.Sprintf("%s…[truncated: %d bytes in all]", head, len(r.Body))
 	}
 	return string(r.Body)
 }
@@ -714,7 +724,7 @@ func (c *Ctx) doCtx(ctx context.Context, method, u string, headers map[string]st
 			return nil, err
 		}
 	}
-	res := &httpResult{Status: resp.StatusCode, Header: resp.Header, Body: b}
+	res := &httpResult{Status: resp.StatusCode, Header: resp.Header, Body: b, rec: c.Rec}
 	// A generic JSON tree costs many times the bytes it came from; no
 	// protocol document idpdbg reads as JSON comes near this size.
 	if len(b) <= maxJSONBody {

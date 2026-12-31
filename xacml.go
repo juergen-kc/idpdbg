@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"regexp/syntax"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unsafe"
 
 	"github.com/beevik/etree"
 )
@@ -327,12 +329,13 @@ type xeval struct {
 // Limits on one evaluation, independent of nesting depth: a policy whose
 // references or variables form a DAG would otherwise do exponential work.
 const (
-	xacmlMaxSteps  = 100000 // expression, rule and policy evaluations
-	xacmlMaxString = 1 << 20
-	xacmlMaxWork   = 20_000_000 // comparisons and regexp cost within those steps
-	xacmlMaxBytes  = 64 << 20   // bytes of values the evaluation builds
-	xacmlMaxRegexp = 4 << 10    // bytes of a regexp-match pattern
-	xacmlMaxTrace  = 10000
+	xacmlMaxSteps      = 100000 // expression, rule and policy evaluations
+	xacmlMaxString     = 1 << 20
+	xacmlMaxWork       = 20_000_000 // comparisons and regexp cost within those steps
+	xacmlMaxBytes      = 64 << 20   // bytes of values the evaluation builds
+	xacmlMaxRegexp     = 4 << 10    // bytes of a regexp-match pattern
+	xacmlMaxRegexpInst = 5000       // instructions of its compiled program
+	xacmlMaxTrace      = 10000
 )
 
 type xmemo struct {
@@ -382,19 +385,48 @@ func (e *xeval) chargeBytes(n int) *xerr {
 	return e.halt
 }
 
+// xvSize is what one value costs beyond its string.
+const xvSize = int(unsafe.Sizeof(xv{}))
+
 // valueBytes is the size of a function result for chargeBytes.
 func valueBytes(r any) int {
 	switch v := r.(type) {
 	case xv:
-		return len(v.S) + 16
+		return len(v.S) + xvSize
 	case *xbag:
 		n := 0
 		for _, x := range v.V {
-			n += len(x.S) + 16
+			n += len(x.S) + xvSize
 		}
 		return n
 	}
 	return 0
+}
+
+// regexpCost charges matching pattern against values of the given lengths
+// by the size of its compiled program (Go's matcher runs in time
+// proportional to instructions times input), and refuses a pattern or
+// program above the limits.
+func (e *xeval) regexpCost(name, pattern string, valueLens ...int) *xerr {
+	if len(pattern) > xacmlMaxRegexp {
+		return perr("%s: the pattern is %d bytes, more than %d", name, len(pattern), xacmlMaxRegexp)
+	}
+	re, err := syntax.Parse(pattern, syntax.Perl)
+	if err != nil {
+		return nil // callFn reports the bad pattern
+	}
+	prog, err := syntax.Compile(re.Simplify())
+	if err != nil {
+		return nil
+	}
+	if len(prog.Inst) > xacmlMaxRegexpInst {
+		return perr("%s: the pattern compiles to %d instructions, more than %d", name, len(prog.Inst), xacmlMaxRegexpInst)
+	}
+	cost := len(prog.Inst) + len(pattern)
+	for _, n := range valueLens {
+		cost += len(prog.Inst) * (n + 1) / 4
+	}
+	return e.charge(cost)
 }
 
 // chargeCall charges the work a first-order function does in proportion
@@ -423,10 +455,11 @@ func (e *xeval) chargeCall(name string, a []any) *xerr {
 	case "is-in":
 		return e.charge(bagLen(1))
 	case "regexp-match":
-		if strLen(0) > xacmlMaxRegexp {
-			return perr("%s: the pattern is %d bytes, more than %d", name, strLen(0), xacmlMaxRegexp)
+		if len(a) == 2 {
+			if p, ok := a[0].(xv); ok {
+				return e.regexpCost(name, p.S, strLen(1))
+			}
 		}
-		return e.charge(1 + strLen(0)*strLen(1)/64)
 	}
 	return nil
 }
@@ -459,6 +492,9 @@ func (e *xeval) designator(el *etree.Element) (*xbag, *xerr) {
 	}
 	for _, a := range e.req.attrs {
 		if a.Cat == cat && a.ID == id && a.V.T == t && (iss == "" || a.Issuer == iss) {
+			if err := e.chargeBytes(len(a.V.S) + xvSize); err != nil {
+				return nil, err
+			}
 			b.V = append(b.V, a.V)
 		}
 	}
@@ -1146,13 +1182,12 @@ func (e *xeval) match(m *etree.Element) (string, *xerr) {
 		return "Indeterminate", err
 	}
 	if s, ok := lv.(xv); ok && strings.HasSuffix(fn, "regexp-match") {
-		if len(s.S) > xacmlMaxRegexp {
-			return "Indeterminate", perr("%s: the pattern is %d bytes, more than %d", fn, len(s.S), xacmlMaxRegexp)
+		lens := make([]int, len(bag.V))
+		for i, v := range bag.V {
+			lens[i] = len(v.S)
 		}
-		for _, v := range bag.V {
-			if err := e.charge(1 + len(s.S)*len(v.S)/64); err != nil {
-				return "Indeterminate", err
-			}
+		if err := e.regexpCost(fn, s.S, lens...); err != nil {
+			return "Indeterminate", err
 		}
 	}
 	var firstErr *xerr
