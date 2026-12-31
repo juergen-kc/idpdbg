@@ -170,7 +170,7 @@ func TestSAMLIdPInitiatedLogout(t *testing.T) {
 			rr := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodPost, "/slo", strings.NewReader(soap))
 			req.Header.Set("Content-Type", "text/xml")
-			out := l.receive(rr, req)
+			out, _ := l.receive(rr, req)
 			return rr.Code, out["checks"].(Checks)
 		}
 		if code, _ := send(); code != http.StatusOK {
@@ -218,6 +218,38 @@ func TestSAMLIdPInitiatedLogout(t *testing.T) {
 		}
 		if !strings.Contains(fmt.Sprint(res["response"]), samlStatusPartial) {
 			t.Errorf("PartialLogout not in the response: %v", res["response"])
+		}
+	})
+
+	// Junk from any local process or web page gets an error; the wait goes
+	// on until the IdP's LogoutRequest arrives.
+	t.Run("junk before the LogoutRequest", func(t *testing.T) {
+		port := setup("ok")
+		codes := make(chan int, 2)
+		go func() {
+			time.Sleep(200 * time.Millisecond)
+			if resp, err := http.Get(spSLO + "?junk=1"); err == nil {
+				codes <- resp.StatusCode
+				resp.Body.Close()
+			}
+			if resp, err := http.PostForm(spSLO, url.Values{"SAMLRequest": {"bm90IHhtbA=="}}); err == nil {
+				codes <- resp.StatusCode
+				resp.Body.Close()
+			}
+			signed := signEnvelopedXML(t, idpKey, idpCert, idpLogoutRequest(spSLO, "alice@example.com", "s-1"))
+			if resp, err := http.PostForm(spSLO, url.Values{"SAMLRequest": {base64.StdEncoding.EncodeToString([]byte(signed))}}); err == nil {
+				resp.Body.Close()
+			}
+		}()
+		a := args(port, nil)
+		delete(a, "start_url")
+		res := run(t, "saml.idp_logout", a, func(string, ...any) {})
+		noFailures(t, res)
+		wantStatus(t, res, "LogoutRequest signed", "pass")
+		for i := 0; i < 2; i++ {
+			if c := <-codes; c != http.StatusBadRequest {
+				t.Errorf("junk request %d: HTTP %d, want 400", i, c)
+			}
 		}
 	})
 

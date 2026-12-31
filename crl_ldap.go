@@ -400,9 +400,16 @@ func applyDelta(cs *Checks, prefix string, delta, base *x509.RevocationList, cer
 		if r.ReasonCode == 8 { // removeFromCRL
 			d["cert_status"] = "removed"
 			if out["cert_status"] == "revoked" && out["revocation_reason"] == revocationReasons[6] {
-				out["cert_status"] = "good"
 				delete(out, "revoked_at")
 				delete(out, "revocation_reason")
+				// A release only says the hold is over: the certificate is
+				// good only if the base CRL could have vouched for it.
+				if out[baseVouchesKey] != true {
+					out["cert_status"] = "undetermined"
+					cs.add(prefix+"certificate status with delta CRL", "warn", "released from hold by the delta CRL, but the base CRL cannot vouch for the certificate (see above)", "RFC 5280 §6.3.3")
+					return d
+				}
+				out["cert_status"] = "good"
 				cs.add(prefix+"certificate status with delta CRL", "pass", "released from hold by the delta CRL (removeFromCRL)", "RFC 5280 §5.3.1")
 			} else {
 				cs.add(prefix+"certificate status with delta CRL", "info", "the delta CRL removes this serial (removeFromCRL)", "RFC 5280 §5.3.1")
@@ -481,10 +488,16 @@ func deltaUnusable(cs *Checks, prefix string, out M) {
 	cs.add(prefix+"certificate status with delta CRL", "warn", "not on the base CRL, but the CA publishes delta CRLs and no current one could be used (see above), so a later revocation would go unseen. Windows treats this as revocation offline: an Active Directory KDC then refuses PKINIT with KDC_ERR_CLIENT_NOT_TRUSTED", "RFC 5280 §6.3.3")
 }
 
+// baseVouchesKey carries, inside checkCRLWithDelta only, whether the base
+// CRL could vouch that a certificate is unrevoked (an authoritative signer,
+// current, complete and in scope).
+const baseVouchesKey = "_base_vouches"
+
 // checkCRLWithDelta checks a base CRL and, where it leaves the certificate
 // good or on hold, applies the delta CRL.
 func checkCRLWithDelta(c *Ctx, cs *Checks, prefix string, l *x509.RevocationList, cert, issuer *x509.Certificate, from string, allowPrivate bool, crlIssuers []*x509.Certificate) M {
 	out, signer := checkCRL(cs, prefix, l, cert, issuer, from, crlIssuers)
+	defer delete(out, baseVouchesKey)
 	if crlBigNumber(l, oidDeltaCRLIndicator) != nil || signer == nil {
 		return out
 	}

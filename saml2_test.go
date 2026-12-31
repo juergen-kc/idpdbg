@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"compress/flate"
+	"context"
 	"crypto"
 	"crypto/aes"
 	"crypto/cipher"
@@ -249,9 +250,21 @@ func TestSAMLSingleLogout(t *testing.T) {
 	}))
 	defer idp.Close()
 
+	// A LogoutResponse for another request is not this run's answer, even
+	// when it echoes the caller's RelayState: the listener ignores it.
+	t.Run("wrong-inresponseto", func(t *testing.T) {
+		port := freePort(t)
+		mu.Lock()
+		mode, spSLO = "wrong-inresponseto", fmt.Sprintf("http://localhost:%d/saml/slo", port)
+		mu.Unlock()
+		_, err := runOp(context.Background(), findOp("saml.logout"), M{"slo_url": idp.URL + "/slo", "idp_cert": idpCertPEM, "sp_key": spKeyPEM, "sp_cert": spCertPEM, "sign": true,
+			"name_id": "alice@example.com", "session_index": "s-1", "relay_state": "back-to-app", "slo_port": port, "open_browser": false, "wait": 2}, false, followURL(t, nil))
+		if err == nil || !strings.Contains(err.Error(), "timed out") {
+			t.Errorf("want the uncorrelated response ignored, got %v", err)
+		}
+	})
 	for _, tc := range []struct{ mode, check, status string }{
 		{"ok", "logout response: InResponseTo", "pass"},
-		{"wrong-inresponseto", "logout response: InResponseTo", "fail"},
 		{"unsigned", "LogoutResponse signed", "warn"},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
@@ -310,7 +323,7 @@ func TestSAMLArtifact(t *testing.T) {
 		mu.Lock()
 		pending[a], lastArtifact = samlResponse(t, idpKey, idpCert, req.SelectAttrValue("ID", ""), acs, "idpdbg"), a
 		mu.Unlock()
-		http.Redirect(w, r, acs+"?SAMLart="+url.QueryEscape(a), http.StatusFound)
+		http.Redirect(w, r, acs+"?SAMLart="+url.QueryEscape(a)+"&RelayState="+url.QueryEscape(r.URL.Query().Get("RelayState")), http.StatusFound)
 	})
 	mux.HandleFunc("/ars", func(w http.ResponseWriter, r *http.Request) {
 		doc := etree.NewDocument()

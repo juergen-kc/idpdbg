@@ -5,11 +5,18 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // Over MCP, credentials that the stored bind can read (a computer's LAPS
@@ -432,6 +439,10 @@ func TestSR6KerberosEtypesWithStoredPassword(t *testing.T) {
 			t.Errorf("etypes %v over MCP with the stored password: want a refusal, got %v", e, err)
 		}
 	}
+	conf := "[libdefaults]\n default_realm = EXAMPLE.COM\n allow_weak_crypto = true\n default_tkt_enctypes = rc4-hmac\n[realms]\n EXAMPLE.COM = {\n  kdc = 127.0.0.1:2\n }\n"
+	if _, err := runOp(context.Background(), findOp("krb.kinit"), M{"profile": "p", "krb5_conf": conf}, false, nil); err == nil || !strings.Contains(err.Error(), "refusing") {
+		t.Errorf("inline krb5_conf over MCP with the stored password: want a refusal, got %v", err)
+	}
 	_, err := runOp(context.Background(), findOp("krb.kinit"), M{"profile": "p", "etypes": []any{"aes128-cts-hmac-sha1-96"}}, false, nil)
 	if err != nil && strings.Contains(err.Error(), "refusing the caller-supplied etype") {
 		t.Errorf("AES etypes refused: %v", err)
@@ -517,5 +528,80 @@ func TestSR6SSFMetadataEndpointGuarded(t *testing.T) {
 	defer mu.Unlock()
 	if evilHits != 0 {
 		t.Errorf("%d requests reached the metadata-named endpoint", evilHits)
+	}
+}
+
+// ---- low findings: verdicts ----
+
+// A delta CRL's removeFromCRL releases a hold to good only when the base
+// CRL could vouch for the certificate; an onlySomeReasons base cannot.
+func TestSR6DeltaReleaseNeedsVouchingBase(t *testing.T) {
+	p := newCRLPKI(t)
+	d := newMockDirectory(t)
+	now := time.Now()
+	leaf := mkCert(t, &x509.Certificate{SerialNumber: big.NewInt(0x7777), Subject: pkix.Name{CommonName: "ws1.example.com"}, NotBefore: now.Add(-time.Hour),
+		NotAfter: now.Add(24 * time.Hour), CRLDistributionPoints: []string{testBaseCDP}}, p.ca, &p.leafKey.PublicKey, p.caKey)
+	entry := func(reason int) []x509.RevocationListEntry {
+		return []x509.RevocationListEntry{{SerialNumber: big.NewInt(0x7777), RevocationTime: now.Add(-2 * time.Hour), ReasonCode: reason}}
+	}
+	base := func(someReasons bool) []byte {
+		tpl := &x509.RevocationList{Number: big.NewInt(12), ThisUpdate: now.Add(-time.Hour), NextUpdate: now.Add(24 * time.Hour), RevokedCertificateEntries: entry(6),
+			ExtraExtensions: []pkix.Extension{{Id: oidFreshestCRL, Value: freshestCRLDER(testDeltaDP)}}}
+		if someReasons {
+			tpl.ExtraExtensions = append(tpl.ExtraExtensions, pkix.Extension{Id: oidIssuingDistributionPoint, Critical: true, Value: idpDER("", false, true)})
+		}
+		der, err := x509.CreateRevocationList(rand.Reader, tpl, p.ca, p.caKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return der
+	}
+	for _, tc := range []struct {
+		someReasons bool
+		want        string
+	}{{false, "good"}, {true, "undetermined"}} {
+		d.mu.Lock()
+		d.put(testCDPDN, map[string][]string{"objectClass": {"cRLDistributionPoint"}, "cn": {"Test CA"},
+			"certificateRevocationList": {string(base(tc.someReasons))}, "deltaRevocationList": {string(mkTestCRL(t, p, 13, 12, entry(8), ""))}})
+		d.mu.Unlock()
+		r := run(t, "pki.crl", M{"cert": pemOf(leaf, p.ca), "ldap_url": d.addr, "allow_private_urls": true}, nil)
+		if r["cert_status"] != tc.want {
+			t.Errorf("onlySomeReasons=%v: cert_status %v, want %s (%v)", tc.someReasons, r["cert_status"], tc.want, checkOf(r, "certificate status with delta CRL"))
+		}
+		if strings.Contains(sr3JSON(r), baseVouchesKey) {
+			t.Error("the internal base-vouches marker leaked into the result")
+		}
+	}
+}
+
+// A saml.login run correlates its answer even without relay_state: a bare
+// SAMLart, or a SAMLResponse that only echoes a caller-chosen RelayState,
+// does not end the wait.
+func TestSR6SAMLArtifactNeedsRunRelayState(t *testing.T) {
+	c := &Ctx{Context: context.Background(), Args: M{}, stored: map[string]string{}}
+	sp := &spConfig{EntityID: "https://sp.example", ACS: "http://localhost:8443/acs"}
+	r, err := buildAuthnRequest(c, sp, "https://idp.example/sso", bindRedirect, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.RelayStateRun || !strings.HasPrefix(r.RelayState, "idpdbg-") {
+		t.Fatalf("no per-run RelayState: %+v", r)
+	}
+	if samlCorrelated(url.Values{"SAMLart": {"AAQ"}}, r) || samlCorrelated(url.Values{"SAMLart": {"AAQ"}, "RelayState": {"guess"}}, r) {
+		t.Error("an uncorrelated artifact ended the wait")
+	}
+	if !samlCorrelated(url.Values{"SAMLart": {"AAQ"}, "RelayState": {r.RelayState}}, r) {
+		t.Error("the run's artifact was refused")
+	}
+	// A caller's constant RelayState alone does not vouch for a response.
+	rc := &builtRequest{ID: "_req1", RelayState: "/app"}
+	wrong := base64.StdEncoding.EncodeToString([]byte(`<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" InResponseTo="_other"/>`))
+	if samlCorrelated(url.Values{"SAMLResponse": {wrong}, "RelayState": {"/app"}}, rc) {
+		t.Error("a response for another request was accepted on a caller RelayState")
+	}
+	// saml.authn_request (no listener) adds nothing.
+	r2, _ := buildAuthnRequest(c, sp, "https://idp.example/sso", bindRedirect, false)
+	if r2.RelayState != "" {
+		t.Errorf("authn_request gained a RelayState: %q", r2.RelayState)
 	}
 }

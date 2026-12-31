@@ -589,6 +589,11 @@ func guardStoredSecrets(op *Op, args, raw, prof M, stored map[string]string, cli
 				}
 			}
 		}
+		// A krb5.conf decides both the KDCs a stored password or key is used
+		// with and the etypes that protect it.
+		if _, explicit := raw["krb5_conf"]; explicit {
+			return nil, fmt.Errorf("refusing a caller-supplied krb5_conf while the stored credential %q is in use: it decides the KDCs and encryption types, so it can only come from the CLI or the profile", secret)
+		}
 		// Kerberos etypes decide how the stored password or key protects
 		// the exchange: a caller may narrow them to AES, never add RC4 or DES.
 		if _, explicit := raw["etypes"]; explicit {

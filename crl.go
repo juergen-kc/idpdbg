@@ -351,7 +351,9 @@ func checkCRL(cs *Checks, prefix string, l *x509.RevocationList, cert, issuer *x
 		}
 	}
 
-	// The answer.
+	// The answer. Whether this CRL could vouch for the certificate also
+	// decides whether a delta CRL may release a hold on it.
+	out[baseVouchesKey] = scopeOK
 	entries, namesIssuers := crlEntriesFor(l, cert)
 	if namesIssuers && !indirect {
 		cs.add(prefix+"certificateIssuer entries", "fail", "entries name other certificate issuers, but the CRL is not marked indirect", "RFC 5280 §5.3.3")

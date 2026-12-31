@@ -62,14 +62,17 @@ type idpLogout struct {
 
 // receive checks a LogoutRequest that arrived on the local
 // SingleLogoutService and writes the LogoutResponse to w.
-func (l *idpLogout) receive(w http.ResponseWriter, req *http.Request) M {
+// The bool says whether the request was a LogoutRequest at all: only then
+// may it end the run's wait, so junk from any local process or web page is
+// answered with an error while the listener keeps waiting.
+func (l *idpLogout) receive(w http.ResponseWriter, req *http.Request) (M, bool) {
 	var cs Checks
 	out := M{}
 	defer func() { out["checks"] = cs }()
-	refuse := func(code int, msg string) M {
+	refuse := func(code int, msg string) (M, bool) {
 		cs.add("LogoutRequest received", "fail", msg, sloRef)
 		http.Error(w, "idpdbg: "+msg, code)
-		return out
+		return out, false
 	}
 
 	// Which binding, and the message as XML.
@@ -140,7 +143,7 @@ func (l *idpLogout) receive(w http.ResponseWriter, req *http.Request) M {
 	cs = append(cs, a["checks"].(Checks)...)
 	if !cs.ok(a["message_type"] == "LogoutRequest", "message is a LogoutRequest", fmt.Sprint(a["message_type"]), "SAML Core §3.7.1") {
 		http.Error(w, "idpdbg: expected a LogoutRequest", http.StatusBadRequest)
-		return out
+		return out, false
 	}
 	doc := etree.NewDocument()
 	doc.ReadFromBytes(xmlBytes)
@@ -169,7 +172,7 @@ func (l *idpLogout) receive(w http.ResponseWriter, req *http.Request) M {
 		if replay {
 			cs.add("LogoutRequest: not a replay", "fail", "this ID was already received: a replayed request; not answered", "SAML Core §3.2.1")
 			http.Error(w, "idpdbg: replayed LogoutRequest", http.StatusBadRequest)
-			return out
+			return out, true
 		}
 	}
 	if l.meta != nil {
@@ -257,17 +260,17 @@ func (l *idpLogout) receive(w http.ResponseWriter, req *http.Request) M {
 		if dest == "" {
 			cs.add("LogoutResponse sent", "fail", "the IdP's metadata names no SingleLogoutService for the response; pass slo_url", sloRef)
 			http.Error(w, "idpdbg: no SingleLogoutService to answer to", http.StatusBadGateway)
-			return out
+			return out, true
 		}
 		if err := samlDestinationOK("the SingleLogoutService", dest); err != nil {
 			cs.add("LogoutResponse sent", "fail", err.Error(), sloRef)
 			http.Error(w, "idpdbg: "+err.Error(), http.StatusBadGateway)
-			return out
+			return out, true
 		}
 		if err := l.c.allowDestination("the LogoutResponse", dest); err != nil {
 			cs.add("LogoutResponse sent", "fail", err.Error(), sloRef)
 			http.Error(w, "idpdbg: "+err.Error(), http.StatusForbidden)
-			return out
+			return out, true
 		}
 	}
 	rdoc := etree.NewDocument()
@@ -300,7 +303,7 @@ func (l *idpLogout) receive(w http.ResponseWriter, req *http.Request) M {
 	if r, err = finishMessage(l.sp, rdoc, el, r, sign); err != nil {
 		cs.add("LogoutResponse sent", "fail", err.Error(), sloRef)
 		http.Error(w, "idpdbg: "+err.Error(), http.StatusInternalServerError)
-		return out
+		return out, true
 	}
 	out["response"] = r.describe()
 	out["response_status"] = status
@@ -319,7 +322,7 @@ func (l *idpLogout) receive(w http.ResponseWriter, req *http.Request) M {
 		fmt.Fprint(w, `<soap11:Envelope xmlns:soap11="`+nsSOAP11+`"><soap11:Body>`+strings.TrimPrefix(r.XML, xmlDeclaration(r.XML))+`</soap11:Body></soap11:Envelope>`)
 	}
 	cs.add("LogoutResponse sent", "pass", fmt.Sprintf("%s via %s", status, out["binding"]), sloRef)
-	return out
+	return out, true
 }
 
 // responseLocation is where the LogoutResponse goes: the IdP's
@@ -384,19 +387,21 @@ func runSAMLIdPLogout(c *Ctx) (M, error) {
 	port, path := c.Int("slo_port"), c.Str("slo_path")
 	l := &idpLogout{c: c, meta: meta, trusted: trusted, sp: sp, spSLO: fmt.Sprintf("http://localhost:%d%s", port, path)}
 
-	var once sync.Once
+	var mu sync.Mutex
+	handled := false
 	var result M
 	done := make(chan url.Values, 1)
 	mux := http.NewServeMux()
 	mux.HandleFunc(path, func(w http.ResponseWriter, req *http.Request) {
-		handled := false
-		once.Do(func() {
-			handled = true
-			result = l.receive(w, req)
-			done <- url.Values{}
-		})
-		if !handled {
+		mu.Lock()
+		defer mu.Unlock()
+		if handled {
 			http.Error(w, "idpdbg: a LogoutRequest was already handled", http.StatusConflict)
+			return
+		}
+		if res, ok := l.receive(w, req); ok {
+			handled, result = true, res
+			done <- url.Values{}
 		}
 	})
 	stop, err := serveLoopback(port, mux)

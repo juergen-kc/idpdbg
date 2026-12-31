@@ -45,12 +45,23 @@ as the release notes, and refuses a tag without one.
   `name_id` and the like) no longer widen the origins a stored secret may
   reach, or lift the loopback rule for server-named URLs.
 - Over MCP with a stored Kerberos password or keytab, `etypes` from the
-  call may only name AES types.
+  call may only name AES types, and a `krb5_conf` from the call is refused
+  (it names the KDCs and encryption types).
 - Over MCP with a stored credential, a SAML message obtained through
   artifact resolution is withheld (`resolved_xml`), `scim.request` redacts
   credential-bearing response headers in `headers`, and every SSF endpoint
   from metadata is held to the allowed origins even when `ssf_token` is
   blanked.
+- `pki.crl`: a delta CRL's removeFromCRL releases a certificate on hold to
+  good only when the base CRL could vouch for it (an authoritative issuer,
+  current, complete and in scope); otherwise the status is undetermined.
+- `saml.login` sends a random per-run RelayState when `relay_state` is not
+  set, and its listener accepts an artifact only with that RelayState, and
+  a response only for this run's request (InResponseTo, or the run's own
+  RelayState). A caller's fixed RelayState no longer vouches for a
+  response, in `saml.logout` too.
+- `saml.idp_logout` keeps waiting after a request that is not a
+  LogoutRequest, instead of ending the run on it.
 
 ## [0.75.0] - 2026-12-30
 

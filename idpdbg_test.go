@@ -437,12 +437,14 @@ func TestSAML(t *testing.T) {
 			doc := etree.NewDocument()
 			doc.ReadFromBytes(x)
 			id := doc.Root().SelectAttrValue("ID", "")
-			fmt.Fprint(w, base64.StdEncoding.EncodeToString([]byte(samlResponse(t, key, cert, id, acs, "idpdbg"))))
+			// The response, then the RelayState it must echo (SAML Bindings §3.5.3).
+			fmt.Fprint(w, base64.StdEncoding.EncodeToString([]byte(samlResponse(t, key, cert, id, acs, "idpdbg")))+"\n"+r.URL.Query().Get("RelayState"))
 		}))
 		defer idp.Close()
 		res := run(t, "saml.login", M{"sso_url": idp.URL + "/sso", "idp_cert": certPEM, "acs_port": port, "open_browser": false, "wait": 10},
 			followURL(t, func(body string) {
-				resp, err := http.PostForm(acs, url.Values{"SAMLResponse": {body}})
+				msg, relay, _ := strings.Cut(body, "\n")
+				resp, err := http.PostForm(acs, url.Values{"SAMLResponse": {msg}, "RelayState": {relay}})
 				if err != nil {
 					t.Errorf("post to ACS: %v", err)
 					return

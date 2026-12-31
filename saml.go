@@ -861,9 +861,16 @@ type builtRequest struct {
 	Param                                              string // SAMLRequest or SAMLResponse
 	RedirectURL                                        string // Redirect binding
 	Signed                                             bool
+	// RelayStateRun: RelayState is a random value made for this run, not
+	// the caller's, so it can correlate what comes back to the listener.
+	RelayStateRun bool
 }
 
-func buildAuthnRequest(c *Ctx, sp *spConfig, ssoURL, binding string) (*builtRequest, error) {
+// buildAuthnRequest builds an AuthnRequest. With correlate (a run that
+// listens for the answer) and no relay_state, it carries a random
+// RelayState, so an artifact (which has no InResponseTo of its own to
+// check) can be matched to this run.
+func buildAuthnRequest(c *Ctx, sp *spConfig, ssoURL, binding string, correlate bool) (*builtRequest, error) {
 	if err := c.allowDestination("the AuthnRequest", ssoURL); err != nil {
 		return nil, err
 	}
@@ -871,6 +878,9 @@ func buildAuthnRequest(c *Ctx, sp *spConfig, ssoURL, binding string) (*builtRequ
 		return nil, err
 	}
 	r := &builtRequest{ID: newSAMLID(), Binding: binding, Destination: ssoURL, RelayState: c.Str("relay_state"), Param: "SAMLRequest"}
+	if correlate && r.RelayState == "" {
+		r.RelayState, r.RelayStateRun = "idpdbg-"+randToken(12), true
+	}
 	doc := etree.NewDocument()
 	el := doc.CreateElement("samlp:AuthnRequest")
 	el.CreateAttr("xmlns:samlp", nsSAMLP)
@@ -1095,7 +1105,7 @@ func init() {
 				if err != nil {
 					return nil, err
 				}
-				r, err := buildAuthnRequest(c, sp, ssoURL, binding)
+				r, err := buildAuthnRequest(c, sp, ssoURL, binding, false)
 				if err != nil {
 					return nil, err
 				}
@@ -1208,7 +1218,7 @@ func runSAMLLogin(c *Ctx) (M, error) {
 	}
 	port, path := c.Int("acs_port"), c.Str("acs_path")
 	sp.ACS = fmt.Sprintf("http://localhost:%d%s", port, path)
-	r, err := buildAuthnRequest(c, sp, ssoURL, binding)
+	r, err := buildAuthnRequest(c, sp, ssoURL, binding, true)
 	if err != nil {
 		return nil, err
 	}
@@ -1326,14 +1336,18 @@ func entityIDCheck(cs *Checks, id string) {
 // r's ID. An artifact can only be matched by RelayState, so one is accepted
 // without it; resolving it at the IdP then shows whether it is genuine.
 func samlCorrelated(vals url.Values, r *builtRequest) bool {
-	if r.RelayState != "" && vals.Get("RelayState") == r.RelayState {
-		return true
-	}
+	// A RelayState the caller chose may be a constant anyone can guess; only
+	// one made for this run identifies it.
+	runRS := r.RelayStateRun && vals.Get("RelayState") == r.RelayState
 	if msg := vals.Get("SAMLResponse"); msg != "" {
+		if runRS {
+			return true
+		}
 		b, _, err := decodeSAMLInput(msg)
 		return err == nil && samlRootAttr(b, "InResponseTo") == r.ID
 	}
-	return r.RelayState == "" && vals.Get("SAMLart") != ""
+	// An artifact carries nothing else to match.
+	return vals.Get("SAMLart") != "" && r.RelayState != "" && vals.Get("RelayState") == r.RelayState
 }
 
 // samlRootAttr returns an attribute of a SAML message's root element.
