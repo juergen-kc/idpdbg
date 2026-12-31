@@ -216,6 +216,11 @@ func (k *compositePublicKey) verify(msg, sig []byte) error {
 		return fmt.Errorf("%s: the ML-DSA component does not verify", k.algName())
 	}
 	ts := sig[n:]
+	if k.rsa != nil {
+		if err := rsaKeyOK(k.rsa); err != nil {
+			return fmt.Errorf("%s: %w", k.algName(), err)
+		}
+	}
 	switch a.kind {
 	case "ecdsa":
 		if !ecdsa.VerifyASN1(k.ec, hashOf(a.tradHash, m), ts) {

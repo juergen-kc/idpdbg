@@ -178,6 +178,9 @@ func httpsigVerify(pub crypto.PublicKey, alg string, base, sig []byte) error {
 		if !ok {
 			return errors.New("not an RSA key")
 		}
+		if err := rsaKeyOK(k); err != nil {
+			return err
+		}
 		d := sha512.Sum512(base)
 		return rsa.VerifyPSS(k, crypto.SHA512, d[:], sig, &rsa.PSSOptions{SaltLength: 64, Hash: crypto.SHA512})
 	}

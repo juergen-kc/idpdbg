@@ -726,6 +726,9 @@ func runJWEEncrypt(c *Ctx) (M, error) {
 		if h == nil {
 			return nil, fmt.Errorf("unsupported alg %q", alg)
 		}
+		if err := rsaKeyOK(pub); err != nil {
+			return nil, err
+		}
 		if encKey, err = rsa.EncryptOAEP(h, rand.Reader, pub, cek, nil); err != nil {
 			return nil, err
 		}

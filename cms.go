@@ -358,6 +358,9 @@ func cmsVerify(der []byte) (*cmsVerified, error) {
 	}
 	h.Write(signed)
 	sum := h.Sum(nil)
+	if err := rsaKeyOK(signer.PublicKey); err != nil {
+		return nil, err
+	}
 	switch pub := signer.PublicKey.(type) {
 	case *rsa.PublicKey:
 		err = rsa.VerifyPKCS1v15(pub, hashAlg, sum, si.Signature)

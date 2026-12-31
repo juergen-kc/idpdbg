@@ -705,6 +705,9 @@ func verifyTLS13CertificateVerify(leaf *x509.Certificate, scheme uint16, transcr
 		if !ok || scheme>>8 != 0x08 {
 			break
 		}
+		if err := rsaKeyOK(pub); err != nil {
+			return err
+		}
 		if rsa.VerifyPSS(pub, h, digest(h), sig, &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash}) != nil {
 			return bad
 		}

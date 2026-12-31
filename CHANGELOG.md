@@ -61,7 +61,16 @@ as the release notes, and refuses a tag without one.
   RelayState). A caller's fixed RelayState no longer vouches for a
   response, in `saml.logout` too.
 - `saml.idp_logout` keeps waiting after a request that is not a
-  LogoutRequest, instead of ending the run on it.
+  LogoutRequest, instead of ending the run on it. With the IdP's
+  certificate configured, it also keeps waiting after a LogoutRequest
+  whose signature does not verify (answered with 403); if nothing better
+  arrives, the run reports that request and why it did not count.
+- RSA keys above 16384 bits are refused before any verification or
+  encryption with them: JOSE, WebAuthn COSE keys, SAML XML and redirect
+  signatures, certificate and CRL signatures, OCSP responses, CMS, HTTP
+  message signatures and composite signatures. Certificates with such keys
+  are left out of chain building. One crafted key could otherwise hold a
+  CPU core for minutes in a call that cannot be cancelled.
 
 ## [0.75.0] - 2026-12-30
 

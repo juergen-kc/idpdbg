@@ -171,6 +171,9 @@ func verifyCompositeSigned(raw, signerSPKI []byte) (handled bool, err error) {
 // signatures. As Go does, it requires a CA parent (basicConstraints, and
 // keyCertSign when keyUsage is present).
 func certSignedBy(c, parent *x509.Certificate) error {
+	if err := certKeyOK(parent); err != nil {
+		return err
+	}
 	handled, err := verifyCompositeSigned(c.Raw, parent.RawSubjectPublicKeyInfo)
 	if !handled {
 		return c.CheckSignatureFrom(parent)
@@ -191,6 +194,9 @@ func certSignedBy(c, parent *x509.Certificate) error {
 // signatures. As Go does, it requires a CA issuer (basicConstraints, and
 // cRLSign when keyUsage is present).
 func crlSignedBy(l *x509.RevocationList, issuer *x509.Certificate) error {
+	if err := certKeyOK(issuer); err != nil {
+		return err
+	}
 	handled, err := verifyCompositeSigned(l.Raw, issuer.RawSubjectPublicKeyInfo)
 	if !handled {
 		return l.CheckSignatureFrom(issuer)
@@ -501,6 +507,9 @@ func createCertificate(tmpl, parent *x509.Certificate, pub any, signer crypto.Si
 			return nil, err
 		}
 		if sig, err = signClassical(signer, goCert.SignatureAlgorithm, newTBS); err != nil {
+			return nil, err
+		}
+		if err := certKeyOK(parent); err != nil {
 			return nil, err
 		}
 		if err := parent.CheckSignature(goCert.SignatureAlgorithm, newTBS, sig); err != nil {

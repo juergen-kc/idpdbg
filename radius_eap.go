@@ -513,14 +513,14 @@ func (r *eapRun) verifyServer(st tls.ConnectionState) error {
 		}
 		roots = x509.NewCertPool()
 		for _, c := range o.Certs {
-			roots.AddCert(c)
+			addCertBounded(roots, c)
 		}
 	} else {
 		r.cs.add("supplicant's CA", "warn", "no ca_cert: checked against the system's public CAs. Supplicants should trust only the CA that issued the RADIUS server's certificate (Android 11 and later insist on a CA and a domain)", eapTLSRef+" §5.3")
 	}
 	inter := x509.NewCertPool()
 	for _, c := range st.PeerCertificates[1:] {
-		inter.AddCert(c)
+		addCertBounded(inter, c)
 	}
 	_, err := leaf.Verify(x509.VerifyOptions{Roots: roots, Intermediates: inter, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}})
 	if !r.cs.ok(err == nil, "server certificate chains to the supplicant's CA", map[bool]string{true: leaf.Subject.String() + ", with the serverAuth extended key usage (Windows requires it)",

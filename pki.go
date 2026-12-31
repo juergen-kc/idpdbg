@@ -554,7 +554,7 @@ func runPKIVerify(c *Ctx) (M, error) {
 	}
 	opts := x509.VerifyOptions{Intermediates: x509.NewCertPool(), DNSName: c.Str("hostname")}
 	for _, ic := range o.Certs[1:] {
-		opts.Intermediates.AddCert(ic)
+		addCertBounded(opts.Intermediates, ic)
 	}
 	rootsFrom := "the system trust store"
 	var roots []*x509.Certificate
@@ -566,7 +566,7 @@ func runPKIVerify(c *Ctx) (M, error) {
 		roots = ro.Certs
 		opts.Roots = x509.NewCertPool()
 		for _, r := range ro.Certs {
-			opts.Roots.AddCert(r)
+			addCertBounded(opts.Roots, r)
 		}
 		rootsFrom = fmt.Sprintf("%d supplied root(s)", len(ro.Certs))
 	}
@@ -925,10 +925,10 @@ func init() {
 				files["leaf.crt"], files["leaf.key"], files["leaf-chain.crt"] = str(leaf["cert_pem"]), str(leaf["key_pem"]), str(leaf["chain_pem"])
 				var cs Checks
 				pool := x509.NewCertPool()
-				pool.AddCert(chain[len(chain)-1])
+				addCertBounded(pool, chain[len(chain)-1])
 				inter := x509.NewCertPool()
 				for _, ch := range chain[:len(chain)-1] {
-					inter.AddCert(ch)
+					addCertBounded(inter, ch)
 				}
 				lc, _ := x509.ParseCertificate(pemDER(str(leaf["cert_pem"])))
 				vopts := x509.VerifyOptions{Roots: pool, Intermediates: inter, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}}

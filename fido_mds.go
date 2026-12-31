@@ -104,7 +104,7 @@ func verifyMDSBlob(raw []byte, now time.Time) (*mdsBlob, error) {
 		roots.AppendCertsFromPEM([]byte(p))
 	}
 	for _, c := range certs[1:] {
-		inter.AddCert(c)
+		addCertBounded(inter, c)
 	}
 	chains, err := certs[0].Verify(x509.VerifyOptions{Roots: roots, Intermediates: inter, CurrentTime: now, DNSName: mdsSignerName,
 		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}})
@@ -409,10 +409,10 @@ func mdsAttestationTrust(cs *Checks, e *mdsEntry, certs []*x509.Certificate) {
 	roots, inter := x509.NewCertPool(), x509.NewCertPool()
 	rs := e.roots()
 	for _, r := range rs {
-		roots.AddCert(r)
+		addCertBounded(roots, r)
 	}
 	for _, c := range certs[1:] {
-		inter.AddCert(c)
+		addCertBounded(inter, c)
 	}
 	if len(rs) == 0 {
 		cs.add("attestation chains to the model's root in the FIDO metadata", "warn", "the metadata lists no attestation roots for this model", "FIDO MDS3 §3.1.5")

@@ -243,7 +243,11 @@ func coseKey(v any) (any, string, error) {
 		}
 		return &ecdsa.PublicKey{Curve: curve, X: x, Y: y}, alg, nil
 	case 3:
-		return &rsa.PublicKey{N: new(big.Int).SetBytes(coseBytes(m, -1)), E: int(new(big.Int).SetBytes(coseBytes(m, -2)).Int64())}, alg, nil
+		n := new(big.Int).SetBytes(coseBytes(m, -1))
+		if n.BitLen() > maxRSABits {
+			return nil, alg, fmt.Errorf("RSA key of %d bits: more than the %d bits idpdbg verifies with", n.BitLen(), maxRSABits)
+		}
+		return &rsa.PublicKey{N: n, E: int(new(big.Int).SetBytes(coseBytes(m, -2)).Int64())}, alg, nil
 	case coseKtyAKP:
 		params := mldsaAlgs[alg]
 		if params == nil {
@@ -292,6 +296,9 @@ func webauthnVerify(alg string, pub any, data, sig []byte) error {
 		}
 		return nil
 	case *rsa.PublicKey:
+		if err := rsaKeyOK(k); err != nil {
+			return err
+		}
 		if strings.HasPrefix(alg, "PS") {
 			return rsa.VerifyPSS(k, h, digest, sig, nil)
 		}

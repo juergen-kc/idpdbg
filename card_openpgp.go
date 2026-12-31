@@ -549,7 +549,9 @@ func runOpenPGPSign(c *Ctx) (M, error) {
 	var verr error
 	switch k := pub.key.(type) {
 	case *rsa.PublicKey:
-		verr = rsa.VerifyPKCS1v15(k, h, digest, sig)
+		if verr = rsaKeyOK(k); verr == nil {
+			verr = rsa.VerifyPKCS1v15(k, h, digest, sig)
+		}
 	case *ecdsa.PublicKey:
 		n := (k.Curve.Params().BitSize + 7) / 8
 		if len(sig) != 2*n {

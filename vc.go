@@ -731,10 +731,10 @@ func verifyVPRequestSignature(c *Ctx, cs *Checks, p *jwtParts, r *vpRequest) {
 			} else {
 				pool, inter := x509.NewCertPool(), x509.NewCertPool()
 				for _, rc := range o.Certs {
-					pool.AddCert(rc)
+					addCertBounded(pool, rc)
 				}
 				for _, ic := range chain[1:] {
-					inter.AddCert(ic)
+					addCertBounded(inter, ic)
 				}
 				_, verr := leaf.Verify(x509.VerifyOptions{Roots: pool, Intermediates: inter, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}})
 				cs.ok(verr == nil, "verifier certificate chains to a trust anchor", detailOr(verr, ""), vpRef+" §5.9.3")

@@ -251,7 +251,9 @@ func checkRedirectSignature(cs *Checks, m *redirectMsg, trusted []*x509.Certific
 		var verr error
 		switch pub := cert.PublicKey.(type) {
 		case *rsa.PublicKey:
-			verr = rsa.VerifyPKCS1v15(pub, h, digest, sig)
+			if verr = rsaKeyOK(pub); verr == nil {
+				verr = rsa.VerifyPKCS1v15(pub, h, digest, sig)
+			}
 		case *ecdsa.PublicKey:
 			if len(sig)%2 != 0 {
 				verr = errors.New("bad ECDSA signature length")

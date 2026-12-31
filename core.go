@@ -1291,7 +1291,7 @@ func baseTLSConfig(insecure bool, caCert string) (*tls.Config, error) {
 		pool = x509.NewCertPool()
 	}
 	for _, ca := range o.Certs {
-		pool.AddCert(ca)
+		addCertBounded(pool, ca)
 	}
 	cfg.RootCAs = pool
 	return cfg, nil

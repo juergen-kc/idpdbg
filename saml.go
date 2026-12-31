@@ -328,6 +328,12 @@ func checkSignatureID(cs *Checks, what string, el *etree.Element, trusted []*x50
 		}
 		roots = []*x509.Certificate{embedded}
 	}
+	for _, r := range append([]*x509.Certificate{embedded}, roots...) {
+		if err := certKeyOK(r); err != nil {
+			cs.add(name, "fail", "not verified: "+err.Error(), ref)
+			return true, false
+		}
+	}
 	nsCtx, err := etreeutils.NSBuildParentContext(el)
 	if err != nil {
 		cs.add(name, "fail", err.Error(), ref)

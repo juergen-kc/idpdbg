@@ -69,6 +69,13 @@ func queryOCSP(c *Ctx, cs *Checks, prefix string, cert, issuer *x509.Certificate
 // returns its summary. Every finding goes into cs under prefix.
 func checkOCSPResponse(cs *Checks, prefix string, raw []byte, cert, issuer *x509.Certificate) M {
 	out := M{}
+	// The parser verifies with the issuer's key and with a certificate the
+	// response embeds, before idpdbg sees either: bound both first.
+	if err := ocspKeysOK(raw, issuer); err != nil {
+		cs.add(prefix+"OCSP response signature", "fail", err.Error(), "RFC 6960 §3.2")
+		out["cert_status"] = "undetermined"
+		return out
+	}
 	resp, err := ocsp.ParseResponseForCert(raw, cert, issuer)
 	var re ocsp.ResponseError
 	switch {
@@ -366,4 +373,43 @@ func ocspCertIDMatches(raw []byte, cert, issuer *x509.Certificate, h crypto.Hash
 		return nil
 	}
 	return fmt.Errorf("no answer for serial %X", cert.SerialNumber)
+}
+
+// ocspKeysOK reads the certificates an OCSP response embeds (RFC 6960
+// §4.2.1, BasicOCSPResponse certs) without verifying anything, and refuses
+// the response if one of them, or the issuer, has an RSA key above
+// maxRSABits. What does not parse is left to ocsp.ParseResponseForCert.
+func ocspKeysOK(raw []byte, issuer *x509.Certificate) error {
+	if err := certKeyOK(issuer); err != nil {
+		return fmt.Errorf("the issuer's key: %w", err)
+	}
+	var resp struct {
+		Status   asn1.Enumerated
+		Response struct {
+			Type     asn1.ObjectIdentifier
+			Response []byte
+		} `asn1:"explicit,tag:0,optional"`
+	}
+	if _, err := asn1.Unmarshal(raw, &resp); err != nil || len(resp.Response.Response) == 0 {
+		return nil
+	}
+	var basic struct {
+		TBS          asn1.RawValue
+		Algorithm    pkix.AlgorithmIdentifier
+		Signature    asn1.BitString
+		Certificates []asn1.RawValue `asn1:"explicit,tag:0,optional"`
+	}
+	if _, err := asn1.Unmarshal(resp.Response.Response, &basic); err != nil {
+		return nil
+	}
+	for _, raw := range basic.Certificates {
+		c, err := x509.ParseCertificate(raw.FullBytes)
+		if err != nil {
+			continue
+		}
+		if err := certKeyOK(c); err != nil {
+			return fmt.Errorf("the responder certificate's key: %w", err)
+		}
+	}
+	return nil
 }

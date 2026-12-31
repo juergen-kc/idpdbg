@@ -121,10 +121,10 @@ func checkX509SVID(cs *Checks, chain []*x509.Certificate, bundle *spiffeBundle, 
 	checkBundleTD(cs, id, bundle, ref+" §5")
 	roots, inter := x509.NewCertPool(), x509.NewCertPool()
 	for _, r := range bundle.X509 {
-		roots.AddCert(r)
+		addCertBounded(roots, r)
 	}
 	for _, c := range chain[1:] {
-		inter.AddCert(c)
+		addCertBounded(inter, c)
 	}
 	_, verr := leaf.Verify(x509.VerifyOptions{Roots: roots, Intermediates: inter, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}})
 	cs.ok(verr == nil, "chain verifies against the trust bundle", detailOr(verr, fmt.Sprintf("%d X.509 authorities for %s", len(bundle.X509), bundle.tdName())), ref+" §5")

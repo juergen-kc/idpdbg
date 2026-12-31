@@ -713,7 +713,7 @@ func pkinitKDCChecks(c *Ctx, s *krbSetup, v *cmsVerified, label string, cs *Chec
 	inter := x509.NewCertPool()
 	for _, ic := range v.Certs {
 		if ic != kc {
-			inter.AddCert(ic)
+			addCertBounded(inter, ic)
 		}
 	}
 	opts := x509.VerifyOptions{Intermediates: inter, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}}

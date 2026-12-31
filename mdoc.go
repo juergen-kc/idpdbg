@@ -251,7 +251,7 @@ func checkIssuerSigned(cs *Checks, p string, issuerSigned map[any]any, docType s
 	if roots != nil {
 		inter := x509.NewCertPool()
 		for _, c := range auth.Chain[1:] {
-			inter.AddCert(c)
+			addCertBounded(inter, c)
 		}
 		_, err := ds.Verify(x509.VerifyOptions{Roots: roots, Intermediates: inter, CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}})
 		cs.ok(err == nil, p+"document signer chains to a trusted IACA", detailOr(err, ds.Issuer.String()), mdocRef+" §9.3.3")
@@ -504,7 +504,7 @@ func runMdocDecode(c *Ctx) (M, error) {
 		}
 		roots = x509.NewCertPool()
 		for _, ce := range certs {
-			roots.AddCert(ce)
+			addCertBounded(roots, ce)
 		}
 	}
 	now := time.Now()

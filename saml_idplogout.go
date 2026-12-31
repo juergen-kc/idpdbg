@@ -210,6 +210,14 @@ func (l *idpLogout) receive(w http.ResponseWriter, req *http.Request) (M, bool) 
 	default:
 		cs.add("LogoutRequest signed", "fail", "no verified signature: anyone could log the person out by sending them this link (pass idp_metadata or idp_cert to verify it)", sloRef)
 	}
+	// With the IdP's certificate known, only a request it signed is its
+	// answer: any local process or web page can reach this listener, so an
+	// unverified one is refused and the wait goes on (it is reported if
+	// nothing better arrives).
+	if !verified && len(l.trusted) > 0 {
+		http.Error(w, "idpdbg: the LogoutRequest's signature does not verify against the IdP's certificate; still waiting for a signed one", http.StatusForbidden)
+		return out, false
+	}
 
 	// Whose session.
 	nid := kid(root, "NameID")
@@ -389,7 +397,7 @@ func runSAMLIdPLogout(c *Ctx) (M, error) {
 
 	var mu sync.Mutex
 	handled := false
-	var result M
+	var result, rejected M // rejected: the last LogoutRequest refused for its signature
 	done := make(chan url.Values, 1)
 	mux := http.NewServeMux()
 	mux.HandleFunc(path, func(w http.ResponseWriter, req *http.Request) {
@@ -399,9 +407,12 @@ func runSAMLIdPLogout(c *Ctx) (M, error) {
 			http.Error(w, "idpdbg: a LogoutRequest was already handled", http.StatusConflict)
 			return
 		}
-		if res, ok := l.receive(w, req); ok {
+		res, ok := l.receive(w, req)
+		if ok {
 			handled, result = true, res
 			done <- url.Values{}
+		} else if res["request"] != nil {
+			rejected = res
 		}
 	})
 	stop, err := serveLoopback(port, mux)
@@ -423,6 +434,17 @@ func runSAMLIdPLogout(c *Ctx) (M, error) {
 		case <-c.Done():
 			err = c.Err()
 		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if err != nil && !handled && rejected != nil && c.Err() == nil {
+		// Show why the IdP's requests did not count, rather than a bare
+		// timeout: an IdP that does not sign is worth seeing.
+		cs := rejected["checks"].(Checks)
+		cs.add("LogoutRequest accepted", "fail", err.Error()+": the only LogoutRequest(s) received had no verified signature, so they did not end the wait (see the checks above)", sloRef)
+		rejected["checks"] = cs
+		rejected["sp_slo_url"] = l.spSLO
+		return rejected, nil
 	}
 	if err != nil {
 		return M{"sp_slo_url": l.spSLO}, err

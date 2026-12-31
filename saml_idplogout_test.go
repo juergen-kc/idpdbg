@@ -144,20 +144,27 @@ func TestSAMLIdPInitiatedLogout(t *testing.T) {
 			// Wait for the browser to finish, so its answer neither lands
 			// after the next subtest resets got nor is missed here.
 			landed := make(chan string, 1)
-			res := run(t, "saml.idp_logout", args(setup(m), nil), followURL(t, func(body string) { landed <- body }))
+			var extra M
+			if m == "unsigned" {
+				extra = M{"wait": 2} // refused, so the run waits it out
+			}
+			res := run(t, "saml.idp_logout", args(setup(m), extra), followURL(t, func(body string) { landed <- body }))
+			var page string
 			select {
-			case <-landed:
+			case page = <-landed:
 			case <-time.After(10 * time.Second):
 				t.Fatal("the browser never finished")
 			}
 			wantStatus(t, res, want[0], want[1])
 			if m == "unsigned" {
-				// No SP signature on an answer to an unauthenticated request.
-				wantStatus(t, res, "LogoutResponse signed", "warn")
-				mu.Lock()
-				defer mu.Unlock()
-				if got.Get("Signature") != "" {
-					t.Errorf("signed a response to an unverified request: %v", got)
+				// With the IdP's certificate known, an unverified request
+				// does not end the wait and is not answered; it is reported.
+				wantStatus(t, res, "LogoutRequest accepted", "fail")
+				if checkOf(res, "LogoutResponse sent") != nil {
+					t.Error("answered an unverified request")
+				}
+				if !strings.Contains(page, "does not verify") {
+					t.Errorf("refusal page: %s", page)
 				}
 			}
 		})
@@ -258,7 +265,8 @@ func TestSAMLIdPInitiatedLogout(t *testing.T) {
 		body := make(chan string, 1)
 		go func() {
 			time.Sleep(200 * time.Millisecond)
-			env := `<s:Envelope xmlns:s="` + nsSOAP11 + `"><s:Body>` + idpLogoutRequest(spSLO, "alice@example.com", "s-1") + `</s:Body></s:Envelope>`
+			signed := signEnvelopedXML(t, idpKey, idpCert, idpLogoutRequest(spSLO, "alice@example.com", "s-1"))
+			env := `<s:Envelope xmlns:s="` + nsSOAP11 + `"><s:Body>` + strings.TrimPrefix(signed, xmlDeclaration(signed)) + `</s:Body></s:Envelope>`
 			resp, err := http.Post(spSLO, "text/xml", strings.NewReader(env))
 			if err != nil {
 				body <- err.Error()
@@ -271,7 +279,7 @@ func TestSAMLIdPInitiatedLogout(t *testing.T) {
 		a := args(port, M{"sign": false})
 		delete(a, "start_url")
 		res := run(t, "saml.idp_logout", a, func(string, ...any) {})
-		wantStatus(t, res, "LogoutRequest signed", "warn")
+		wantStatus(t, res, "LogoutRequest signed", "pass")
 		wantStatus(t, res, "LogoutResponse sent", "pass")
 		reply := <-body
 		doc := etree.NewDocument()

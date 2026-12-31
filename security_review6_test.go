@@ -5,7 +5,10 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
@@ -17,6 +20,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/beevik/etree"
 )
 
 // Over MCP, credentials that the stored bind can read (a computer's LAPS
@@ -603,5 +608,64 @@ func TestSR6SAMLArtifactNeedsRunRelayState(t *testing.T) {
 	r2, _ := buildAuthnRequest(c, sp, "https://idp.example/sso", bindRedirect, false)
 	if r2.RelayState != "" {
 		t.Errorf("authn_request gained a RelayState: %q", r2.RelayState)
+	}
+}
+
+// ---- low findings: RSA key size ----
+
+// Every verifier refuses an RSA key above maxRSABits before using it: a
+// JOSE key, a COSE key, a certificate in a pool, a parent certificate, a
+// SAML signing certificate and an OCSP issuer.
+func TestSR6OversizedRSAKeysRefused(t *testing.T) {
+	n := new(big.Int).Lsh(big.NewInt(1), 65535)
+	n.Or(n, big.NewInt(1)) // 65536 bits, odd; never used for arithmetic
+	big1 := &rsa.PublicKey{N: n, E: 65537}
+
+	start := time.Now()
+	if err := verifySig("RS256", big1, "a.b", make([]byte, 8192)); err == nil || !strings.Contains(err.Error(), "16384") {
+		t.Errorf("JOSE: %v", err)
+	}
+	if err := webauthnVerify("RS256", big1, []byte("x"), make([]byte, 8192)); err == nil || !strings.Contains(err.Error(), "16384") {
+		t.Error("WebAuthn verify accepted an oversized key")
+	}
+	if _, _, err := coseKey(map[any]any{int64(1): int64(3), int64(3): int64(-257), int64(-1): n.Bytes(), int64(-2): []byte{1, 0, 1}}); err == nil {
+		t.Error("COSE key accepted an oversized modulus")
+	}
+
+	// A certificate carrying the oversized key, signed by an ordinary CA.
+	caKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	caTpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "CA"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign}
+	caDER, _ := x509.CreateCertificate(rand.Reader, caTpl, caTpl, &caKey.PublicKey, caKey)
+	ca, _ := x509.ParseCertificate(caDER)
+	bigTpl := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "big"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign | x509.KeyUsageDigitalSignature}
+	bigDER, err := x509.CreateCertificate(rand.Reader, bigTpl, ca, big1, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bigCert, err := x509.ParseCertificate(bigDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	addCertBounded(pool, bigCert)
+	if pool.Equal(x509.NewCertPool()) == false {
+		t.Error("an oversized certificate was added to a verification pool")
+	}
+	if err := certSignedBy(ca, bigCert); err == nil || !strings.Contains(err.Error(), "16384") {
+		t.Error("certSignedBy used an oversized parent key")
+	}
+	if err := ocspKeysOK([]byte{0x30, 0x00}, bigCert); err == nil {
+		t.Error("OCSP accepted an oversized issuer key")
+	}
+	var cs Checks
+	doc := etree.NewDocument()
+	doc.ReadFromString(`<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" ID="_r"><ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:SignedInfo/></ds:Signature></samlp:Response>`)
+	if _, valid := checkSignatureID(&cs, "response", doc.Root(), []*x509.Certificate{bigCert}, "ID"); valid || !strings.Contains(sr3JSON(cs), "16384") {
+		t.Errorf("SAML signature with an oversized trusted key: %v", cs)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("refusing oversized keys took %s", d)
 	}
 }

@@ -302,6 +302,9 @@ func verifySig(alg string, key any, signingInput string, sig []byte) error {
 		if !ok {
 			return fmt.Errorf("%s needs an RSA key", alg)
 		}
+		if err := rsaKeyOK(pub); err != nil {
+			return err
+		}
 		if alg[0] == 'P' {
 			return rsa.VerifyPSS(pub, ch, digest, sig, &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash})
 		}

@@ -280,7 +280,7 @@ func runTLSProbe(c *Ctx) (M, error) {
 			opts.DNSName = sni
 		}
 		for _, ic := range st.PeerCertificates[1:] {
-			opts.Intermediates.AddCert(ic)
+			addCertBounded(opts.Intermediates, ic)
 		}
 		from := "the system trust store"
 		if s := c.Str("roots"); s != "" {
@@ -290,7 +290,7 @@ func runTLSProbe(c *Ctx) (M, error) {
 			}
 			opts.Roots = x509.NewCertPool()
 			for _, r := range ro.Certs {
-				opts.Roots.AddCert(r)
+				addCertBounded(opts.Roots, r)
 			}
 			from = "the supplied roots"
 		} else if c.Str("ca_cert") != "" && c.TLS != nil {
