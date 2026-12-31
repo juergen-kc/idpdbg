@@ -24,6 +24,36 @@ as the release notes, and refuses a tag without one.
   operator's registered client, delete it, or register a new client with
   metadata it chose. Reading the client back, and open registration, are
   unchanged; the CLI uses a stored token as before.
+- Over MCP, `scim.scenario` with a stored SCIM credential refuses an
+  `email_domain` other than the default, as it already refused `user_name`:
+  it decides whose account is created with the operator's authority.
+- More credentials read with a stored bind are withheld over MCP: TPM owner
+  information, BitLocker key packages, SFU password hashes, `userPKCS12`,
+  roaming credentials, and trust and LSA secret values, and any value in the
+  crypt(3) `$id$` hash form or an RFC 2307 scheme such as `{MD4}`, `{NT}`,
+  `{PKCS5S2}` or `{K5KEY}`.
+- `saml.login` and `saml.logout` with `binding=post` serve the start page,
+  which carries the run's RelayState and request ID, once and at a path with
+  a random token, not at a fixed `/saml/start` or `/saml/slo-start` that any
+  local process could fetch to forge the run's response.
+- PAC buffers (from a KDC in `krb.s4u`, or passed to `krb.pac`) are checked
+  before gokrb5 decodes them: an NDR array count larger than the buffer is
+  refused. Before, a PAC of about 1 KiB could make the decoder ask for tens
+  of GiB and crash the process. idpdbg carries a copy of the NDR decoder
+  with this check in `internal/ndr`.
+- The LDAP framer also bounds the decoded size of a reply (a value nested n
+  deep is held n+1 times), per message and per connection, and no longer
+  allocates a message's announced length before it arrives.
+- `pki.decode` refuses a CSR whose RSA key is larger than 16384 bits before
+  checking its signature, as the other verifiers do.
+- WebAuthn relying-party responses and the SSF stream list are decoded as
+  JSON only up to the 16 MiB limit, and check details repeat at most 300
+  bytes of an error body (`ssf.stream`, `vp.present`) rather than all of it.
+- XACML: each `Match` call is charged to the evaluation budget, checks for
+  cancellation, and must return a boolean; AttributeSelector work (elements
+  scanned, predicate text compared) is charged, the document index is built
+  once per evaluation, and a parent step that leaves `Content` is charged
+  for the text it builds.
 
 ## [0.76.0] - 2026-12-31
 

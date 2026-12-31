@@ -613,6 +613,11 @@ func init() {
 						return nil, err
 					}
 				}
+				if d := c.Str("email_domain"); d != "" && d != "example.com" {
+					if err := refuseStoredSCIMWrite(c, "email_domain"); err != nil {
+						return nil, err
+					}
+				}
 				return runScenario(c)
 			},
 		},

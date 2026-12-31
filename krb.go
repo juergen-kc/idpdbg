@@ -860,6 +860,9 @@ func runPACDecode(c *Ctx) (M, error) {
 	if err := p.Unmarshal(b); err != nil {
 		return nil, fmt.Errorf("not a PAC: %w", err)
 	}
+	if err := pacNDROK(&p); err != nil {
+		return nil, fmt.Errorf("not a PAC: %w", err)
+	}
 	var cs Checks
 	out := M{}
 	if k := c.Str("keytab"); k != "" {

@@ -387,6 +387,9 @@ func init() {
 // signature; MIT krb5 (1.20 and later) issues PACs without one, so then
 // the signature is checked here.
 func processPAC(p *pac.PACType, key types.EncryptionKey) error {
+	if err := pacNDROK(p); err != nil {
+		return err
+	}
 	err := p.ProcessPACInfoBuffers(key, log.New(io.Discard, "", 0))
 	// Only the one case where gokrb5 parsed every buffer and then gave up
 	// because the Windows logon info is missing; any other error stands.
@@ -495,6 +498,9 @@ func ticketPAC(e messages.EncTicketPart, key types.EncryptionKey) (*pac.PACType,
 			}
 			var p pac.PACType
 			if err := p.Unmarshal(a.ADData); err != nil {
+				return nil, true, err
+			}
+			if err := pacNDROK(&p); err != nil {
 				return nil, true, err
 			}
 			return &p, true, processPAC(&p, key)

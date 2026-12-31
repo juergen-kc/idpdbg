@@ -215,6 +215,9 @@ func crlSignedBy(l *x509.RevocationList, issuer *x509.Certificate) error {
 
 // csrSignature is r.CheckSignature() that knows composite signatures.
 func csrSignature(r *x509.CertificateRequest) error {
+	if err := rsaKeyOK(r.PublicKey); err != nil {
+		return err
+	}
 	if handled, err := verifyCompositeSigned(r.Raw, r.RawSubjectPublicKeyInfo); handled {
 		return err
 	}

@@ -444,7 +444,8 @@ func runPKIDecode(c *Ctx) (M, error) {
 		d := M{"subject": r.Subject.String(), "key": keyDescription(key), "signature_algorithm": csrSigAlg(r),
 			"dns": r.DNSNames, "email": r.EmailAddresses}
 		out["csrs"] = append(asList(out["csrs"]), d)
-		cs.ok(csrSignature(r) == nil, "CSR "+r.Subject.CommonName+": self-signature (proof of possession)", detailOr(csrSignature(r), ""), "RFC 2986 §4.2")
+		sigErr := csrSignature(r)
+		cs.ok(sigErr == nil, "CSR "+r.Subject.CommonName+": self-signature (proof of possession)", detailOr(sigErr, ""), "RFC 2986 §4.2")
 	}
 	var issuers []*x509.Certificate
 	if s := c.Str("issuer_cert"); s != "" {

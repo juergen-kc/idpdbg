@@ -393,7 +393,7 @@ func runSSFStream(c *Ctx) (M, error) {
 			// Without stream_id the answer is a list, empty when there are
 			// no streams: not an error (caep.dev answers 404).
 			var list []any
-			isList := res.Status == 200 && json.Unmarshal(res.Body, &list) == nil && list != nil // null is no list
+			isList := res.Status == 200 && len(res.Body) <= maxJSONBody && json.Unmarshal(res.Body, &list) == nil && list != nil // null is no list
 			detail := fmt.Sprintf("HTTP %d", res.Status)
 			if !isList {
 				if body := strings.TrimSpace(string(res.Body)); len(body) <= 200 {
@@ -479,7 +479,7 @@ func runSSFStream(c *Ctx) (M, error) {
 	ok := res.Status == want || (want == 204 && res.Status == 200) || (want == 201 && res.Status == 200)
 	detail := fmt.Sprintf("HTTP %d", res.Status)
 	if res.Status >= 400 {
-		detail += " " + strings.TrimSpace(string(res.Body))
+		detail += " " + bodyDetail(res)
 	}
 	cs.ok(ok, "transmitter accepted the request", detail, ssfRef+" §8")
 	return out, nil

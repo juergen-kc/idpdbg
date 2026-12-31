@@ -64,10 +64,13 @@ explicitly is always used as given.
 - Credentials that already exist at the remote system and that a stored
   credential can read are withheld over MCP too: an LDAP entry's LAPS and
   other password attributes (`ms-Mcs-AdmPwd`, `msLAPS-Password`,
-  `msDS-ManagedPassword`, `msFVE-RecoveryPassword`, `userPassword`,
-  `unicodePwd` and the like) and a push stream's `authorization_header`.
-  Attribute options (`;binary`) and numeric OIDs are matched too, and any
-  value in the RFC 2307 `{SCHEME}` password-hash form is withheld. With a
+  `msDS-ManagedPassword`, `msFVE-RecoveryPassword`, `msFVE-KeyPackage`,
+  `msTPM-OwnerInformation`, `msSFU30Password`, `userPKCS12`,
+  `userPassword`, `unicodePwd`, trust and LSA secret values and the like)
+  and a push stream's `authorization_header`. Attribute options (`;binary`)
+  and numeric OIDs are matched too (an OID idpdbg does not know counts as a
+  credential), and any value in the RFC 2307
+  `{SCHEME}` password-hash form or the crypt(3) `$id$` form is withheld. With a
   stored bind, a search filter or `ldap.compare` that tests one of these
   attributes is refused, since it would answer what the result withholds.
   The filter is checked as compiled; an attribute named by numeric OID (in
@@ -95,8 +98,8 @@ explicitly is always used as given.
   only over MCP, for the same reason: `scim.request` with any method other
   than GET, and `scim.bulk`, need it passed in the call. `scim.scenario`
   still runs with it, since it only creates and removes its own temporary
-  objects, but `keep` and a caller-chosen `user_name` need the credential in
-  the call. A profile's SCIM credential also goes only under the profile's
+  objects, but `keep`, a caller-chosen `user_name` and an `email_domain`
+  other than the default need the credential in the call. A profile's SCIM credential also goes only under the profile's
   `base_url` (no `base_url` from the call, no dot segments, backslashes or
   leftover percent signs in the path), and a GET with it takes no body. A
   credential from the environment also keeps to a `base_url` the selected

@@ -24,6 +24,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/beevik/etree"
@@ -1251,11 +1252,7 @@ func runSAMLLogin(c *Ctx) (M, error) {
 	})
 	start := r.RedirectURL
 	if binding == bindPOST {
-		mux.HandleFunc("/saml/start", func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			fmt.Fprint(w, r.postForm())
-		})
-		start = fmt.Sprintf("http://localhost:%d/saml/start", port)
+		start = serveStartPage(mux, port, "/saml/start", r.postForm())
 	}
 	stop, err := serveLoopback(port, mux)
 	if err != nil {
@@ -1442,4 +1439,25 @@ func readMessageXML(b []byte) (*etree.Document, error) {
 		return nil, err
 	}
 	return doc, nil
+}
+
+// serveStartPage serves the auto-posting form that starts a POST-binding
+// exchange at a path with an unguessable per-run token, once, and returns
+// its URL. The form carries this run's RelayState and request ID, which the
+// listener's own routes trust, so a fixed path would hand them to any local
+// process that asked first.
+func serveStartPage(mux *http.ServeMux, port int, base, page string) string {
+	path := base + "/" + randToken(18)
+	var served atomic.Bool
+	mux.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) {
+		if served.Swap(true) {
+			http.Error(w, "idpdbg: this start page has already been used", http.StatusGone)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		fmt.Fprint(w, page)
+	})
+	return fmt.Sprintf("http://localhost:%d%s", port, path)
 }

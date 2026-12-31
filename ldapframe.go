@@ -17,24 +17,36 @@ import (
 )
 
 // A directory's replies are decoded by go-asn1-ber into about 200 bytes of
-// Go objects per element, so a byte cap alone still lets a small reply of
-// empty elements cost a hundred times its size. Every LDAP connection idpdbg
-// opens reads whole messages through ldapFramer, which refuses one larger
-// than maxLDAPMessage or with more than maxLDAPElements elements before
-// go-ldap decodes it.
+// Go objects per element, and every constructed element keeps its own copy
+// of its contents (so a value nested n deep is held n+1 times). A byte cap
+// alone therefore still lets a small reply cost a hundred times its size.
+// Every LDAP connection idpdbg opens reads whole messages through
+// ldapFramer, which refuses, before go-ldap decodes it, a message larger
+// than maxLDAPMessage, with more than maxLDAPElements elements, or whose
+// decoded cost (berCost) is above ldapDecodedBudget; and a connection whose
+// messages together pass maxLDAPConnElts elements or maxLDAPConnDecoded.
 const (
-	maxLDAPMessage  = 64 << 20
-	maxLDAPElements = 500_000   // per message
-	maxLDAPConnElts = 4_000_000 // per connection: go-ldap keeps every search entry
-	maxLDAPDepth    = 32        // LDAP needs about ten levels
+	maxLDAPMessage     = 64 << 20
+	maxLDAPElements    = 500_000   // per message
+	maxLDAPConnElts    = 4_000_000 // per connection: go-ldap keeps every search entry
+	maxLDAPDepth       = 32        // LDAP needs about ten levels
+	maxLDAPDecoded     = 128 << 20 // decoded cost of one message
+	maxLDAPConnDecoded = 512 << 20 // decoded cost of all messages on a connection
+	berElemOverhead    = 200       // Go objects per decoded element
 )
+
+// ldapDecodedBudget is the decoded cost one message of n bytes may have:
+// an ordinary search entry nests its values about six deep, which costs
+// about seven times their size.
+func ldapDecodedBudget(n int) int64 { return min(12*int64(n)+1<<20, maxLDAPDecoded) }
 
 // ldapFramer hands go-ldap one checked LDAPMessage at a time. LDAP messages
 // use the definite length form only (RFC 4511 §5.1).
 type ldapFramer struct {
 	net.Conn
 	pending []byte
-	elems   int // elements delivered on this connection
+	elems   int   // elements delivered on this connection
+	decoded int64 // decoded cost delivered on this connection
 }
 
 func (f *ldapFramer) Read(p []byte) (int, error) {
@@ -46,7 +58,12 @@ func (f *ldapFramer) Read(p []byte) (int, error) {
 			}
 			return 0, err
 		}
-		f.elems += berCount(msg)
+		n, cost := berCount(msg)
+		if f.decoded+cost > maxLDAPConnDecoded {
+			return 0, fmt.Errorf("the directory sent more than %d MiB of decoded data on this connection", maxLDAPConnDecoded>>20)
+		}
+		f.elems += n
+		f.decoded += cost
 		f.pending = msg
 	}
 	n := copy(p, f.pending)
@@ -87,22 +104,38 @@ func readLDAPMessage(r io.Reader, maxBytes int64, maxElems int) ([]byte, error) 
 	if length > maxBytes {
 		return nil, fmt.Errorf("the directory sent an LDAPMessage of %d bytes: more than the %d MiB idpdbg reads", length, maxBytes>>20)
 	}
-	msg := make([]byte, len(hdr)+int(length))
-	copy(msg, hdr)
-	if _, err := io.ReadFull(r, msg[len(hdr):]); err != nil {
+	// Read what arrives rather than allocating the declared length first:
+	// a peer that announces 64 MiB and sends nothing costs nothing.
+	body, err := io.ReadAll(io.LimitReader(r, length))
+	if err != nil {
 		return nil, err
 	}
+	if int64(len(body)) < length {
+		return nil, io.ErrUnexpectedEOF
+	}
+	msg := append(hdr, body...)
 	if err := berElementsOK(msg[len(hdr):], maxElems); err != nil {
 		return nil, err
+	}
+	if _, cost := berCount(msg); cost > ldapDecodedBudget(len(msg)) {
+		return nil, fmt.Errorf("the directory sent an LDAPMessage whose decoded form would take about %d MiB (nested values are copied at every level)", cost>>20)
 	}
 	return msg, nil
 }
 
-// berCount is the number of elements in a message berElementsOK accepted.
-func berCount(msg []byte) int {
-	n := 0
-	berWalk(msg, 1<<30, func() { n++ })
-	return n
+// berCount is the number of elements in a message berElementsOK accepted,
+// and its decoded cost: go-asn1-ber keeps every element's contents (twice
+// for a primitive: its bytes and its value) plus about berElemOverhead
+// bytes of objects.
+func berCount(msg []byte) (n int, cost int64) {
+	berWalk(msg, 1<<30, func(constructed bool, l int) {
+		n++
+		cost += berElemOverhead + int64(l)
+		if !constructed {
+			cost += int64(l)
+		}
+	})
+	return n, cost
 }
 
 // berElementsOK counts the TLV elements in b, constructed ones included, in
@@ -111,14 +144,14 @@ func berCount(msg []byte) int {
 // runs past its parent, or a malformed encoding.
 func berElementsOK(b []byte, max int) error {
 	n := 0
-	err := berWalk(b, maxLDAPDepth, func() { n++ })
+	err := berWalk(b, maxLDAPDepth, func(bool, int) { n++ })
 	if err == nil && n > max {
 		err = fmt.Errorf("the directory sent an LDAPMessage of more than %d elements", max)
 	}
 	return err
 }
 
-func berWalk(b []byte, maxDepth int, each func()) error {
+func berWalk(b []byte, maxDepth int, each func(constructed bool, contentLen int)) error {
 	bad := errors.New("the directory sent a malformed LDAPMessage")
 	var ends []int // end offsets of the open constructed elements
 	for i := 0; i < len(b); {
@@ -158,7 +191,7 @@ func berWalk(b []byte, maxDepth int, each func()) error {
 		if l > int64(len(b)-i) || (len(ends) > 0 && i+int(l) > ends[len(ends)-1]) {
 			return bad
 		}
-		each()
+		each(tag&0x20 != 0, int(l))
 		if tag&0x20 == 0 { // primitive: skip its contents
 			i += int(l)
 		} else {

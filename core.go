@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime/debug"
 	"sort"
 	"strconv"
@@ -999,28 +1000,48 @@ var readCredKeys = map[string]bool{"authorization_header": true,
 	"sambantpassword": true, "sambalmpassword": true, "sambapasswordhistory": true,
 	"unixuserpassword": true, "olcrootpw": true, "pwdhistory": true,
 	"krbprincipalkey": true, "krbmkey": true, "ipanthash": true,
-	"authpassword": true, "rootpw": true}
+	"authpassword": true, "rootpw": true,
+	"mstpm-ownerinformation": true, "mstpm-ownerinformationtemp": true, "mssfu30password": true,
+	"userpkcs12": true, "mspkiaccountcredentials": true, "mspkidpapimasterkeys": true,
+	"msfve-keypackage": true, "currentvalue": true, "priorvalue": true,
+	"initialauthincoming": true, "initialauthoutgoing": true}
 
 // credOIDs map the numeric forms of credential attributes to their names.
 var credOIDs = map[string]string{"2.5.4.35": "userpassword", "1.3.6.1.4.1.4203.1.3.4": "authpassword",
 	"1.2.840.113556.1.4.90": "unicodepwd", "1.2.840.113556.1.4.94": "ntpwdhistory",
 	"1.2.840.113556.1.4.160": "lmpwdhistory", "1.2.840.113556.1.4.125": "supplementalcredentials",
-	"1.2.840.113556.1.4.55": "dbcspwd", "1.3.6.1.4.1.42.2.27.8.1.20": "pwdhistory"}
+	"1.2.840.113556.1.4.55": "dbcspwd", "1.3.6.1.4.1.42.2.27.8.1.20": "pwdhistory",
+	"2.16.840.1.113730.3.1.216": "userpkcs12"}
 
 // credKey says whether a field or LDAP attribute description names a
 // credential: options (";binary") are ignored and numeric OIDs resolved.
 func credKey(k string) bool {
 	k, _, _ = strings.Cut(k, ";")
 	k = strings.ToLower(strings.TrimSpace(k))
-	if n, ok := credOIDs[strings.TrimPrefix(k, "oid.")]; ok {
+	oid := strings.TrimPrefix(k, "oid.")
+	if n, ok := credOIDs[oid]; ok {
 		k = n
+	} else if numericOID.MatchString(oid) {
+		// Fail closed: a directory returns an attribute under the numeric
+		// form it was asked for, and not every credential's OID is listed.
+		return true
 	}
 	return readCredKeys[k]
 }
 
+var numericOID = regexp.MustCompile(`^[0-9]+(\.[0-9]+)+$`)
+
+// cryptHash matches a crypt(3) modular hash ("$id$...", e.g. $6$, $2b$,
+// $y$, $argon2id$) as stored in userPassword-like attributes without an
+// RFC 2307 scheme.
+var cryptHash = regexp.MustCompile(`^\$(1|2[abxy]?|3|5|6|7|y|gy|md5|sha1|sm3|argon2(i|d|id)|pbkdf2(-sha(1|256|512))?|scrypt)\$[./0-9A-Za-z$=,+-]{8,}$`)
+
 // hashedPassword says whether a value is a stored password hash in the
-// RFC 2307 {SCHEME} form, whatever attribute holds it.
+// RFC 2307 {SCHEME} form, or a crypt(3) $id$ hash, whatever attribute holds it.
 func hashedPassword(s string) bool {
+	if strings.HasPrefix(s, "$") {
+		return cryptHash.MatchString(s)
+	}
 	if !strings.HasPrefix(s, "{") {
 		return false
 	}
@@ -1029,7 +1050,7 @@ func hashedPassword(s string) bool {
 		return false
 	}
 	scheme = strings.ToUpper(scheme)
-	for _, p := range []string{"SSHA", "SHA", "SMD5", "MD5", "CRYPT", "PBKDF2", "ARGON2", "BCRYPT", "CLEARTEXT", "SASL", "SCRYPT", "NS-MTA-MD5"} {
+	for _, p := range []string{"SSHA", "SHA", "SMD5", "MD5", "CRYPT", "PBKDF2", "ARGON2", "BCRYPT", "CLEARTEXT", "SASL", "SCRYPT", "NS-MTA-MD5", "MD4", "NT", "LANMAN", "PKCS5S2", "X-PBKDF2", "K5KEY", "SM3"} {
 		if strings.HasPrefix(scheme, p) {
 			return true
 		}

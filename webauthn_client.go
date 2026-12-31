@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -456,14 +457,20 @@ func (a *rpAPI) post(c *Ctx, u string, body any) (*httpResult, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	var buf bytes.Buffer
-	if _, err := buf.ReadFrom(resp.Body); err != nil {
+	rb, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody+1))
+	if err != nil {
 		return nil, err
 	}
-	res := &httpResult{Status: resp.StatusCode, Header: resp.Header, Body: buf.Bytes()}
-	var v any
-	if json.Unmarshal(res.Body, &v) == nil {
-		res.JSON = v
+	if int64(len(rb)) > maxResponseBody {
+		return nil, fmt.Errorf("the relying party's response is larger than %d bytes", maxResponseBody)
+	}
+	res := &httpResult{Status: resp.StatusCode, Header: resp.Header, Body: rb}
+	// As in doCtx: a generic JSON tree costs many times its bytes.
+	if len(rb) <= maxJSONBody {
+		var v any
+		if json.Unmarshal(rb, &v) == nil {
+			res.JSON = v
+		}
 	}
 	return res, nil
 }

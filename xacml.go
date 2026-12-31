@@ -351,11 +351,12 @@ type xeval struct {
 	depth    int
 	ctx      context.Context
 	steps    int
-	work     int                       // size-dependent work inside steps (comparisons, regexp cost)
-	reInsts  map[string]int            // compiled size of each regexp pattern seen
-	bytes    int                       // bytes of values built
-	halt     *xerr                     // the budget ran out or ctx was cancelled
-	memo     map[*etree.Element]*xmemo // VariableDefinition values
+	work     int                         // size-dependent work inside steps (comparisons, regexp cost)
+	reInsts  map[string]int              // compiled size of each regexp pattern seen
+	bytes    int                         // bytes of values built
+	halt     *xerr                       // the budget ran out or ctx was cancelled
+	memo     map[*etree.Element]*xmemo   // VariableDefinition values
+	xpIdx    map[*etree.Element]*xpIndex // document-order and size index per request document
 }
 
 // Limits on one evaluation, independent of nesting depth: a policy whose
@@ -1266,15 +1267,36 @@ func (e *xeval) match(m *etree.Element) (string, *xerr) {
 		}
 	}
 	var firstErr *xerr
+	regexp := strings.HasSuffix(fn, "regexp-match") // charged above for the whole bag
 	for _, v := range bag.V {
-		r, err := callFn(fn, []any{lv, v})
+		// Each call is charged and checks cancellation like any other
+		// function call (xacml.go apply), and its result counts as bytes
+		// built, so a MatchId that builds strings cannot multiply a large
+		// literal over a large bag.
+		in := []any{lv, v}
+		if err := e.charge(1); err != nil {
+			return "Indeterminate", err
+		}
+		if !regexp {
+			if err := e.chargeCall(fn, in); err != nil {
+				return "Indeterminate", err
+			}
+		}
+		r, err := callFn(fn, in)
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err
 			}
 			continue
 		}
-		if b, ok := r.(xv); ok && b.B {
+		if err := e.chargeBytes(valueBytes(r)); err != nil {
+			return "Indeterminate", err
+		}
+		b, ok := r.(xv)
+		if !ok || b.T != "boolean" {
+			return "Indeterminate", &xerr{stSyntax, fmt.Sprintf("MatchId %s does not return a boolean (XACML 3.0 §7.6)", fn)}
+		}
+		if b.B {
 			return "Match", nil
 		}
 	}

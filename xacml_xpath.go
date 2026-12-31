@@ -307,20 +307,62 @@ func preorder(e *etree.Element, f func(*etree.Element)) {
 	}
 }
 
+// xpIndex is what evalXPath needs about a whole document, built once per
+// evaluation: each element's document-order position (parent steps can
+// leave the Content element, so it covers the whole request) and the bytes
+// of text under it (what a node's string value costs to build).
+type xpIndex struct {
+	order map[*etree.Element]int
+	sizes map[*etree.Element]int
+}
+
+func docTop(e *etree.Element) *etree.Element {
+	for e.Parent() != nil {
+		e = e.Parent()
+	}
+	return e
+}
+
+// docIndex builds, charges and caches the index of the document holding el.
+func (e *xeval) docIndex(el *etree.Element) (*xpIndex, *xerr) {
+	top := docTop(el)
+	if ix := e.xpIdx[top]; ix != nil {
+		return ix, nil
+	}
+	ix := &xpIndex{order: map[*etree.Element]int{}}
+	preorder(top, func(x *etree.Element) { ix.order[x] = len(ix.order) })
+	if err := e.charge(len(ix.order)); err != nil {
+		return nil, err
+	}
+	sizes, err := e.subtreeSizes(top)
+	if err != nil {
+		return nil, err
+	}
+	ix.sizes = sizes
+	if e.xpIdx == nil {
+		e.xpIdx = map[*etree.Element]*xpIndex{}
+	}
+	e.xpIdx[top] = ix
+	return ix, nil
+}
+
 // evalXPath evaluates steps from ctx. Each step yields a node-set: no node
 // twice, in document order.
 func evalXPath(ctx *etree.Element, steps []xpStep) ([]xpNode, error) {
+	ix := &xpIndex{order: map[*etree.Element]int{}}
+	preorder(docTop(ctx), func(e *etree.Element) { ix.order[e] = len(ix.order) })
+	nodes, _, err := evalXPathIdx(ctx, steps, ix)
+	return nodes, err
+}
+
+// evalXPathIdx is evalXPath with a prebuilt index; it also returns the work
+// it did (elements visited, and the text predicates compared, by size when
+// ix has sizes) for the caller's budget.
+func evalXPathIdx(ctx *etree.Element, steps []xpStep, ix *xpIndex) ([]xpNode, int, error) {
 	if len(steps) > xpMaxSteps {
-		return nil, fmt.Errorf("the path has more than %d steps", xpMaxSteps)
+		return nil, 0, fmt.Errorf("the path has more than %d steps", xpMaxSteps)
 	}
-	// Document order: a pre-order index over the whole tree, so that parent
-	// steps above ctx sort too.
-	top := ctx
-	for top.Parent() != nil {
-		top = top.Parent()
-	}
-	order := map[*etree.Element]int{}
-	preorder(top, func(e *etree.Element) { order[e] = len(order) })
+	order := ix.order
 	work := 0
 	cur := []xpNode{{el: ctx}}
 	for _, st := range steps {
@@ -381,11 +423,12 @@ func evalXPath(ctx *etree.Element, steps []xpStep) ([]xpNode, error) {
 				continue
 			}
 			if work += len(cand); work > xpMaxWork {
-				return nil, fmt.Errorf("the path visits more than %d elements", xpMaxWork)
+				return nil, 0, fmt.Errorf("the path visits more than %d elements", xpMaxWork)
 			}
 			for _, pr := range st.preds {
 				var keep []*etree.Element
 				for i, c := range cand {
+					work += xpPredCost(c, pr, ix.sizes)
 					if pr.pos > 0 && i+1 == pr.pos || pr.pos == 0 && xpPredOK(c, pr) {
 						keep = append(keep, c)
 					}
@@ -400,12 +443,33 @@ func evalXPath(ctx *etree.Element, steps []xpStep) ([]xpNode, error) {
 			}
 		}
 		if len(next) > xpMaxNodes {
-			return nil, fmt.Errorf("a step selects more than %d nodes", xpMaxNodes)
+			return nil, 0, fmt.Errorf("a step selects more than %d nodes", xpMaxNodes)
 		}
 		sort.SliceStable(next, func(i, j int) bool { return order[next[i].el] < order[next[j].el] })
 		cur = next
 	}
-	return cur, nil
+	return cur, work, nil
+}
+
+// xpPredCost is the work of testing pr on c: building a string value costs
+// one unit per 64 bytes of the text under it.
+func xpPredCost(c *etree.Element, pr xpPred, sizes map[*etree.Element]int) int {
+	if sizes == nil || pr.pos > 0 {
+		return 0
+	}
+	switch pr.kind {
+	case "text":
+		return 1 + sizes[c]/64
+	case "child":
+		n := 1
+		for _, k := range c.ChildElements() {
+			if xpNameMatch(k, pr.name, pr.ns) {
+				n += 1 + sizes[k]/64
+			}
+		}
+		return n
+	}
+	return 0
 }
 
 // nsResolver resolves prefixes through the namespace declarations in scope
@@ -435,17 +499,20 @@ func (e *xeval) selector(el *etree.Element) (*xbag, *xerr) {
 	}
 	b := &xbag{T: t}
 	if content := e.req.content[cat]; content != nil {
-		nodes, err := evalXPath(content, steps)
+		ix, ierr := e.docIndex(content)
+		if ierr != nil {
+			return nil, ierr
+		}
+		nodes, work, err := evalXPathIdx(content, steps, ix)
 		if err != nil {
 			return nil, perr("AttributeSelector %s: %s", path, err)
 		}
-		if err := e.charge(len(nodes)); err != nil {
+		if err := e.charge(work + len(nodes)); err != nil {
 			return nil, err
 		}
-		sizes, serr := e.subtreeSizes(content)
-		if serr != nil {
-			return nil, serr
-		}
+		// Sizes cover the whole document: a parent step can select
+		// elements outside Content, whose text is built all the same.
+		sizes := ix.sizes
 		for _, n := range nodes {
 			// Charged before it is built: nested nodes repeat their
 			// descendants' text.

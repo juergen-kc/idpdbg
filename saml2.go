@@ -562,11 +562,7 @@ func runSAMLLogout(c *Ctx) (M, error) {
 	})
 	start := r.RedirectURL
 	if binding == bindPOST {
-		mux.HandleFunc("/saml/slo-start", func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			fmt.Fprint(w, r.postForm())
-		})
-		start = fmt.Sprintf("http://localhost:%d/saml/slo-start", port)
+		start = serveStartPage(mux, port, "/saml/slo-start", r.postForm())
 	}
 	stop, err := serveLoopback(port, mux)
 	if err != nil {

@@ -1060,7 +1060,7 @@ func vpRespond(c *Ctx, cs *Checks, out M, r *vpRequest, vpToken []byte) error {
 		return err
 	}
 	out["verifier_status"], out["verifier_response"] = res.Status, res.payload()
-	cs.ok(res.Status == 200, "verifier accepted the presentation", fmt.Sprintf("HTTP %d %s", res.Status, strings.TrimSpace(string(res.Body))), vpRef+" §8.2")
+	cs.ok(res.Status == 200, "verifier accepted the presentation", fmt.Sprintf("HTTP %d %s", res.Status, bodyDetail(res)), vpRef+" §8.2")
 	if rb := res.obj(); rb != nil && str(rb["redirect_uri"]) != "" {
 		out["redirect_uri"] = rb["redirect_uri"]
 	}
