@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.77.1] - 2026-12-31
+
 ### Security
 
 - `saml.idp_logout` counts the XML of a Redirect or POST binding message
@@ -2073,7 +2075,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.77.0...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.77.1...HEAD
+[0.77.1]: https://github.com/juergen-kc/idpdbg/compare/v0.77.0...v0.77.1
 [0.77.0]: https://github.com/juergen-kc/idpdbg/compare/v0.76.0...v0.77.0
 [0.76.0]: https://github.com/juergen-kc/idpdbg/compare/v0.75.0...v0.76.0
 [0.75.0]: https://github.com/juergen-kc/idpdbg/compare/v0.74.0...v0.75.0
