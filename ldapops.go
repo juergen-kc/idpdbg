@@ -8,11 +8,11 @@ import (
 	"fmt"
 	"net"
 	"net/url"
-	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
 )
 
@@ -268,6 +268,9 @@ func init() {
 				if _, err := ldap.CompileFilter(c.Str("filter")); err != nil {
 					return nil, fmt.Errorf("filter: %w", err)
 				}
+				if err := refuseStoredCredAttrs(c, c.List("attributes")); err != nil {
+					return nil, err
+				}
 				if err := refuseStoredCredAssertion(c, c.Str("filter")); err != nil {
 					return nil, err
 				}
@@ -436,25 +439,98 @@ func ldapPagedSearch(c *Ctx, conn *ldap.Conn, req *ldap.SearchRequest, size uint
 // covers the bind password and ldap.passwd's old_password, which is itself
 // the authority for a password change, and new_password. Reads may use the
 // stored bind.
-// filterAttrRE finds the attribute description of each item in an LDAP
-// filter string. A value cannot hold an unescaped '(' (RFC 4515), so every
-// '(' followed by a description starts an item.
-var filterAttrRE = regexp.MustCompile(`\(\s*([A-Za-z0-9][A-Za-z0-9.;-]*)\s*(?::[^=()]*)?(?:=|~=|>=|<=)`)
-
 // refuseStoredCredAssertion keeps the withholding of read credentials from
 // being undone by asking about them: with a stored bind over MCP, a filter
 // item or a compare on a credential attribute would answer, one guess at a
-// time, what the result withholds.
+// time, what the result withholds. The filter is checked in its compiled
+// form, as it goes to the server. Numeric OIDs are refused (they could name
+// any attribute), and so is an extensible match without an attribute,
+// which tests every attribute of an entry.
 func refuseStoredCredAssertion(c *Ctx, filter string, attrs ...string) error {
 	if c.CLI || c.Str("ldap_password") == "" || c.fromCall("ldap_password") {
 		return nil
 	}
-	for _, m := range filterAttrRE.FindAllStringSubmatch(filter, -1) {
-		attrs = append(attrs, m[1])
+	if filter != "" {
+		f, err := ldap.CompileFilter(filter)
+		if err != nil {
+			return fmt.Errorf("filter: %w", err)
+		}
+		got, err := filterAttrs(f)
+		if err != nil {
+			return err
+		}
+		attrs = append(attrs, got...)
 	}
 	for _, a := range attrs {
-		if credKey(a) {
-			return fmt.Errorf("refusing to test %s with the stored ldap_password over MCP: its values are withheld; pass ldap_password in the call, or use the CLI", a)
+		if credKey(a) || numericAttr(a) {
+			return fmt.Errorf("refusing to test %s with the stored ldap_password over MCP: credential values are withheld; pass ldap_password in the call, or use the CLI", a)
+		}
+	}
+	return nil
+}
+
+// numericAttr says whether an attribute description names its type by OID.
+func numericAttr(a string) bool {
+	a, _, _ = strings.Cut(strings.TrimSpace(a), ";")
+	a = strings.TrimPrefix(strings.ToLower(a), "oid.")
+	return a != "" && strings.Trim(a, "0123456789.") == ""
+}
+
+// filterAttrs returns the attribute description of every item in a compiled
+// filter (RFC 4511 §4.5.1), and refuses a node it does not know.
+func filterAttrs(p *ber.Packet) ([]string, error) {
+	if p.ClassType != ber.ClassContext {
+		return nil, errors.New("refusing a filter it cannot check while a stored bind is in use over MCP")
+	}
+	switch p.Tag {
+	case ldap.FilterAnd, ldap.FilterOr, ldap.FilterNot:
+		var out []string
+		for _, ch := range p.Children {
+			got, err := filterAttrs(ch)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, got...)
+		}
+		return out, nil
+	case ldap.FilterEqualityMatch, ldap.FilterSubstrings, ldap.FilterGreaterOrEqual, ldap.FilterLessOrEqual, ldap.FilterApproxMatch:
+		if len(p.Children) == 0 {
+			return nil, errors.New("refusing a malformed filter while a stored bind is in use over MCP")
+		}
+		return []string{berString(p.Children[0])}, nil
+	case ldap.FilterPresent:
+		return []string{berString(p)}, nil
+	case ldap.FilterExtensibleMatch:
+		for _, ch := range p.Children {
+			if ch.Tag == ldap.MatchingRuleAssertionType {
+				return []string{berString(ch)}, nil
+			}
+		}
+		return nil, errors.New("refusing an extensible match without an attribute (it tests every attribute) while a stored bind is in use over MCP")
+	}
+	return nil, errors.New("refusing a filter it cannot check while a stored bind is in use over MCP")
+}
+
+func berString(p *ber.Packet) string {
+	if s, ok := p.Value.(string); ok {
+		return s
+	}
+	if p.Data != nil {
+		return p.Data.String()
+	}
+	return string(p.ByteValue)
+}
+
+// refuseStoredCredAttrs refuses requested attributes named by OID with a
+// stored bind over MCP: a server may return them under that name, which
+// the withholding cannot tell from a credential.
+func refuseStoredCredAttrs(c *Ctx, attrs []string) error {
+	if c.CLI || c.Str("ldap_password") == "" || c.fromCall("ldap_password") {
+		return nil
+	}
+	for _, a := range attrs {
+		if numericAttr(a) {
+			return fmt.Errorf("refusing attribute %s by OID with the stored ldap_password over MCP: name it, pass ldap_password in the call, or use the CLI", a)
 		}
 	}
 	return nil

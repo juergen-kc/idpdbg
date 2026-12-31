@@ -144,6 +144,16 @@ type Ctx struct {
 	Log    func(format string, a ...any) // progress for a person (stderr / MCP log notification)
 }
 
+// profileSets prefixes the stored-map key that records a profile setting a
+// parameter the call overrode.
+const profileSets = "profile-sets:"
+
+// profileNames reports whether the selected profile sets a parameter,
+// whether or not the call overrode it.
+func (c *Ctx) profileNames(n string) bool {
+	return c.stored[n] == "profile" || c.stored[profileSets+n] != ""
+}
+
 // fromCall reports whether an argument was passed in the call itself, not
 // taken from a profile or the environment.
 func (c *Ctx) fromCall(n string) bool { return c.stored[n] == "" }
@@ -782,6 +792,11 @@ func resolveArgs(op *Op, raw M, cli bool) (M, map[string]string, M, error) {
 		v, ok := raw[p.Name]
 		if s, isStr := v.(string); ok && isStr && s == "" && p.Type != "string" {
 			ok = false
+		}
+		if _, has := prof[p.Name]; ok && has {
+			// The call overrode a value the profile sets: rules that keep a
+			// stored credential to its profile's target need to know.
+			stored[profileSets+p.Name] = "profile"
 		}
 		if !ok && prof != nil && (cli || !p.Explicit) {
 			if v, ok = prof[p.Name]; ok {

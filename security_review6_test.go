@@ -284,3 +284,90 @@ func TestSR6SCIMStoredTargetAndOverride(t *testing.T) {
 		t.Errorf("CLI: %v", err)
 	}
 }
+
+// The credential-assertion check works on the compiled filter: an
+// extensible match without an attribute, a numeric OID, or spacing the
+// parser accepts cannot get a test on a credential past it.
+func TestSR6LDAPCompiledFilterCheck(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	d := newMockDirectory(t)
+	t.Setenv("IDPDBG_LDAP_PASSWORD", "adminpw") // dummy stored secret of the mock
+	t.Setenv("IDPDBG_ALLOWED_HOSTS", d.addr)
+	base := func(extra M) M {
+		m := M{"url": d.addr, "bind_dn": "cn=admin,dc=example,dc=com", "base_dn": "dc=example,dc=com"}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+	ctx := context.Background()
+	for _, a := range []M{
+		{"filter": "(:caseExactMatch:=S)"},
+		{"filter": "(:dn:2.5.13.5:=x)"},
+		{"filter": "(1.2.840.113556.1.8000.2554.1=*)"},
+		{"filter": "(|(cn=x)(&(objectClass=*)(!(unicodePwd=*))))"},
+		{"filter": "(cn=ws01)", "attributes": []any{"1.2.840.113556.1.8000.2554.1"}},
+	} {
+		_, err := runOp(ctx, findOp("ldap.search"), base(a), false, nil)
+		if err == nil || !strings.Contains(err.Error(), "refusing") {
+			t.Errorf("%v over MCP with the stored bind: want a refusal, got %v", a, err)
+		}
+	}
+	// Ordinary filters still run.
+	if res, err := runOp(ctx, findOp("ldap.search"), base(M{"filter": "(&(objectClass=person)(cn=admin))"}), false, nil); err != nil || hasFailure(res) {
+		t.Errorf("ordinary filter: %v %v", err, res["checks"])
+	}
+}
+
+// With a stored SCIM credential over MCP, only a short list of caller
+// headers is sent, paths that a server could read as climbing out are
+// refused, and an environment token cannot leave the profile's base_url.
+func TestSR6SCIMStoredHeadersPathsEnv(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	var mu sync.Mutex
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.Method+" "+r.URL.EscapedPath())
+		mu.Unlock()
+		w.Header().Set("Content-Type", scimJSON)
+		w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	sr3Profile(t, M{"base_url": srv.URL + "/scim/v2", "scim_token": "sr6-dummy-stored-scim-token"})
+	ctx := context.Background()
+	for _, a := range []M{
+		{"path": "/Users", "headers": M{"X-Original-URL": "/admin"}},
+		{"path": "/Users", "headers": M{"X-Forwarded-Method": "DELETE"}},
+		{"path": "/..;/admin/export"},
+		{"path": "/Users/..;x/..;/admin"},
+		{"path": "/Users\\..\\..\\admin"},
+		{"path": "/%252e%252e/admin"},
+	} {
+		a["profile"] = "p"
+		res, err := runOp(ctx, findOp("scim.request"), a, false, nil)
+		if err == nil || !strings.Contains(err.Error(), "refusing") {
+			t.Errorf("%v: want a refusal, got %v %s", a, err, sr3JSON(res))
+		}
+	}
+	if _, err := runOp(ctx, findOp("scim.request"), M{"profile": "p", "path": "/Users", "headers": M{"If-None-Match": "W/\"1\""}}, false, nil); err != nil {
+		t.Errorf("allowed header: %v", err)
+	}
+	// The token from the environment, base_url from the profile: the call
+	// cannot move it elsewhere on the origin.
+	sr3Profile(t, M{"base_url": srv.URL + "/scim/v2"})
+	t.Setenv("IDPDBG_SCIM_TOKEN", "sr6-dummy-env-scim-token")
+	t.Setenv("IDPDBG_ALLOWED_HOSTS", srv.URL)
+	mu.Lock()
+	n := len(seen)
+	mu.Unlock()
+	_, err := runOp(ctx, findOp("scim.request"), M{"profile": "p", "base_url": srv.URL + "/admin", "path": "/export"}, false, nil)
+	if err == nil || !strings.Contains(err.Error(), "refusing") {
+		t.Errorf("env token with a base_url from the call over the profile's: want a refusal, got %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) != n {
+		t.Errorf("unexpected requests: %v", seen)
+	}
+}

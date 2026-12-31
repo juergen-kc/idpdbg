@@ -28,10 +28,14 @@ as the release notes, and refuses a tag without one.
   writes and `scim.bulk` need `scim_token` or `headers` passed in the call,
   as LDAP writes already do, and so do `scim.scenario`'s `keep` and
   `user_name`. A profile's SCIM credential stays under its `base_url`, and a
-  GET with it takes no body or method-override header.
+  GET with it takes no body. With a stored credential, headers from the
+  call are limited to Accept, Accept-Language, If-Match, If-None-Match and
+  Prefer, and paths with backslashes or double encoding are refused.
 - Over MCP with a stored LDAP bind, a search filter or `ldap.compare` on a
   credential attribute is refused, and credential attributes named with an
   option or OID, or holding an RFC 2307 password hash, are withheld too.
+  The filter is checked as compiled, and attributes named by numeric OID
+  and extensible matches without an attribute are refused.
 
 ## [0.75.0] - 2026-12-30
 

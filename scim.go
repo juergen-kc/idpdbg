@@ -103,12 +103,13 @@ func scimStoredTarget(c *Ctx, target string) error {
 	if extra, ok := c.Args["headers"].(map[string]any); ok && c.fromCall("headers") {
 		for k := range extra {
 			switch strings.ToLower(strings.TrimSpace(k)) {
-			case "x-http-method-override", "x-http-method", "x-method-override":
-				return fmt.Errorf("refusing header %s with a stored SCIM credential over MCP: pass the credential in the call, or use the CLI", k)
+			case "accept", "accept-language", "if-match", "if-none-match", "prefer":
+			default:
+				return fmt.Errorf("refusing header %s with a stored SCIM credential over MCP (only Accept, Accept-Language, If-Match, If-None-Match and Prefer): pass the credential in the call, or use the CLI", k)
 			}
 		}
 	}
-	profile := c.stored["scim_token"] == "profile" || c.stored["headers"] == "profile"
+	profile := c.stored["scim_token"] == "profile" || c.stored["headers"] == "profile" || c.profileNames("base_url")
 	if profile && c.fromCall("base_url") {
 		return errors.New("refusing to send the stored SCIM credential to a base_url given in the call: set base_url in the profile, or pass the credential in the call")
 	}
@@ -122,11 +123,21 @@ func scimStoredTarget(c *Ctx, target string) error {
 	if tu.Scheme != bu.Scheme || tu.Host != bu.Host || (got != base && !strings.HasPrefix(got, strings.TrimSuffix(base, "/")+"/")) {
 		return fmt.Errorf("refusing %s with a stored SCIM credential over MCP: it is not under base_url %s", tu.Path, bu.Path)
 	}
+	// Servers differ in how they read a path, so refuse anything one of
+	// them could take as climbing out: dot segments (also before a ';'
+	// parameter), backslashes, control characters, and percent signs left
+	// after decoding (double encoding).
 	if tu.RawPath != "" && strings.Contains(strings.ToLower(tu.RawPath), "%2e") {
 		return errors.New("refusing an encoded dot segment in the path with a stored SCIM credential over MCP")
 	}
-	if strings.Contains("/"+tu.Path+"/", "/../") || strings.Contains("/"+tu.Path+"/", "/./") {
-		return errors.New("refusing a dot segment in the path with a stored SCIM credential over MCP")
+	if strings.ContainsAny(tu.Path, "\\%") || strings.ContainsFunc(tu.Path, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return errors.New("refusing a backslash, percent sign or control character in the path with a stored SCIM credential over MCP")
+	}
+	for _, seg := range strings.Split(tu.Path, "/") {
+		seg, _, _ = strings.Cut(seg, ";")
+		if seg == "." || seg == ".." {
+			return errors.New("refusing a dot segment in the path with a stored SCIM credential over MCP")
+		}
 	}
 	return nil
 }
