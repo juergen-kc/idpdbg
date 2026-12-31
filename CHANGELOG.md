@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.76.0] - 2026-12-31
+
 ### Security
 
 - Over MCP, credentials read with a stored credential are withheld from the
@@ -2018,7 +2020,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.75.0...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.76.0...HEAD
+[0.76.0]: https://github.com/juergen-kc/idpdbg/compare/v0.75.0...v0.76.0
 [0.75.0]: https://github.com/juergen-kc/idpdbg/compare/v0.74.0...v0.75.0
 [0.74.0]: https://github.com/juergen-kc/idpdbg/compare/v0.73.2...v0.74.0
 [0.73.2]: https://github.com/juergen-kc/idpdbg/compare/v0.73.1...v0.73.2
