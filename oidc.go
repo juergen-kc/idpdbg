@@ -1382,6 +1382,9 @@ func init() {
 				{Name: "dpop", Type: "bool", Desc: "The access token is DPoP-bound: send it with a proof"},
 				{Name: "dpop_key", Type: "string", Path: true, Desc: "The DPoP private key the token is bound to (PEM inline or a path)"}},
 			Run: func(c *Ctx) (M, error) {
+				if err := refuseStoredUserinfoTarget(c); err != nil {
+					return nil, err
+				}
 				meta, err := getMeta(c)
 				if err != nil {
 					return nil, err
@@ -1440,4 +1443,21 @@ func init() {
 			},
 		},
 	)
+}
+
+// refuseStoredUserinfoTarget keeps a stored access token to the UserInfo
+// endpoint its profile names. Over MCP the origin guard alone would let the
+// caller pick any path on that origin and read the response under the
+// operator's token, so with a token from a profile or the environment the
+// endpoint (and the issuer it is discovered from) must come from storage too.
+func refuseStoredUserinfoTarget(c *Ctx) error {
+	if c.CLI || c.Str("access_token") == "" || c.fromCall("access_token") {
+		return nil
+	}
+	for _, n := range []string{"userinfo_endpoint", "issuer"} {
+		if c.Str(n) != "" && c.fromCall(n) {
+			return fmt.Errorf("refusing to send the stored access_token to a %s given in the call: set %s in the profile, or pass the token in the call", n, n)
+		}
+	}
+	return nil
 }

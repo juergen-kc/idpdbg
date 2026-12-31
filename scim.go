@@ -58,6 +58,23 @@ func scimCall(c *Ctx, method, path string, body any) (*httpResult, string, error
 	return res, method + " " + u, err
 }
 
+// refuseStoredSCIMWrite keeps a stored SCIM credential to reads over MCP,
+// as refuseStoredBindWrite does for a stored LDAP password: a write with
+// the operator's provisioning authority could set a password the caller
+// chose, grant a group membership or delete accounts. With the credential
+// passed in the call, or from the CLI, the write goes ahead.
+func refuseStoredSCIMWrite(c *Ctx, what string) error {
+	if c.CLI {
+		return nil
+	}
+	for _, n := range []string{"scim_token", "headers"} {
+		if _, set := c.Args[n]; set && !c.fromCall(n) {
+			return fmt.Errorf("refusing %s with the stored %s over MCP: a stored SCIM credential is used for reads only; pass it in the call, or use the CLI", what, n)
+		}
+	}
+	return nil
+}
+
 func scimError(res *httpResult) string {
 	if m := res.obj(); m != nil {
 		if d := str(m["detail"]); d != "" {
@@ -465,6 +482,11 @@ func init() {
 				Param{Name: "path", Type: "string", Required: true, Desc: `Path under the base URL, with any query, e.g. /Users?filter=userName eq "a@b.c"`},
 				Param{Name: "body", Type: "json", Desc: "JSON request body (CLI: @file)"}),
 			Run: func(c *Ctx) (M, error) {
+				if m := strings.ToUpper(c.Str("method")); m != "" && m != "GET" {
+					if err := refuseStoredSCIMWrite(c, "method "+m); err != nil {
+						return nil, err
+					}
+				}
 				path := c.Str("path")
 				if p, q, ok := strings.Cut(path, "?"); ok {
 					vals, err := url.ParseQuery(strings.ReplaceAll(q, "+", "%2B"))
@@ -507,6 +529,19 @@ func init() {
 				if c.Str("base_url") == "" {
 					return nil, errors.New("missing base_url")
 				}
+				// The scenario's own temporary objects are fine with the
+				// stored credential; leaving them, or naming the account it
+				// works on, is the caller choosing what to change.
+				if c.Bool("keep") {
+					if err := refuseStoredSCIMWrite(c, "keep"); err != nil {
+						return nil, err
+					}
+				}
+				if c.Str("user_name") != "" {
+					if err := refuseStoredSCIMWrite(c, "user_name"); err != nil {
+						return nil, err
+					}
+				}
 				return runScenario(c)
 			},
 		},
@@ -514,6 +549,9 @@ func init() {
 }
 
 func runBulk(c *Ctx) (M, error) {
+	if err := refuseStoredSCIMWrite(c, "a bulk request"); err != nil {
+		return nil, err
+	}
 	ops, ok := c.Args["operations"].([]any)
 	if !ok || len(ops) == 0 {
 		return nil, errors.New("operations must be a non-empty JSON array")

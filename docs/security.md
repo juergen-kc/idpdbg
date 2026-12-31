@@ -61,11 +61,22 @@ explicitly is always used as given.
   the whole result, check names and object keys included. Both rules work
   on the result in the JSON form the caller receives, so they hold however
   an operation stores a value. Decoded claims and checks are still shown.
+- Credentials that already exist at the remote system and that a stored
+  credential can read are withheld over MCP too: an LDAP entry's LAPS and
+  other password attributes (`ms-Mcs-AdmPwd`, `msLAPS-Password`,
+  `msDS-ManagedPassword`, `msFVE-RecoveryPassword`, `userPassword`,
+  `unicodePwd` and the like) and a push stream's `authorization_header`.
+  This matches field names, so it is a floor: other directory data read
+  with a stored bind is returned as it is.
 - A stored resource token (`oidc_resource`'s `access_token` and
   `other_audience_token`) goes out over MCP only with a safe request (GET,
   HEAD or an MCP initialize), and a profile's token only to the profile's
   own `resource_url`. Because the caller still picks the request,
-  `oidc_resource` is not advertised as read-only.
+  `oidc_resource` is not advertised as read-only. A stored `access_token`
+  given to `oidc_userinfo` likewise goes only to the UserInfo endpoint the
+  profile names (its `userinfo_endpoint`, or the one discovered from its
+  `issuer`): a `userinfo_endpoint` or `issuer` given in the call needs the
+  token in the call too.
 - A stored LDAP password binds for reads only over MCP. Changing the
   directory (`ldap.modify`, `ldap.add`, `ldap.delete`, `ldap.rename`,
   `ldap.passwd`) with the operator's authority could hand the caller a
@@ -73,6 +84,12 @@ explicitly is always used as given.
   `ldap_password` passed in the call; from the CLI a stored one is used.
   The same holds for `ldap.passwd`'s `old_password` and `new_password`: a
   stored old password is itself the authority for a password change.
+- A stored SCIM credential (`scim_token` or `headers`) is used for reads
+  only over MCP, for the same reason: `scim.request` with any method other
+  than GET, and `scim.bulk`, need it passed in the call. `scim.scenario`
+  still runs with it, since it only creates and removes its own temporary
+  objects, but `keep` and a caller-chosen `user_name` need the credential in
+  the call.
 - Changing a security key or smart card cannot be undone, so the secrets
   that authorize it must be in the call: `fido_credential_delete` needs the
   PIN and `confirm`, and `card_piv_generate` and `card_piv_import` need the

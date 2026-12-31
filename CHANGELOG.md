@@ -14,6 +14,21 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Security
+
+- Over MCP, credentials read with a stored credential are withheld from the
+  result: LAPS and other password attributes from `ldap.search`, and other
+  receivers' push `authorization_header` from `ssf.stream`. From the CLI, or
+  with the credential passed in the call, they are shown as before.
+- Over MCP, `oidc.userinfo` sends a stored `access_token` only to the
+  UserInfo endpoint the profile names. Before, a `userinfo_endpoint` given in
+  the call could pick any path on the profile's origin and read the response
+  under the stored token.
+- Over MCP, a stored SCIM credential is used for reads only: `scim.request`
+  writes and `scim.bulk` need `scim_token` or `headers` passed in the call,
+  as LDAP writes already do, and so do `scim.scenario`'s `keep` and
+  `user_name`.
+
 ## [0.75.0] - 2026-12-30
 
 ### Changed

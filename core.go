@@ -884,7 +884,20 @@ func runOp(ctx context.Context, op *Op, raw M, cli bool, log func(string, ...any
 		c.Rec.addSecret(minted...)
 		// A server may echo a stored credential (a stream's
 		// authorization_header, say) anywhere in what it returns.
+		// Credentials that already existed at the remote system and that
+		// the stored credential could read (a computer's LAPS password,
+		// another receiver's push authorization) are the operator's to see,
+		// not the caller's.
+		var read []string
+		nread := withholdReadCreds(res, &read)
+		c.Rec.addSecret(read...)
 		res = scrubValues(res, c.Rec.scrub).(M)
+		if nread > 0 {
+			if cs, ok := res["checks"].(Checks); ok {
+				cs.add("credentials", "info", fmt.Sprintf("not returned: over MCP, %d credential value(s) read with a stored credential are withheld (pass the credential in the call, or use the CLI, to see them)", nread), "")
+				res["checks"] = cs
+			}
+		}
 		if withheld > 0 {
 			if cs, ok := res["checks"].(Checks); ok {
 				cs.add("tokens", "info", "not returned: over MCP, tokens minted with a stored credential are withheld (pass the credential in the call to see them)", "")
@@ -936,6 +949,63 @@ var mintedKeys = map[string]bool{"access_token": true, "refresh_token": true, "i
 	"registration_access_token": true, "issued_token": true, "device_code": true, "client_secret": true,
 	"decrypted_token_xml": true, "decrypted_assertion_xml": true, "wresult_xml": true,
 	"generated_password": true}
+
+// readCredKeys name fields, matched without regard to case, whose values
+// are credentials a stored credential can read at the remote system: LAPS
+// and other directory password attributes, and a push stream's
+// authorization_header.
+var readCredKeys = map[string]bool{"authorization_header": true,
+	"ms-mcs-admpwd": true, "mslaps-password": true, "mslaps-encryptedpassword": true,
+	"mslaps-encrypteddsrmpassword": true, "mslaps-encryptedpasswordhistory": true,
+	"mslaps-encrypteddsrmpasswordhistory": true, "msds-managedpassword": true,
+	"msfve-recoverypassword": true, "userpassword": true, "unicodepwd": true,
+	"supplementalcredentials": true, "ntpwdhistory": true, "lmpwdhistory": true,
+	"dbcspwd": true, "sambantpassword": true, "sambalmpassword": true}
+
+const withheldValue = "<withheld over MCP: read with a stored credential>"
+
+// withholdReadCreds replaces, in v (plain JSON), every value under a
+// readCredKeys field with withheldValue, adds the strings it held to found,
+// and returns how many fields it replaced.
+func withholdReadCreds(v any, found *[]string) int {
+	n := 0
+	switch t := v.(type) {
+	case map[string]any:
+		for k, x := range t {
+			if readCredKeys[strings.ToLower(k)] {
+				collectLongStrings(x, found)
+				t[k] = withheldValue
+				n++
+				continue
+			}
+			n += withholdReadCreds(x, found)
+		}
+	case []any:
+		for _, x := range t {
+			n += withholdReadCreds(x, found)
+		}
+	}
+	return n
+}
+
+// collectLongStrings adds every string in v that is long enough to scrub
+// safely elsewhere in a result.
+func collectLongStrings(v any, found *[]string) {
+	switch t := v.(type) {
+	case string:
+		if len(t) >= 8 {
+			*found = append(*found, t)
+		}
+	case map[string]any:
+		for _, x := range t {
+			collectLongStrings(x, found)
+		}
+	case []any:
+		for _, x := range t {
+			collectLongStrings(x, found)
+		}
+	}
+}
 
 // collectMinted gathers the values of minted-credential fields in v.
 func collectMinted(v any, minted *[]string) {
