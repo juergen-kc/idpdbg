@@ -70,12 +70,22 @@ explicitly is always used as given.
   and a push stream's `authorization_header`. Attribute options (`;binary`)
   and numeric OIDs are matched too (an OID idpdbg does not know counts as a
   credential), and any value in the RFC 2307
-  `{SCHEME}` password-hash form or the crypt(3) `$id$` form is withheld. With a
-  stored bind, a search filter or `ldap.compare` that tests one of these
-  attributes is refused, since it would answer what the result withholds.
-  The filter is checked as compiled; an attribute named by numeric OID (in
-  a filter, a compare or the requested attributes) and an extensible match
-  without an attribute are refused as well.
+  `{SCHEME}` password-hash form or the crypt(3) `$id$` form (also after a
+  password history timestamp), or that embeds `credentials=`, is withheld.
+  With a stored bind, a search filter or `ldap.compare` that tests one of
+  these attributes is refused, since it would answer what the result
+  withholds. The filter is checked as compiled; an attribute named by
+  numeric OID (in a filter, a compare or the requested attributes) and an
+  extensible match without an attribute are refused as well. Before a
+  filter or compare tests any other attribute by value, idpdbg first reads
+  that attribute's values in the same base and scope (a paged search, up to
+  2,000 entries) and checks them itself. It refuses if one is shaped like
+  those above, if an entry holds the attribute but its values cannot be
+  read, or if more entries hold it than it checks (narrow the base or
+  scope). Attributes whose syntax cannot hold such a value (`objectClass`,
+  `userAccountControl`, timestamps, DN and SID attributes and the like) are
+  not read. The refusal depends only on what the directory holds, not on
+  the value tested.
   This matches field names, so it is a floor: other directory data read
   with a stored bind is returned as it is.
 - A stored resource token (`oidc_resource`'s `access_token` and

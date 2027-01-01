@@ -1008,7 +1008,8 @@ var readCredKeys = map[string]bool{"authorization_header": true,
 	"mskds-rootkeydata": true, "ipatokenotpkey": true, "ipatokenradiussecret": true, "radiusclientsecret": true,
 	"passwordhistory": true, "krbpwdhistory": true, "nsds5replicacredentials": true,
 	"nsds5replicabootstrapcredentials": true, "olcsyncrepl": true, "olcdbidassertbind": true,
-	"olcdbaclpasswd": true, "msds-executescriptpassword": true}
+	"olcdbaclpasswd": true, "olcdbaclbind": true, "olcdbidassertpasswd": true,
+	"nsmultiplexorcredentials": true, "msds-executescriptpassword": true}
 
 // credOIDs map the numeric forms of credential attributes to their names.
 var credOIDs = map[string]string{"2.5.4.35": "userpassword", "1.3.6.1.4.1.4203.1.3.4": "authpassword",
@@ -1070,7 +1071,7 @@ func hashedPassword(s string) bool {
 		return false
 	}
 	scheme = strings.ToUpper(scheme)
-	for _, p := range []string{"SSHA", "SHA", "SMD5", "MD5", "CRYPT", "PBKDF2", "ARGON2", "BCRYPT", "CLEARTEXT", "SASL", "SCRYPT", "NS-MTA-MD5", "MD4", "NT", "LANMAN", "PKCS5S2", "X-PBKDF2", "K5KEY", "SM3"} {
+	for _, p := range []string{"SSHA", "SHA", "SMD5", "MD5", "CRYPT", "PBKDF2", "ARGON2", "BCRYPT", "CLEARTEXT", "SASL", "SCRYPT", "NS-MTA-MD5", "MD4", "NT", "LANMAN", "PKCS5S2", "X-PBKDF2", "K5KEY", "SM3", "AES", "DES", "3DES"} {
 		if strings.HasPrefix(scheme, p) {
 			return true
 		}

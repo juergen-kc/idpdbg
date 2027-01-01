@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -299,6 +300,16 @@ func init() {
 					return out, err
 				}
 				scope := map[string]int{"base": ldap.ScopeBaseObject, "one": ldap.ScopeSingleLevel, "sub": ldap.ScopeWholeSubtree}[c.Str("scope")]
+				if storedBindOverMCP(c) {
+					f, _ := ldap.CompileFilter(c.Str("filter"))
+					asserted, err := filterAttrs(f, false)
+					if err == nil {
+						err = refuseCredShapedAssertion(c, s.conn, c.Str("base_dn"), scope, asserted)
+					}
+					if err != nil {
+						return out, err
+					}
+				}
 				limit := c.Int("limit")
 				req := ldap.NewSearchRequest(c.Str("base_dn"), scope, ldap.NeverDerefAliases, limit, c.Int("timeout"), false, c.Str("filter"), c.List("attributes"), nil)
 				t := time.Now()
@@ -464,7 +475,7 @@ func ldapPagedSearch(c *Ctx, conn *ldap.Conn, req *ldap.SearchRequest, size uint
 // any attribute), and so is an extensible match without an attribute,
 // which tests every attribute of an entry.
 func refuseStoredCredAssertion(c *Ctx, filter string, attrs ...string) error {
-	if c.CLI || c.Str("ldap_password") == "" || c.fromCall("ldap_password") {
+	if !storedBindOverMCP(c) {
 		return nil
 	}
 	if filter != "" {
@@ -472,7 +483,7 @@ func refuseStoredCredAssertion(c *Ctx, filter string, attrs ...string) error {
 		if err != nil {
 			return fmt.Errorf("filter: %w", err)
 		}
-		got, err := filterAttrs(f)
+		got, err := filterAttrs(f, true)
 		if err != nil {
 			return err
 		}
@@ -493,9 +504,91 @@ func numericAttr(a string) bool {
 	return a != "" && strings.Trim(a, "0123456789.") == ""
 }
 
+// storedBindOverMCP says whether an LDAP op runs over MCP with a bind
+// password the operator stored (profile or environment).
+func storedBindOverMCP(c *Ctx) bool {
+	return !c.CLI && c.Str("ldap_password") != "" && !c.fromCall("ldap_password")
+}
+
+// credProbeLimit is the most entries refuseCredShapedAssertion reads to
+// check an attribute's values; past it, the assertion is refused.
+var credProbeLimit = 2000
+
+// structuredAttrs are attributes whose syntax (object identifier, integer,
+// boolean, time, DN, GUID or SID) cannot hold a password hash or a
+// configuration string, so refuseCredShapedAssertion need not read them.
+var structuredAttrs = map[string]bool{"objectclass": true, "objectcategory": true, "useraccountcontrol": true,
+	"samaccounttype": true, "grouptype": true, "primarygroupid": true, "admincount": true, "instancetype": true,
+	"whenchanged": true, "whencreated": true, "createtimestamp": true, "modifytimestamp": true,
+	"usnchanged": true, "usncreated": true, "pwdlastset": true, "lastlogon": true, "lastlogontimestamp": true,
+	"accountexpires": true, "badpwdcount": true, "logoncount": true, "uidnumber": true, "gidnumber": true,
+	"objectguid": true, "objectsid": true, "entryuuid": true, "member": true, "memberof": true,
+	"manager": true, "directreports": true, "creatorsname": true, "modifiersname": true}
+
+// ldapAttrName matches an attribute description idpdbg will put in a probe
+// filter: a name or numeric OID with options.
+var ldapAttrName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.;-]*$`)
+
+// refuseCredShapedAssertion closes what refuseStoredCredAssertion cannot
+// see by name: a value withheld only because it looks like a credential (a
+// password hash in description, credentials= in a configuration string).
+// With a stored bind over MCP, before a filter or compare tests another
+// attribute by value, idpdbg reads that attribute's values in the same base
+// and scope (up to credProbeLimit entries, paged) and checks each one with
+// hashedPassword. It refuses if one looks like a credential, if an entry
+// holds the attribute but its values cannot be read, or if there are too
+// many entries to check. The check is made here rather than by a server-side
+// substring filter, whose matching rules (or lack of them) may differ from
+// the ordering or extensible match the caller's filter uses. The refusal
+// depends only on what the directory holds there, never on the value the
+// caller guessed; and a plain search already shows that a value is withheld.
+func refuseCredShapedAssertion(c *Ctx, conn *ldap.Conn, base string, scope int, attrs []string) error {
+	seen := map[string]bool{}
+	for _, a := range attrs {
+		name, _, _ := strings.Cut(strings.ToLower(strings.TrimPrefix(strings.ToLower(a), "oid.")), ";")
+		if seen[strings.ToLower(a)] || structuredAttrs[name] {
+			continue
+		}
+		seen[strings.ToLower(a)] = true
+		refuse := func(why string) error {
+			return fmt.Errorf("refusing to test %s by value with the stored ldap_password over MCP: %s; pass ldap_password in the call, or use the CLI", a, why)
+		}
+		if !ldapAttrName.MatchString(a) {
+			return refuse("not a plain attribute description")
+		}
+		req := ldap.NewSearchRequest(base, scope, ldap.NeverDerefAliases, 0, c.Int("timeout"), false, "("+a+"=*)", []string{a}, nil)
+		res, err := ldapPagedSearch(c, conn, req, 500, credProbeLimit)
+		if err != nil {
+			if ldap.IsErrorWithCode(err, ldap.LDAPResultNoSuchObject) {
+				continue
+			}
+			if ldap.IsErrorWithCode(err, ldap.LDAPResultSizeLimitExceeded) {
+				return refuse(fmt.Sprintf("more than %d entries in scope hold it, too many to check its values for credentials (narrow base_dn or scope)", credProbeLimit))
+			}
+			return refuse("could not read its values to check them for credentials (" + ldapErrDetail(err) + ")")
+		}
+		for _, e := range res.Entries {
+			var vals []string
+			for _, at := range e.Attributes {
+				vals = append(vals, at.Values...)
+			}
+			if len(vals) == 0 {
+				return refuse("an entry holds it but its values cannot be read to check them for credentials")
+			}
+			for _, v := range vals {
+				if hashedPassword(v) {
+					return refuse("it holds values that look like credentials, which are withheld")
+				}
+			}
+		}
+	}
+	return nil
+}
+
 // filterAttrs returns the attribute description of every item in a compiled
-// filter (RFC 4511 §4.5.1), and refuses a node it does not know.
-func filterAttrs(p *ber.Packet) ([]string, error) {
+// filter (RFC 4511 §4.5.1), and refuses a node it does not know. Without
+// present, presence items (which test no value) are left out.
+func filterAttrs(p *ber.Packet, present bool) ([]string, error) {
 	if p.ClassType != ber.ClassContext {
 		return nil, errors.New("refusing a filter it cannot check while a stored bind is in use over MCP")
 	}
@@ -503,7 +596,7 @@ func filterAttrs(p *ber.Packet) ([]string, error) {
 	case ldap.FilterAnd, ldap.FilterOr, ldap.FilterNot:
 		var out []string
 		for _, ch := range p.Children {
-			got, err := filterAttrs(ch)
+			got, err := filterAttrs(ch, present)
 			if err != nil {
 				return nil, err
 			}
@@ -516,6 +609,9 @@ func filterAttrs(p *ber.Packet) ([]string, error) {
 		}
 		return []string{berString(p.Children[0])}, nil
 	case ldap.FilterPresent:
+		if !present {
+			return nil, nil
+		}
 		return []string{berString(p)}, nil
 	case ldap.FilterExtensibleMatch:
 		for _, ch := range p.Children {
@@ -683,6 +779,11 @@ func init() {
 				defer func() { s.close(out); out["checks"] = cs }()
 				if err != nil || s.conn == nil {
 					return out, err
+				}
+				if storedBindOverMCP(c) {
+					if err := refuseCredShapedAssertion(c, s.conn, c.Str("dn"), ldap.ScopeBaseObject, []string{c.Str("attribute")}); err != nil {
+						return out, err
+					}
 				}
 				t := time.Now()
 				match, err := s.conn.Compare(c.Str("dn"), c.Str("attribute"), c.Str("value"))

@@ -20,10 +20,15 @@ as the release notes, and refuses a tag without one.
   are withheld and refused in filters: key distribution root keys, OTP
   token seeds, RADIUS shared secrets, password histories and replication
   or proxy-bind credentials. Password history values with a timestamp in
-  front of the hash, and strings that embed `credentials=`, are withheld
-  whatever attribute holds them.
+  front of the hash, reversible `{AES}` and `{DES}` values, and strings
+  that embed `credentials=`, are withheld whatever attribute holds them.
+  A filter or `ldap.compare` that tests an attribute by value is refused
+  when that attribute holds such values in the searched scope (checked by
+  reading them, up to 2,000 entries, and refused past that), so a value
+  withheld only for its shape cannot be guessed one character at a time.
 - `spiffe.bundle` (and every other bundle parse) refuses a JSON bundle
-  larger than 16 MiB or with more than 1,024 keys before decoding it: a
+  larger than 16 MiB or with more than 1,024 keys (counted across
+  duplicate and case-variant `keys` members) before decoding it: a
   bundle endpoint could send a body that cost hundreds of times its size in
   memory and ended the process.
 

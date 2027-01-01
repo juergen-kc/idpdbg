@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/x509"
@@ -48,15 +49,10 @@ func parseSPIFFEBundle(td spiffeid.TrustDomain, s string) (*spiffeBundle, error)
 		if len(s) > maxJSONBody {
 			return nil, fmt.Errorf("the bundle is %d bytes, more than the %d MiB idpdbg decodes as JSON", len(s), maxJSONBody>>20)
 		}
-		// Count the keys first: decoding into empty structs allocates
-		// nothing per key, while a full decode costs hundreds of times the
-		// bytes of a key like {}.
-		var count struct {
-			Keys []struct{} `json:"keys"`
-		}
-		json.Unmarshal([]byte(s), &count)
-		if len(count.Keys) > maxBundleKeys {
-			return nil, fmt.Errorf("the bundle has %d keys, more than the %d idpdbg decodes", len(count.Keys), maxBundleKeys)
+		if n, err := bundleKeyCount(s); err != nil {
+			return nil, fmt.Errorf("not a SPIFFE bundle: %w", err)
+		} else if n > maxBundleKeys {
+			return nil, fmt.Errorf("the bundle has more than the %d keys idpdbg decodes", maxBundleKeys)
 		}
 		sb, err := spiffebundle.Parse(td, []byte(s))
 		if err != nil {
@@ -77,6 +73,47 @@ func parseSPIFFEBundle(td spiffeid.TrustDomain, s string) (*spiffeBundle, error)
 	}
 	b.X509 = o.Certs
 	return b, nil
+}
+
+// bundleKeyCount counts the keys of a JSON bundle before it is decoded,
+// stopping past maxBundleKeys. It adds up every top-level member a JSON
+// decoder could take as "keys" (duplicates and case variants alike), since
+// a decoder that keeps only the last duplicate still decodes the others.
+// Each member value is skipped as raw bytes and each key decoded into an
+// empty struct, so the count costs about the size of the body.
+func bundleKeyCount(s string) (int, error) {
+	d := json.NewDecoder(strings.NewReader(s))
+	if t, err := d.Token(); err != nil || t != json.Delim('{') {
+		return 0, errors.New("not a JSON object")
+	}
+	n := 0
+	for d.More() {
+		t, err := d.Token()
+		if err != nil {
+			return 0, err
+		}
+		var v json.RawMessage
+		if err := d.Decode(&v); err != nil {
+			return 0, err
+		}
+		if k, _ := t.(string); !strings.EqualFold(k, "keys") {
+			continue
+		}
+		kd := json.NewDecoder(bytes.NewReader(v))
+		if t, err := kd.Token(); err != nil || t != json.Delim('[') {
+			continue // not an array; the bundle parser reports it
+		}
+		for kd.More() {
+			var skip json.RawMessage
+			if err := kd.Decode(&skip); err != nil {
+				return 0, err
+			}
+			if n++; n > maxBundleKeys {
+				return n, nil
+			}
+		}
+	}
+	return n, nil
 }
 
 func (b *spiffeBundle) describe() M {
