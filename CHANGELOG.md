@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.78.0] - 2027-01-01
+
 ### Security
 
 - Over MCP with a stored LDAP bind, more directory credential attributes
@@ -2117,7 +2119,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.77.1...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.78.0...HEAD
+[0.78.0]: https://github.com/juergen-kc/idpdbg/compare/v0.77.1...v0.78.0
 [0.77.1]: https://github.com/juergen-kc/idpdbg/compare/v0.77.0...v0.77.1
 [0.77.0]: https://github.com/juergen-kc/idpdbg/compare/v0.76.0...v0.77.0
 [0.76.0]: https://github.com/juergen-kc/idpdbg/compare/v0.75.0...v0.76.0
