@@ -14,6 +14,8 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+## [0.78.1] - 2027-01-01
+
 ### Security
 
 - An HTTP response is read up to 32 MiB (it was 256 MiB for every
@@ -2127,7 +2129,8 @@ tests:
 - Profiles and environment variables for secrets, with stored secrets bound
   to the hosts they belong to. MCP callers can't read local files.
 
-[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.78.0...HEAD
+[Unreleased]: https://github.com/juergen-kc/idpdbg/compare/v0.78.1...HEAD
+[0.78.1]: https://github.com/juergen-kc/idpdbg/compare/v0.78.0...v0.78.1
 [0.78.0]: https://github.com/juergen-kc/idpdbg/compare/v0.77.1...v0.78.0
 [0.77.1]: https://github.com/juergen-kc/idpdbg/compare/v0.77.0...v0.77.1
 [0.77.0]: https://github.com/juergen-kc/idpdbg/compare/v0.76.0...v0.77.0
