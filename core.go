@@ -1004,7 +1004,11 @@ var readCredKeys = map[string]bool{"authorization_header": true,
 	"mstpm-ownerinformation": true, "mstpm-ownerinformationtemp": true, "mssfu30password": true,
 	"userpkcs12": true, "mspkiaccountcredentials": true, "mspkidpapimasterkeys": true,
 	"msfve-keypackage": true, "currentvalue": true, "priorvalue": true,
-	"initialauthincoming": true, "initialauthoutgoing": true}
+	"initialauthincoming": true, "initialauthoutgoing": true,
+	"mskds-rootkeydata": true, "ipatokenotpkey": true, "ipatokenradiussecret": true, "radiusclientsecret": true,
+	"passwordhistory": true, "krbpwdhistory": true, "nsds5replicacredentials": true,
+	"nsds5replicabootstrapcredentials": true, "olcsyncrepl": true, "olcdbidassertbind": true,
+	"olcdbaclpasswd": true, "msds-executescriptpassword": true}
 
 // credOIDs map the numeric forms of credential attributes to their names.
 var credOIDs = map[string]string{"2.5.4.35": "userpassword", "1.3.6.1.4.1.4203.1.3.4": "authpassword",
@@ -1036,9 +1040,25 @@ var numericOID = regexp.MustCompile(`^[0-9]+(\.[0-9]+)+$`)
 // RFC 2307 scheme.
 var cryptHash = regexp.MustCompile(`^\$(1|2[abxy]?|3|5|6|7|y|gy|md5|sha1|sm3|argon2(i|d|id)|pbkdf2(-sha(1|256|512))?|scrypt)\$[./0-9A-Za-z$=,+-]{8,}$`)
 
+// historyStamp matches the generalized-time prefix a password history
+// value carries before its hash ("20260101000000Z{SSHA}...").
+var historyStamp = regexp.MustCompile(`^[0-9]{14}(\.[0-9]+)?Z`)
+
+// embeddedCred matches a credentials= setting inside a configuration string
+// (OpenLDAP syncrepl, idassert-bind, acl-bind and similar).
+var embeddedCred = regexp.MustCompile(`(?i)(^|[\s,])credentials=`)
+
 // hashedPassword says whether a value is a stored password hash in the
-// RFC 2307 {SCHEME} form, or a crypt(3) $id$ hash, whatever attribute holds it.
+// RFC 2307 {SCHEME} form, or a crypt(3) $id$ hash (either possibly after a
+// password history timestamp), or a string that embeds credentials=,
+// whatever attribute holds it.
 func hashedPassword(s string) bool {
+	if embeddedCred.MatchString(s) {
+		return true
+	}
+	if m := historyStamp.FindString(s); m != "" {
+		s = s[len(m):]
+	}
 	if strings.HasPrefix(s, "$") {
 		return cryptHash.MatchString(s)
 	}

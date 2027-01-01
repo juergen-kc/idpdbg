@@ -36,11 +36,28 @@ type spiffeBundle struct {
 	Refresh   any
 }
 
+// maxBundleKeys is the most keys idpdbg decodes and checks in one JSON
+// bundle. Real bundles hold a handful.
+const maxBundleKeys = 1024
+
 // parseSPIFFEBundle reads a SPIFFE bundle (JWKS with x509-svid and jwt-svid
 // keys), a plain JWKS (JWT authorities) or PEM certificates (X.509 authorities).
 func parseSPIFFEBundle(td spiffeid.TrustDomain, s string) (*spiffeBundle, error) {
 	b := &spiffeBundle{TD: td, JWT: map[string]crypto.PublicKey{}}
 	if looksLikeJSON(s) {
+		if len(s) > maxJSONBody {
+			return nil, fmt.Errorf("the bundle is %d bytes, more than the %d MiB idpdbg decodes as JSON", len(s), maxJSONBody>>20)
+		}
+		// Count the keys first: decoding into empty structs allocates
+		// nothing per key, while a full decode costs hundreds of times the
+		// bytes of a key like {}.
+		var count struct {
+			Keys []struct{} `json:"keys"`
+		}
+		json.Unmarshal([]byte(s), &count)
+		if len(count.Keys) > maxBundleKeys {
+			return nil, fmt.Errorf("the bundle has %d keys, more than the %d idpdbg decodes", len(count.Keys), maxBundleKeys)
+		}
 		sb, err := spiffebundle.Parse(td, []byte(s))
 		if err != nil {
 			return nil, fmt.Errorf("not a SPIFFE bundle: %w", err)
