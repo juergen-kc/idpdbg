@@ -152,7 +152,8 @@ type idpMeta struct {
 func loadIDPMetadata(c *Ctx, src string) (*idpMeta, error) {
 	var b []byte
 	if strings.HasPrefix(src, "http://") || strings.HasPrefix(src, "https://") {
-		res, err := c.do("GET", src, map[string]string{"Accept": "application/samlmetadata+xml, application/xml, text/xml"}, nil)
+		// Metadata may be a federation aggregate, larger than any other response.
+		res, err := c.withBodyLimit(maxResponseBody).do("GET", src, map[string]string{"Accept": "application/samlmetadata+xml, application/xml, text/xml"}, nil)
 		if err != nil {
 			return nil, err
 		}

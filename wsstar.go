@@ -227,7 +227,7 @@ type fedMeta struct {
 func loadFedMetadata(c *Ctx, src string) (*fedMeta, error) {
 	var b []byte
 	if strings.HasPrefix(src, "http://") || strings.HasPrefix(src, "https://") {
-		res, err := c.do("GET", src, map[string]string{"Accept": "application/samlmetadata+xml, application/xml"}, nil)
+		res, err := c.withBodyLimit(maxResponseBody).do("GET", src, map[string]string{"Accept": "application/samlmetadata+xml, application/xml"}, nil)
 		if err != nil {
 			return nil, err
 		}

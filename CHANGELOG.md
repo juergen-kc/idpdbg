@@ -14,6 +14,14 @@ as the release notes, and refuses a tag without one.
 
 ## [Unreleased]
 
+### Security
+
+- An HTTP response is read up to 32 MiB (it was 256 MiB for every
+  request). Federation metadata, which may be an aggregate, still may be
+  up to 256 MiB, and a CRL up to the 32 MiB idpdbg parses.
+- A tool result larger than 8 MiB of JSON is not sent over MCP; the call
+  returns an error saying so, and the CLI still shows the whole result.
+
 ## [0.78.0] - 2027-01-01
 
 ### Security

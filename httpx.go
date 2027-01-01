@@ -306,6 +306,7 @@ type ctxKey int
 const (
 	publicOnlyKey ctxKey = 1
 	builtinURLKey ctxKey = 2 // a URL built into idpdbg (the FIDO MDS), not one a server supplied
+	bodyLimitKey  ctxKey = 3 // a larger response limit for this request (see withBodyLimit)
 )
 
 // Special-purpose ranges (IANA IPv4/IPv6 special-purpose registries) that a
@@ -421,8 +422,34 @@ func (c *Ctx) doPublic(allow bool, method, u string, headers map[string]string, 
 }
 
 // maxResponseBody bounds what one response may make idpdbg hold in memory;
-// it is far above the largest federation metadata aggregates.
-var maxResponseBody int64 = 256 << 20
+// it is far above the largest federation metadata aggregates. Only
+// requests that ask for it (withBodyLimit) may read that much: others stop
+// at defaultResponseBody, which is above the 16 MiB idpdbg decodes as JSON,
+// the FIDO MDS blob and anything else a protocol exchange returns.
+var maxResponseBody, defaultResponseBody int64 = 256 << 20, 32 << 20
+
+// responseLimit is the most bytes a response to a request with ctx may
+// have.
+func responseLimit(ctx context.Context) int64 {
+	n := defaultResponseBody
+	if v, ok := ctx.Value(bodyLimitKey).(int64); ok {
+		n = v
+	}
+	return min(n, maxResponseBody)
+}
+
+// withBodyLimit returns a copy of c whose requests may read responses of up
+// to n bytes (at most maxResponseBody): federation metadata aggregates and
+// CRLs, which can be larger than any other response.
+func (c *Ctx) withBodyLimit(n int64) *Ctx {
+	cc := *c
+	base := c.Context
+	if base == nil {
+		base = context.Background()
+	}
+	cc.Context = context.WithValue(base, bodyLimitKey, n)
+	return &cc
+}
 
 // Request fields and headers that carry credentials; redacted in traces.
 var secretFields = map[string]bool{"client_secret": true, "password": true, "client_assertion": true, "assertion": true, "request": true,
@@ -509,10 +536,11 @@ func (r *Recorder) RoundTrip(req *http.Request) (*http.Response, error) {
 		// Read the whole body for the caller (only the recorded copy is cut),
 		// up to a bound a hostile server cannot push past: more is an error,
 		// never a silent truncation.
-		b, rerr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody+1))
+		limit := responseLimit(req.Context())
+		b, rerr := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 		resp.Body.Close()
-		if rerr == nil && int64(len(b)) > maxResponseBody {
-			rerr = fmt.Errorf("response from %s exceeds %d MiB; refusing to read more", req.URL.Host, maxResponseBody>>20)
+		if rerr == nil && int64(len(b)) > limit {
+			rerr = fmt.Errorf("response from %s exceeds %s; refusing to read more", req.URL.Host, sizeText(limit))
 		}
 		if rerr != nil {
 			ex.Error = "reading the response body: " + rerr.Error()
@@ -580,6 +608,14 @@ func mediaType(h http.Header) string {
 		return strings.TrimSpace(t)
 	}
 	return "untyped"
+}
+
+// sizeText writes a byte count in MiB when it is a whole number of them.
+func sizeText(n int64) string {
+	if n >= 1<<20 && n%(1<<20) == 0 {
+		return fmt.Sprintf("%d MiB", n>>20)
+	}
+	return fmt.Sprintf("%d bytes", n)
 }
 
 // utf8BOM is the byte order mark some servers put before a JSON body.

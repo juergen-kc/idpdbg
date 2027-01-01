@@ -457,12 +457,13 @@ func (a *rpAPI) post(c *Ctx, u string, body any) (*httpResult, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	rb, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody+1))
+	limit := responseLimit(req.Context())
+	rb, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(rb)) > maxResponseBody {
-		return nil, fmt.Errorf("the relying party's response is larger than %d bytes", maxResponseBody)
+	if int64(len(rb)) > limit {
+		return nil, fmt.Errorf("the relying party's response is larger than %s", sizeText(limit))
 	}
 	res := &httpResult{Status: resp.StatusCode, Header: resp.Header, Body: rb, rec: c.Rec, guarded: !c.CLI && c.guard != nil}
 	// As in doCtx: a generic JSON tree costs many times its bytes.

@@ -183,13 +183,20 @@ func serveMCP(in io.Reader, out io.Writer) error {
 						if err != nil {
 							text := "Error: " + err.Error()
 							if res != nil {
-								b, _ := json.MarshalIndent(res, "", "  ")
-								text += "\n\nPartial result:\n" + string(b)
+								if b, berr := mcpResultJSON(res); berr == nil {
+									text += "\n\nPartial result:\n" + string(b)
+								} else {
+									text += "\n\n(partial result not returned: " + berr.Error() + ")"
+								}
 							}
 							reply(id, M{"content": []M{{"type": "text", "text": text}}, "isError": true})
 							return
 						}
-						b, _ := json.MarshalIndent(res, "", "  ")
+						b, berr := mcpResultJSON(res)
+						if berr != nil {
+							reply(id, M{"content": []M{{"type": "text", "text": "Error: " + berr.Error()}}, "isError": true})
+							return
+						}
 						reply(id, M{"content": []M{{"type": "text", "text": string(b)}}, "structuredContent": res, "isError": false})
 					}(msg.ID)
 				default:
@@ -206,6 +213,25 @@ func serveMCP(in io.Reader, out io.Writer) error {
 			return err
 		}
 	}
+}
+
+// maxMCPReply caps the JSON text of one tool result sent over MCP (the
+// reply also carries it as structuredContent, at most as large again). No
+// client can use more, and a result inflated by what a server or a file
+// returned must not become a reply of hundreds of MiB.
+var maxMCPReply = 8 << 20
+
+// mcpResultJSON is a tool result as indented JSON, or an error when it is
+// larger than maxMCPReply.
+func mcpResultJSON(res M) ([]byte, error) {
+	b, err := json.MarshalIndent(res, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("the result could not be encoded as JSON: %v", err)
+	}
+	if len(b) > maxMCPReply {
+		return nil, fmt.Errorf("the result is %s of JSON, more than the %s idpdbg returns over MCP; narrow the call (a smaller limit, fewer attributes, trace off) or run it from the CLI", sizeText(int64(len(b))), sizeText(int64(maxMCPReply)))
+	}
+	return b, nil
 }
 
 // mcpLineLimit caps one JSON-RPC message.

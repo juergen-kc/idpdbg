@@ -271,7 +271,7 @@ func fetchCRLBytes(c *Ctx, u string, allowPrivate bool) ([]byte, string, error) 
 		}
 		return b, fmt.Sprintf("LDAP %s, %s (%d bytes)", target, how, len(b)), nil
 	}
-	res, err := c.doPublic(allowPrivate, "GET", u, nil, nil)
+	res, err := c.withBodyLimit(int64(maxCRLBytes)+1).doPublic(allowPrivate, "GET", u, nil, nil)
 	if err != nil {
 		return nil, "", err
 	}
