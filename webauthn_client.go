@@ -464,7 +464,7 @@ func (a *rpAPI) post(c *Ctx, u string, body any) (*httpResult, error) {
 	if int64(len(rb)) > maxResponseBody {
 		return nil, fmt.Errorf("the relying party's response is larger than %d bytes", maxResponseBody)
 	}
-	res := &httpResult{Status: resp.StatusCode, Header: resp.Header, Body: rb}
+	res := &httpResult{Status: resp.StatusCode, Header: resp.Header, Body: rb, rec: c.Rec, guarded: !c.CLI && c.guard != nil}
 	// As in doCtx: a generic JSON tree costs many times its bytes.
 	if len(rb) <= maxJSONBody {
 		var v any
@@ -528,7 +528,7 @@ func (a *rpAPI) fetchOptions(c *Ctx, cs *Checks, defaults M) (M, error) {
 	}
 	m := res.obj()
 	if !cs.ok(res.Status == 200 && m != nil, "server: options returned", fmt.Sprintf("HTTP %d from %s", res.Status, a.optionsURL), "WebAuthn §5.1.3") {
-		return nil, fmt.Errorf("the server returned no options (HTTP %d): %s", res.Status, excerpt(res.Body))
+		return nil, fmt.Errorf("the server returned no options (HTTP %d): %s", res.Status, res.excerptN(300))
 	}
 	if a.kind == "fido" && str(m["status"]) != "ok" {
 		return nil, fmt.Errorf("options: status=%v %s", m["status"], str(m["errorMessage"]))

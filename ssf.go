@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
@@ -396,8 +397,8 @@ func runSSFStream(c *Ctx) (M, error) {
 			isList := res.Status == 200 && len(res.Body) <= maxJSONBody && json.Unmarshal(res.Body, &list) == nil && list != nil // null is no list
 			detail := fmt.Sprintf("HTTP %d", res.Status)
 			if !isList {
-				if body := strings.TrimSpace(string(res.Body)); len(body) <= 200 {
-					detail += " " + body
+				if len(bytes.TrimSpace(res.Body)) <= 200 {
+					detail += " " + res.excerptN(200)
 				}
 			}
 			cs.ok(isList, "without stream_id: a list of streams, empty if there are none", detail, ssfRef+" §8.1.1.2")

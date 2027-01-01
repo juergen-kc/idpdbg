@@ -574,6 +574,14 @@ type httpResult struct {
 	guarded bool
 }
 
+// mediaType names a response's media type for a withheld-body marker.
+func mediaType(h http.Header) string {
+	if t, _, _ := strings.Cut(h.Get("Content-Type"), ";"); strings.TrimSpace(t) != "" {
+		return strings.TrimSpace(t)
+	}
+	return "untyped"
+}
+
 // utf8BOM is the byte order mark some servers put before a JSON body.
 var utf8BOM = []byte("\xef\xbb\xbf")
 
@@ -602,6 +610,40 @@ var maxJSONBody, maxEchoBody = 16 << 20, 1 << 20
 // redacted before the cut, and nothing of a JSON body: credential fields
 // in it are withheld by key in the result, which a string would bypass.
 func bodyDetail(r *httpResult) string {
+	return r.excerptN(300)
+}
+
+// withheldUndecoded says whether a body that did not decode as JSON must
+// not be echoed: over MCP with a stored credential, the key-based
+// withholding of minted and read credentials cannot see inside it. So it is
+// withheld when it looks like JSON, when the request succeeded (a token
+// response in another form, say form-encoded), or when it names a token or
+// credential field anywhere.
+func (r *httpResult) withheldUndecoded() bool {
+	if !r.guarded || r.JSON != nil || len(bytes.TrimSpace(r.Body)) == 0 {
+		return false
+	}
+	if looksJSON(r.Body, r.Header) || r.Status >= 200 && r.Status < 300 {
+		return true
+	}
+	low := strings.ToLower(string(r.Body))
+	for k := range mintedKeys {
+		if strings.Contains(low, k) {
+			return true
+		}
+	}
+	for k := range readCredKeys {
+		if strings.Contains(low, k) {
+			return true
+		}
+	}
+	return false
+}
+
+// excerptN is at most n bytes of the body for a check detail or an error,
+// withheld like payload() and with recorded secrets redacted before the
+// cut. Every echo of a raw body goes through here or payload().
+func (r *httpResult) excerptN(n int) string {
 	if p, ok := r.payload().(string); ok && strings.HasPrefix(p, "[withheld") {
 		return p
 	}
@@ -609,7 +651,10 @@ func bodyDetail(r *httpResult) string {
 		return "(JSON body: see the response)"
 	}
 	if r.rec != nil {
-		return excerpt([]byte(r.rec.scrubPrefix(r.Body, 300)))
+		return excerpt([]byte(r.rec.scrubPrefix(r.Body, n)))
+	}
+	if len(r.Body) > n {
+		return excerpt(r.Body[:n])
 	}
 	return excerpt(r.Body)
 }
@@ -618,10 +663,8 @@ func (r *httpResult) payload() any {
 	if r.JSON != nil {
 		return r.JSON
 	}
-	if r.guarded && looksJSON(r.Body, r.Header) {
-		// JSON that did not decode would bypass the key-based withholding
-		// of credentials minted or read with a stored credential.
-		return fmt.Sprintf("[withheld: a %d-byte JSON body that did not decode, returned over MCP while a stored credential is in use]", len(r.Body))
+	if r.withheldUndecoded() {
+		return fmt.Sprintf("[withheld: a %d-byte %s body that did not decode as JSON, returned over MCP while a stored credential is in use]", len(r.Body), mediaType(r.Header))
 	}
 	if len(r.Body) > maxEchoBody {
 		// JSON too large to decode would bypass the key-based withholding

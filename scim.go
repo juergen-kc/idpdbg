@@ -148,10 +148,7 @@ func scimError(res *httpResult) string {
 			return d
 		}
 	}
-	if len(res.Body) > 300 {
-		return string(res.Body[:300])
-	}
-	return string(res.Body)
+	return res.excerptN(300)
 }
 
 // scenario runs steps in order, stopping at the first failure.

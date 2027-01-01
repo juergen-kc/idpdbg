@@ -318,6 +318,42 @@ type xpIndex struct {
 	order  map[*etree.Element]int
 	sizes  map[*etree.Element]int
 	tokens map[*etree.Element]int // etree tokens in each subtree (see subtreeSizes)
+	// anc counts the attributes of an element and all its ancestors: what
+	// resolving a namespace prefix (NamespaceURI) may scan.
+	anc map[*etree.Element]int
+}
+
+// nsCost is the work of resolving e's namespace (or a prefixed attribute's
+// on e): a scan of the attributes of e and every ancestor.
+func (ix *xpIndex) nsCost(e *etree.Element) int {
+	if ix == nil || ix.anc == nil {
+		return 0
+	}
+	return ix.anc[e]
+}
+
+// attrWork is the namespace lookups of xpAttr(e, name, ns): one per
+// attribute with that local name, when a namespace is asked for.
+func (ix *xpIndex) attrWork(e *etree.Element, name, ns string) int {
+	if ns == "" {
+		return 0
+	}
+	n := 0
+	for _, a := range e.Attr {
+		if a.Key == name {
+			n++
+		}
+	}
+	return n * ix.nsCost(e)
+}
+
+// nameWork is the work of xpNameMatch(e, name, ns): a namespace lookup
+// only when the local name matches and a namespace is asked for.
+func (ix *xpIndex) nameWork(e *etree.Element, name, ns string) int {
+	if ns == nsAny || name != "*" && e.Tag != name {
+		return 0
+	}
+	return ix.nsCost(e)
 }
 
 func docTop(e *etree.Element) *etree.Element {
@@ -333,8 +369,14 @@ func (e *xeval) docIndex(el *etree.Element) (*xpIndex, *xerr) {
 	if ix := e.xpIdx[top]; ix != nil {
 		return ix, nil
 	}
-	ix := &xpIndex{order: map[*etree.Element]int{}}
-	preorder(top, func(x *etree.Element) { ix.order[x] = len(ix.order) })
+	ix := &xpIndex{order: map[*etree.Element]int{}, anc: map[*etree.Element]int{}}
+	preorder(top, func(x *etree.Element) {
+		ix.order[x] = len(ix.order)
+		ix.anc[x] = len(x.Attr) // preorder: the parent is already in anc
+		if p := x.Parent(); p != nil {
+			ix.anc[x] += ix.anc[p]
+		}
+	})
 	if err := e.charge(len(ix.order)); err != nil {
 		return nil, err
 	}
@@ -392,6 +434,9 @@ func evalXPathIdx(ctx *etree.Element, steps []xpStep, ix *xpIndex) ([]xpNode, in
 					return nil, work, fmt.Errorf("the path visits more than %d elements", xpMaxWork)
 				}
 				for _, c := range kids {
+					if work += ix.nameWork(c, st.name, st.ns); work > xpMaxWork {
+						return nil, work, fmt.Errorf("the path does more than %d units of work", xpMaxWork)
+					}
 					if xpNameMatch(c, st.name, st.ns) {
 						cand = append(cand, c)
 					}
@@ -410,10 +455,15 @@ func evalXPathIdx(ctx *etree.Element, steps []xpStep, ix *xpIndex) ([]xpNode, in
 					}
 					work++
 					walked[c] = true
-					if xpNameMatch(c, st.name, st.ns) {
+					// Past the budget, finish the walk cheaply: the error
+					// is returned below, before cand is used.
+					if work += ix.nameWork(c, st.name, st.ns); work <= xpMaxWork && xpNameMatch(c, st.name, st.ns) {
 						cand = append(cand, c)
 					}
 				})
+				if work > xpMaxWork {
+					return nil, work, fmt.Errorf("the path does more than %d units of work", xpMaxWork)
+				}
 			case "self":
 				cand = []*etree.Element{n.el}
 			case "parent":
@@ -421,6 +471,7 @@ func evalXPathIdx(ctx *etree.Element, steps []xpStep, ix *xpIndex) ([]xpNode, in
 					cand = []*etree.Element{p}
 				}
 			case "attr":
+				work += ix.attrWork(n.el, st.name, st.ns)
 				if work += 1 + len(n.el.Attr); work > xpMaxWork {
 					return nil, work, fmt.Errorf("the path visits more than %d elements", xpMaxWork)
 				}
@@ -481,13 +532,18 @@ func xpPredCost(c *etree.Element, pr xpPred, ix *xpIndex) int {
 	case "child":
 		n := 1 + len(c.Child)
 		for _, k := range c.ChildElements() {
+			n += ix.nameWork(k, pr.name, pr.ns)
+			if n > xpMaxWork {
+				return n
+			}
 			if xpNameMatch(k, pr.name, pr.ns) {
 				n += ix.sizes[k]/64 + ix.tokens[k]
 			}
 		}
 		return n
 	case "attr":
-		return 1 + len(c.Attr)
+		n := 1 + len(c.Attr)
+		return n + ix.attrWork(c, pr.name, pr.ns)
 	}
 	return 1
 }

@@ -161,23 +161,26 @@ func TestSR8SPIFFEBundleBounded(t *testing.T) {
 // not decode is withheld.
 func TestSR8UndecodedJSONWithheld(t *testing.T) {
 	const minted = "SR8-DUMMY-MINTED-ACCESS-TOKEN"
-	var body string
+	var body, ctype string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Type", ctype)
 		w.Write([]byte(body))
 	}))
 	defer srv.Close()
 	reviewProfile(t, M{"token_endpoint": srv.URL + "/token", "client_id": "c", "client_secret": "SR8-DUMMY-STORED-SECRET"})
 	for _, b := range []string{"\xef\xbb\xbf" + `{"access_token":"` + minted + `","token_type":"Bearer","expires_in":60}`,
-		`{"access_token":"` + minted + `","token_type":"Bearer"`} {
-		body = b
+		`{"access_token":"` + minted + `","token_type":"Bearer"`, "access_token=" + minted + "&token_type=bearer"} {
+		body, ctype = b, "application/json"
+		if strings.HasPrefix(b, "access_token=") {
+			ctype = "application/x-www-form-urlencoded"
+		}
 		res, err := runOp(context.Background(), findOp("oidc.client_credentials"), M{"profile": "p"}, false, nil)
 		if s := sr3JSON(res); err != nil || strings.Contains(s, minted) || strings.Contains(s, "SR8-DUMMY-STORED-SECRET") {
 			t.Errorf("body %q over MCP: err=%v, result %s", b[:12], err, s)
 		}
 	}
 	// Over the CLI the operator still sees the body.
-	body = `{"access_token":"` + minted + `"`
+	body, ctype = `{"access_token":"`+minted+`"`, "application/json"
 	res, _ := runOp(context.Background(), findOp("oidc.client_credentials"), M{"profile": "p"}, true, nil)
 	if !strings.Contains(sr3JSON(res), minted) {
 		t.Errorf("CLI result lost the body: %s", sr3JSON(res))
@@ -314,5 +317,48 @@ func TestSR8PACOverlapAndSize(t *testing.T) {
 	_, err := runOp(context.Background(), findOp("krb.pac"), M{"pac": hex.EncodeToString(make([]byte, krbReplyLimit+1))}, false, nil)
 	if err == nil || !strings.Contains(err.Error(), "larger than") {
 		t.Errorf("a PAC of %d bytes: %v", krbReplyLimit+1, err)
+	}
+}
+
+// Resolving an element's namespace scans the attributes of all its
+// ancestors, so a selector over many children of an element with many
+// attributes is charged for those scans and stops at the work budget.
+func TestSR8XACMLNamespaceLookupsCharged(t *testing.T) {
+	var attrs strings.Builder
+	for i := 0; i < 200000; i++ {
+		fmt.Fprintf(&attrs, ` z%d="1"`, i)
+	}
+	content := `<a` + attrs.String() + ` xmlns="">` + strings.Repeat("<y>v</y>", 2000) + `</a>`
+	rules := strings.Repeat(`<Rule RuleId="r" Effect="Permit"><Condition><Apply FunctionId="`+sr7Fn+`string-is-in"><AttributeValue DataType="`+xsString+`">q</AttributeValue>`+
+		sr7Selector("a/y")+`</Apply></Condition></Rule>`, 3)
+	start := time.Now()
+	r := run(t, "xacml.evaluate", M{"policy": sr7Policy(rules), "request": sr7Request(content)}, nil)
+	if d := time.Since(start); !strings.Contains(sr3JSON(r), "units of work") || d > 5*time.Second {
+		t.Errorf("3 selectors over 2000 children of a 200000-attribute element: %v %v in %s", r["decision"], r["status"], d)
+	}
+}
+
+// Every excerpt of an undecoded body (check details, SCIM errors, SSF
+// stream lists, WebAuthn errors) is withheld by the same rule as payload().
+func TestSR8ExcerptWithheld(t *testing.T) {
+	h := func(ct string) http.Header { return http.Header{"Content-Type": {ct}} }
+	for _, tc := range []struct {
+		name     string
+		r        httpResult
+		withheld bool
+	}{
+		{"truncated JSON error", httpResult{Status: 400, Header: h("application/scim+json"), Body: []byte(`{"detail":"SR8-SECRET`), guarded: true}, true},
+		{"2xx text", httpResult{Status: 200, Header: h("text/plain"), Body: []byte("SR8-SECRET"), guarded: true}, true},
+		{"error naming a token field", httpResult{Status: 502, Header: h("text/html"), Body: []byte("upstream said refresh_token=SR8-SECRET"), guarded: true}, true},
+		{"plain error page", httpResult{Status: 404, Header: h("text/html"), Body: []byte("<h1>Not Found</h1>"), guarded: true}, false},
+		{"CLI", httpResult{Status: 200, Header: h("text/plain"), Body: []byte("SR8-SECRET")}, false},
+	} {
+		got := tc.r.excerptN(300)
+		if w := strings.HasPrefix(got, "[withheld"); w != tc.withheld {
+			t.Errorf("%s: %q", tc.name, got)
+		}
+		if got2 := scimError(&tc.r); strings.HasPrefix(got2, "[withheld") != tc.withheld {
+			t.Errorf("%s: scimError %q", tc.name, got2)
+		}
 	}
 }

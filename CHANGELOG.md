@@ -31,10 +31,14 @@ as the release notes, and refuses a tag without one.
   duplicate and case-variant `keys` members) before decoding it: a
   bundle endpoint could send a body that cost hundreds of times its size in
   memory and ended the process.
-- Over MCP with a stored credential, a JSON response that does not decode is
-  withheld rather than echoed as text, and a leading UTF-8 byte order mark
-  is stripped before decoding: such a body could carry a token minted with
-  the stored secret past the withholding of minted credentials.
+- Over MCP with a stored credential, a response body that does not decode
+  as JSON is withheld rather than echoed as text when it looks like JSON,
+  when the request succeeded (a form-encoded token response, say) or when
+  it names a token or credential field; a leading UTF-8 byte order mark is
+  stripped before decoding. Such a body could carry a token minted with the
+  stored secret past the withholding of minted credentials. Check details
+  and error messages that quote a body (SCIM errors, the SSF stream list,
+  WebAuthn server errors) follow the same rule.
 - `oidc.register_manage` no longer reads with a stored registration access
   token over MCP either: a server may rotate the token on any response, and
   the replacement is withheld, so one read could leave the operator with a
@@ -44,8 +48,9 @@ as the release notes, and refuses a tag without one.
   `saml.idp_logout`'s (or `ssf.transmit`'s) handler lock, so the call could
   not be cancelled or time out and its port stayed bound.
 - XACML AttributeSelectors are charged for every XML token they walk
-  (comments and attributes included), so request Content padded with them
-  can no longer get around the work budget.
+  (comments and attributes included), and for the namespace lookups that
+  scan an element's ancestors, so request Content padded with comments or
+  attributes can no longer get around the work budget.
 - PAC decoding refuses buffers that overlap (their sizes adding up to more
   than the PAC), which made decoding work grow with the square of the PAC's
   size, and bounds the memory NDR arrays may take at 16 times the buffer
