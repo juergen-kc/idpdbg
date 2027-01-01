@@ -28,6 +28,7 @@ type Decoder struct {
 	r             *bufio.Reader // source of the data
 	src           *bytes.Reader // the bytes behind r, when NewDecoder was given a *bytes.Reader
 	allocated     int           // elements allocated so far from counts in the stream
+	allocBytes    int           // Go bytes those allocations take (idpdbg change)
 	refused       error         // the first count countOK refused
 	size          int           // initial size of bytes in buffer
 	ch            CommonHeader  // NDR common header
@@ -407,7 +408,12 @@ func (dec *Decoder) remaining() int {
 //
 // The elements allocated over the whole decode are bounded the same way, by
 // the size of the input, since each one read takes at least one byte of it.
-func (dec *Decoder) countOK(counts ...int) error {
+// So are the Go bytes they take: slice is the type of the array being
+// sized, and count times element size (plus the inner slice headers of a
+// multi-dimensional array) may total at most 16 times the input plus 64 KiB.
+// A one-byte element can be a struct of a hundred bytes or more, so a bound
+// on counts alone still let a small buffer allocate a hundred times its size.
+func (dec *Decoder) countOK(slice reflect.Type, counts ...int) error {
 	if dec.refused != nil {
 		return dec.refused
 	}
@@ -430,6 +436,26 @@ func (dec *Decoder) countOK(counts ...int) error {
 	if dec.src != nil {
 		if dec.allocated += total; dec.allocated > int(dec.src.Size()) {
 			dec.refused = fmt.Errorf("the decode would allocate more than %d elements, one per byte of input", dec.src.Size())
+			return dec.refused
+		}
+		// Inner slice headers first: one per element of every outer dimension.
+		elem, outer := slice, 1
+		for i := range counts {
+			if elem.Kind() == reflect.Slice || elem.Kind() == reflect.Array {
+				elem = elem.Elem()
+			}
+			if i < len(counts)-1 {
+				outer *= counts[i]
+				dec.allocBytes += outer * int(reflect.TypeOf([]byte(nil)).Size())
+			}
+		}
+		size := int(elem.Size())
+		if size < 1 {
+			size = 1
+		}
+		dec.allocBytes += total * size
+		if limit := 16*int(dec.src.Size()) + 64<<10; dec.allocBytes > limit {
+			dec.refused = fmt.Errorf("the decode would allocate more than %d bytes, 16 per byte of input", limit)
 			return dec.refused
 		}
 	}

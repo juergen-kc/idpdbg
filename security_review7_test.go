@@ -78,10 +78,7 @@ func TestSR7DCRStoredTokenWrites(t *testing.T) {
 	}
 
 	reviewProfile(t, M{"registration_client_uri": srv.URL + "/reg/op-client", "registration_access_token": rat})
-	if err := run("oidc.register_manage", M{"profile": "p"}, false); err != nil {
-		t.Errorf("reading the client with a stored token over MCP: %v", err)
-	}
-	for _, raw := range []M{{"profile": "p", "action": "update", "metadata": meta}, {"profile": "p", "action": "delete"}} {
+	for _, raw := range []M{{"profile": "p"}, {"profile": "p", "action": "update", "metadata": meta}, {"profile": "p", "action": "delete"}} {
 		if err := run("oidc.register_manage", raw, false); err == nil || !strings.Contains(err.Error(), "stored registration_access_token") {
 			t.Errorf("%s with a stored registration_access_token over MCP: want a refusal, got %v", raw["action"], err)
 		}
@@ -107,8 +104,8 @@ func TestSR7DCRStoredTokenWrites(t *testing.T) {
 	if err := run("oidc.register_manage", M{"registration_client_uri": srv.URL + "/reg/op-client", "action": "update", "metadata": meta}, false); err == nil || !strings.Contains(err.Error(), "stored registration_access_token") {
 		t.Errorf("update with an environment registration_access_token over MCP: want a refusal, got %v", err)
 	}
-	if err := run("oidc.register_manage", M{"registration_client_uri": srv.URL + "/reg/op-client"}, false); err != nil {
-		t.Errorf("read with an environment registration_access_token over MCP: %v", err)
+	if err := run("oidc.register_manage", M{"registration_client_uri": srv.URL + "/reg/op-client"}, false); err == nil || !strings.Contains(err.Error(), "stored registration_access_token") {
+		t.Errorf("read with an environment registration_access_token over MCP (refused since the eighth review): %v", err)
 	}
 	t.Setenv("IDPDBG_REGISTRATION_ACCESS_TOKEN", "")
 

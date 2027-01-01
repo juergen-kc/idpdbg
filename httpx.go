@@ -567,6 +567,21 @@ type httpResult struct {
 	Body   []byte
 	JSON   any       // nil when the body is not JSON
 	rec    *Recorder // for cutting an echoed body without splitting a secret
+	// guarded: the call runs over MCP with a stored credential, so a body
+	// that should be JSON but did not decode is withheld, not echoed (the
+	// key-based withholding of minted and read credentials cannot see
+	// inside it).
+	guarded bool
+}
+
+// utf8BOM is the byte order mark some servers put before a JSON body.
+var utf8BOM = []byte("\xef\xbb\xbf")
+
+// looksJSON says whether a body is meant as JSON: it starts with { or [
+// (after a BOM and whitespace), or its Content-Type says JSON.
+func looksJSON(b []byte, h http.Header) bool {
+	t := bytes.TrimLeft(bytes.TrimPrefix(b, utf8BOM), " \t\r\n")
+	return len(t) > 0 && (t[0] == '{' || t[0] == '[') || strings.Contains(strings.ToLower(h.Get("Content-Type")), "json")
 }
 
 // obj returns the body as a JSON object, or nil.
@@ -603,11 +618,15 @@ func (r *httpResult) payload() any {
 	if r.JSON != nil {
 		return r.JSON
 	}
+	if r.guarded && looksJSON(r.Body, r.Header) {
+		// JSON that did not decode would bypass the key-based withholding
+		// of credentials minted or read with a stored credential.
+		return fmt.Sprintf("[withheld: a %d-byte JSON body that did not decode, returned over MCP while a stored credential is in use]", len(r.Body))
+	}
 	if len(r.Body) > maxEchoBody {
 		// JSON too large to decode would bypass the key-based withholding
 		// of credentials in results: not echoed at all.
-		t := bytes.TrimLeft(bytes.TrimPrefix(r.Body, []byte("\xef\xbb\xbf")), " \t\r\n")
-		if len(t) == 0 || t[0] == '{' || t[0] == '[' || strings.Contains(strings.ToLower(r.Header.Get("Content-Type")), "json") {
+		if len(bytes.TrimSpace(r.Body)) == 0 || looksJSON(r.Body, r.Header) {
 			return fmt.Sprintf("[withheld: a %d-byte JSON body, too large to decode]", len(r.Body))
 		}
 		head := string(r.Body[:maxEchoBody])
@@ -743,12 +762,12 @@ func (c *Ctx) doCtx(ctx context.Context, method, u string, headers map[string]st
 			return nil, err
 		}
 	}
-	res := &httpResult{Status: resp.StatusCode, Header: resp.Header, Body: b, rec: c.Rec}
+	res := &httpResult{Status: resp.StatusCode, Header: resp.Header, Body: b, rec: c.Rec, guarded: !c.CLI && c.guard != nil}
 	// A generic JSON tree costs many times the bytes it came from; no
 	// protocol document idpdbg reads as JSON comes near this size.
 	if len(b) <= maxJSONBody {
 		var v any
-		if json.Unmarshal(b, &v) == nil {
+		if json.Unmarshal(bytes.TrimPrefix(b, utf8BOM), &v) == nil {
 			res.JSON = v
 		}
 	}
@@ -805,7 +824,12 @@ func serveLoopbackTLS(port int, mux *http.ServeMux, cert *tls.Certificate) (stop
 	if err != nil {
 		return nil, fmt.Errorf("cannot listen on port %d: %w", port, err)
 	}
-	srv := &http.Server{Handler: loopbackHostOnly(mux), ReadHeaderTimeout: 10 * time.Second}
+	// ReadTimeout bounds the whole request, body included, and
+	// bufferedBody reads it before any handler runs: handlers hold their
+	// result locks while they parse a request, and a slow body from any
+	// local process must not hold one (and with it the tool call and the
+	// port) for longer than that.
+	srv := &http.Server{Handler: loopbackHostOnly(bufferedBody(mux)), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second}
 	go srv.Serve(l4)
 	// Browsers try localhost on ::1 first. If another process already holds
 	// that port, it would receive the redirect (and the code) instead of
@@ -826,6 +850,30 @@ func serveLoopbackTLS(port int, mux *http.ServeMux, cert *tls.Certificate) (stop
 			srv.Close()
 		}
 	}, nil
+}
+
+// maxLoopbackBody is the largest request body a loopback listener reads;
+// it matches the limit net/http applies to a parsed form.
+const maxLoopbackBody = 10 << 20
+
+// bufferedBody reads a request's body into memory (up to maxLoopbackBody)
+// before the handler runs, so a handler never waits on the network for it.
+func bufferedBody(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Body != nil && r.Body != http.NoBody {
+			b, err := io.ReadAll(io.LimitReader(r.Body, maxLoopbackBody+1))
+			if err != nil {
+				http.Error(w, "idpdbg: the request body could not be read", http.StatusBadRequest)
+				return
+			}
+			if len(b) > maxLoopbackBody {
+				http.Error(w, "idpdbg: the request body is too large", http.StatusRequestEntityTooLarge)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(b))
+		}
+		h.ServeHTTP(w, r)
+	})
 }
 
 // loopbackHostOnly answers only requests whose Host names this machine, so

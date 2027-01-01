@@ -70,14 +70,14 @@ func TestDCRClientSecretWithheldOverMCP(t *testing.T) {
 	if b, _ := json.Marshal(cli); err != nil || !strings.Contains(string(b), sec) {
 		t.Errorf("CLI should show the client secret: %v %s", err, b)
 	}
-	// Reading the client back with a stored registration access token.
+	// Reading the client back with a stored registration access token is
+	// refused over MCP since the eighth review (TestSR8StoredRegistrationRead),
+	// so the client secret cannot reach the caller that way either.
 	reviewProfile(t, M{"registration_client_uri": srv.URL + "/reg/c1", "registration_access_token": rat})
-	res, err = runOp(context.Background(), findOp("oidc.register_manage"), M{"profile": "p"}, false, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if b, _ := json.Marshal(res); strings.Contains(string(b), sec) {
-		t.Errorf("register_manage: the client secret reached the MCP caller: %s", b)
+	if _, err = runOp(context.Background(), findOp("oidc.register_manage"), M{"profile": "p"}, false, nil); err == nil {
+		t.Error("register_manage read with a stored token over MCP was not refused")
+	} else if strings.Contains(err.Error(), sec) || strings.Contains(err.Error(), rat) {
+		t.Errorf("a credential reached the MCP caller in the refusal: %v", err)
 	}
 }
 

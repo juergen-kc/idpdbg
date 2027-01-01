@@ -16,7 +16,7 @@ func (dec *Decoder) fillPipe(v reflect.Value, tag reflect.StructTag) error {
 		return err
 	}
 	a := reflect.MakeSlice(v.Type(), 0, 0)
-	if err := dec.countOK(int(s)); err != nil {
+	if err := dec.countOK(v.Type(), int(s)); err != nil {
 		return err
 	}
 	c := reflect.MakeSlice(v.Type(), int(s), int(s))
@@ -32,7 +32,7 @@ func (dec *Decoder) fillPipe(v reflect.Value, tag reflect.StructTag) error {
 			return err
 		}
 		a = reflect.AppendSlice(a, c)
-		if err := dec.countOK(int(s)); err != nil {
+		if err := dec.countOK(v.Type(), int(s)); err != nil {
 			return err
 		}
 		c = reflect.MakeSlice(v.Type(), int(s), int(s))

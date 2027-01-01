@@ -53,33 +53,36 @@ func (n xpNode) str2() string {
 	return ""
 }
 
-// subtreeSizes gives len(value()) of every element under root in one
-// post-order pass, charging one unit of work per element.
-func (e *xeval) subtreeSizes(root *etree.Element) (map[*etree.Element]int, *xerr) {
-	sizes := map[*etree.Element]int{}
-	var walk func(el *etree.Element) (int, *xerr)
-	walk = func(el *etree.Element) (int, *xerr) {
-		if err := e.charge(1); err != nil {
-			return 0, err
+// subtreeSizes gives len(value()) of every element under root, and the
+// etree tokens (children of every kind, comments included, and attributes)
+// of its subtree, in one post-order pass, charging each element's tokens.
+func (e *xeval) subtreeSizes(root *etree.Element) (sizes, tokens map[*etree.Element]int, _ *xerr) {
+	sizes, tokens = map[*etree.Element]int{}, map[*etree.Element]int{}
+	var walk func(el *etree.Element) (int, int, *xerr)
+	walk = func(el *etree.Element) (int, int, *xerr) {
+		own := 1 + len(el.Child) + len(el.Attr)
+		if err := e.charge(own); err != nil {
+			return 0, 0, err
 		}
-		total := 0
+		total, toks := 0, own
 		for _, t := range el.Child {
 			switch c := t.(type) {
 			case *etree.CharData:
 				total += len(c.Data)
 			case *etree.Element:
-				n, err := walk(c)
+				n, k, err := walk(c)
 				if err != nil {
-					return 0, err
+					return 0, 0, err
 				}
 				total += n
+				toks += k
 			}
 		}
-		sizes[el] = total
-		return total, nil
+		sizes[el], tokens[el] = total, toks
+		return total, toks, nil
 	}
-	_, err := walk(root)
-	return sizes, err
+	_, _, err := walk(root)
+	return sizes, tokens, err
 }
 
 func (n xpNode) value() string {
@@ -312,8 +315,9 @@ func preorder(e *etree.Element, f func(*etree.Element)) {
 // leave the Content element, so it covers the whole request) and the bytes
 // of text under it (what a node's string value costs to build).
 type xpIndex struct {
-	order map[*etree.Element]int
-	sizes map[*etree.Element]int
+	order  map[*etree.Element]int
+	sizes  map[*etree.Element]int
+	tokens map[*etree.Element]int // etree tokens in each subtree (see subtreeSizes)
 }
 
 func docTop(e *etree.Element) *etree.Element {
@@ -334,11 +338,11 @@ func (e *xeval) docIndex(el *etree.Element) (*xpIndex, *xerr) {
 	if err := e.charge(len(ix.order)); err != nil {
 		return nil, err
 	}
-	sizes, err := e.subtreeSizes(top)
+	sizes, tokens, err := e.subtreeSizes(top)
 	if err != nil {
 		return nil, err
 	}
-	ix.sizes = sizes
+	ix.sizes, ix.tokens = sizes, tokens
 	if e.xpIdx == nil {
 		e.xpIdx = map[*etree.Element]*xpIndex{}
 	}
@@ -383,7 +387,8 @@ func evalXPathIdx(ctx *etree.Element, steps []xpStep, ix *xpIndex) ([]xpNode, in
 			switch st.axis {
 			case "child":
 				kids := n.el.ChildElements()
-				if work += len(kids); work > xpMaxWork {
+				// ChildElements walks every token: comments and text too.
+				if work += 1 + len(n.el.Child); work > xpMaxWork {
 					return nil, work, fmt.Errorf("the path visits more than %d elements", xpMaxWork)
 				}
 				for _, c := range kids {
@@ -399,6 +404,7 @@ func evalXPathIdx(ctx *etree.Element, steps []xpStep, ix *xpIndex) ([]xpNode, in
 					continue
 				}
 				preorder(n.el, func(c *etree.Element) {
+					work += len(c.Child) // preorder walks every token
 					if c == n.el {
 						return
 					}
@@ -415,11 +421,17 @@ func evalXPathIdx(ctx *etree.Element, steps []xpStep, ix *xpIndex) ([]xpNode, in
 					cand = []*etree.Element{p}
 				}
 			case "attr":
+				if work += 1 + len(n.el.Attr); work > xpMaxWork {
+					return nil, work, fmt.Errorf("the path visits more than %d elements", xpMaxWork)
+				}
 				if v, ok := xpAttr(n.el, st.name, st.ns); ok {
 					next = append(next, xpNode{el: n.el, str: &v})
 				}
 				continue
 			case "text":
+				if work += 1 + len(n.el.Child); work > xpMaxWork {
+					return nil, work, fmt.Errorf("the path visits more than %d elements", xpMaxWork)
+				}
 				t := n.el.Text()
 				if t != "" {
 					next = append(next, xpNode{el: n.el, str: &t})
@@ -432,7 +444,7 @@ func evalXPathIdx(ctx *etree.Element, steps []xpStep, ix *xpIndex) ([]xpNode, in
 			for _, pr := range st.preds {
 				var keep []*etree.Element
 				for i, c := range cand {
-					if work += xpPredCost(c, pr, ix.sizes); work > xpMaxWork {
+					if work += xpPredCost(c, pr, ix); work > xpMaxWork {
 						return nil, work, fmt.Errorf("the path's predicates do more than %d units of work", xpMaxWork)
 					}
 					if pr.pos > 0 && i+1 == pr.pos || pr.pos == 0 && xpPredOK(c, pr) {
@@ -458,20 +470,19 @@ func evalXPathIdx(ctx *etree.Element, steps []xpStep, ix *xpIndex) ([]xpNode, in
 }
 
 // xpPredCost is the work of testing pr on c: building a string value costs
-// one unit per 64 bytes of the text under it.
-func xpPredCost(c *etree.Element, pr xpPred, sizes map[*etree.Element]int) int {
+// one unit per 64 bytes of the text under it, plus the tokens walked.
+func xpPredCost(c *etree.Element, pr xpPred, ix *xpIndex) int {
 	if pr.pos > 0 {
 		return 0
 	}
 	switch pr.kind {
 	case "text":
-		return 1 + sizes[c]/64
+		return 1 + ix.sizes[c]/64 + ix.tokens[c]
 	case "child":
-		n := 1
+		n := 1 + len(c.Child)
 		for _, k := range c.ChildElements() {
-			n++
 			if xpNameMatch(k, pr.name, pr.ns) {
-				n += sizes[k] / 64
+				n += ix.sizes[k]/64 + ix.tokens[k]
 			}
 		}
 		return n
@@ -529,6 +540,10 @@ func (e *xeval) selector(el *etree.Element) (*xbag, *xerr) {
 			size := len(n.str2())
 			if n.str == nil {
 				size = sizes[n.el]
+				// Building the value walks every token of the subtree.
+				if err := e.charge(ix.tokens[n.el]); err != nil {
+					return nil, err
+				}
 			}
 			if err := e.chargeBytes(size + xvSize); err != nil {
 				return nil, err

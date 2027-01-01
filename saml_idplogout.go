@@ -448,6 +448,7 @@ func runSAMLIdPLogout(c *Ctx) (M, error) {
 			err = c.Err()
 		}
 	}
+	stop() // no handler runs after this, so the result lock below is free
 	mu.Lock()
 	defer mu.Unlock()
 	if err != nil && !handled && rejected != nil && c.Err() == nil {

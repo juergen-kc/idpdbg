@@ -179,7 +179,7 @@ func (dec *Decoder) fillConformantArray(v reflect.Value, tag reflect.StructTag, 
 func (dec *Decoder) fillUniDimensionalConformantArray(v reflect.Value, tag reflect.StructTag, def *[]deferedPtr) error {
 	m := dec.precedingMax()
 	n := int(m)
-	if err := dec.countOK(n); err != nil {
+	if err := dec.countOK(v.Type(), n); err != nil {
 		return err
 	}
 	a := reflect.MakeSlice(v.Type(), n, n)
@@ -202,7 +202,7 @@ func (dec *Decoder) fillMultiDimensionalConformantArray(v reflect.Value, d int, 
 	for i := range l {
 		l[i] = int(dec.precedingMax())
 	}
-	if err := dec.countOK(l...); err != nil {
+	if err := dec.countOK(v.Type(), l...); err != nil {
 		return err
 	}
 	// Initialise size of slices
@@ -258,7 +258,7 @@ func (dec *Decoder) fillUniDimensionalVaryingArray(v reflect.Value, tag reflect.
 	t := v.Type()
 	// Total size of the array is the offset in the index being passed plus the actual count of elements being passed.
 	n := int(s + o) // 32-bit sum, as upstream
-	if err := dec.countOK(n); err != nil {
+	if err := dec.countOK(v.Type(), n); err != nil {
 		return err
 	}
 	a := reflect.MakeSlice(t, n, n)
@@ -292,7 +292,7 @@ func (dec *Decoder) fillMultiDimensionalVaryingArray(v reflect.Value, t reflect.
 		}
 		l[i] = int(s) + int(off)
 	}
-	if err := dec.countOK(l...); err != nil {
+	if err := dec.countOK(v.Type(), l...); err != nil {
 		return err
 	}
 	// Initialise size of slices
@@ -359,7 +359,7 @@ func (dec *Decoder) fillUniDimensionalConformantVaryingArray(v reflect.Value, ta
 	// the count bound: a check stricter than upstream would stop here and
 	// leave later counts, which gokrb5 does decode, unchecked.
 	n := int(s)
-	if err := dec.countOK(n); err != nil {
+	if err := dec.countOK(v.Type(), n); err != nil {
 		return err
 	}
 	if m < o+s {
@@ -403,7 +403,7 @@ func (dec *Decoder) fillMultiDimensionalConformantVaryingArray(v reflect.Value, 
 		}
 		l[i] = int(s)
 	}
-	if err := dec.countOK(m...); err != nil {
+	if err := dec.countOK(v.Type(), m...); err != nil {
 		return err
 	}
 	// Initialise size of slices

@@ -838,11 +838,19 @@ func pacBoundsOK(b []byte) error {
 	if uint64(n) > uint64(len(b)-8)/16 {
 		return fmt.Errorf("PAC claims %d buffers but is %d bytes", n, len(b))
 	}
+	// MS-PAC buffers are disjoint, so their sizes add up to less than the
+	// PAC. Overlapping entries would make the NDR checks here and gokrb5
+	// decode the same bytes once per entry: work growing with the square of
+	// the PAC's size, before any signature is checked.
+	var total uint64
 	for i := uint32(0); i < n; i++ {
 		e := b[8+16*i:]
 		size, off := uint64(binary.LittleEndian.Uint32(e[4:])), binary.LittleEndian.Uint64(e[8:])
 		if off > uint64(len(b)) || size > uint64(len(b))-off {
 			return fmt.Errorf("PAC buffer %d (offset %d, %d bytes) lies outside the %d-byte PAC", i, off, size, len(b))
+		}
+		if total += size; total > uint64(len(b)) {
+			return fmt.Errorf("PAC buffers overlap: %d bytes of buffers in a %d-byte PAC", total, len(b))
 		}
 	}
 	return nil
@@ -852,6 +860,9 @@ func runPACDecode(c *Ctx) (M, error) {
 	b, err := krbBytes(c.Str("pac"))
 	if err != nil {
 		return nil, errors.New("pac is not hex or base64")
+	}
+	if len(b) > krbReplyLimit { // as for a PAC in a ticket from the KDC
+		return nil, fmt.Errorf("not a PAC: larger than %d bytes", krbReplyLimit)
 	}
 	if err := pacBoundsOK(b); err != nil {
 		return nil, fmt.Errorf("not a PAC: %w", err)

@@ -5,11 +5,16 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
+	"encoding/hex"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
@@ -147,5 +152,167 @@ func TestSR8SPIFFEBundleBounded(t *testing.T) {
 		if _, err := parseSPIFFEBundle(spiffeid.RequireTrustDomainFromString("example.org"), tc.body); err == nil {
 			t.Errorf("%s: parseSPIFFEBundle accepted it", tc.name)
 		}
+	}
+}
+
+// A JSON token response that does not decode (a leading UTF-8 BOM, or a
+// truncated body) does not carry a token minted with a stored secret to an
+// MCP caller: a BOM is stripped before decoding, and JSON that still does
+// not decode is withheld.
+func TestSR8UndecodedJSONWithheld(t *testing.T) {
+	const minted = "SR8-DUMMY-MINTED-ACCESS-TOKEN"
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	reviewProfile(t, M{"token_endpoint": srv.URL + "/token", "client_id": "c", "client_secret": "SR8-DUMMY-STORED-SECRET"})
+	for _, b := range []string{"\xef\xbb\xbf" + `{"access_token":"` + minted + `","token_type":"Bearer","expires_in":60}`,
+		`{"access_token":"` + minted + `","token_type":"Bearer"`} {
+		body = b
+		res, err := runOp(context.Background(), findOp("oidc.client_credentials"), M{"profile": "p"}, false, nil)
+		if s := sr3JSON(res); err != nil || strings.Contains(s, minted) || strings.Contains(s, "SR8-DUMMY-STORED-SECRET") {
+			t.Errorf("body %q over MCP: err=%v, result %s", b[:12], err, s)
+		}
+	}
+	// Over the CLI the operator still sees the body.
+	body = `{"access_token":"` + minted + `"`
+	res, _ := runOp(context.Background(), findOp("oidc.client_credentials"), M{"profile": "p"}, true, nil)
+	if !strings.Contains(sr3JSON(res), minted) {
+		t.Errorf("CLI result lost the body: %s", sr3JSON(res))
+	}
+}
+
+// oidc.register_manage does not read with a stored registration token over
+// MCP: a server that rotates the token on every response would leave the
+// operator with a dead token after one read, the replacement withheld.
+func TestSR8StoredRegistrationRead(t *testing.T) {
+	const rat = "SR8-DUMMY-RAT-0"
+	var mu sync.Mutex
+	current, reads := rat, 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Header.Get("Authorization") != "Bearer "+current {
+			w.WriteHeader(401)
+			return
+		}
+		if r.Method == "DELETE" {
+			w.WriteHeader(204)
+			return
+		}
+		reads++
+		current = fmt.Sprintf("SR8-DUMMY-RAT-%d", reads)
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"client_id":"c","registration_access_token":%q}`, current)
+	}))
+	defer srv.Close()
+	reviewProfile(t, M{"registration_client_uri": srv.URL + "/reg/c", "registration_access_token": rat})
+	_, err := runOp(context.Background(), findOp("oidc.register_manage"), M{"profile": "p"}, false, nil)
+	if err == nil || !strings.Contains(err.Error(), "stored registration_access_token") {
+		t.Errorf("read with a stored token over MCP: %v", err)
+	}
+	if reads != 0 {
+		t.Errorf("the server saw %d read(s)", reads)
+	}
+	// The operator's stored token still works from the CLI.
+	res, err := runOp(context.Background(), findOp("oidc.register_manage"), M{"profile": "p", "action": "delete"}, true, nil)
+	if err != nil || fmt.Sprint(res["status"]) != "204" {
+		t.Errorf("CLI delete with the stored token: %v %v", err, res["status"])
+	}
+}
+
+// A slow request body from a local process does not hold saml.idp_logout's
+// handler lock: the call still ends when it is cancelled, and its port is
+// freed.
+func TestSR8IdPLogoutSlowBody(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	_, _, certPEM, _ := selfSigned(t)
+	port := freePort(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan time.Time, 1)
+	go func() {
+		runOp(ctx, findOp("saml.idp_logout"), M{"idp_cert": certPEM, "slo_port": port, "wait": 20}, false, nil)
+		done <- time.Now()
+	}()
+	var conn net.Conn
+	for i := 0; i < 50; i++ {
+		var err error
+		if conn, err = net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port)); err == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if conn == nil {
+		t.Fatal("the listener did not come up")
+	}
+	defer conn.Close()
+	fmt.Fprintf(conn, "POST /saml/slo HTTP/1.1\r\nHost: localhost:%d\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 100000\r\n\r\nSAMLRequest=", port)
+	time.Sleep(300 * time.Millisecond)
+	start := time.Now()
+	cancel()
+	select {
+	case end := <-done:
+		if d := end.Sub(start); d > 5*time.Second {
+			t.Errorf("the call took %s to end after cancellation", d)
+		}
+	case <-time.After(8 * time.Second):
+		t.Fatal("the call did not end after cancellation while a slow body was pending")
+	}
+	l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		t.Errorf("the port is still bound: %v", err)
+	} else {
+		l.Close()
+	}
+}
+
+// XACML selectors are charged for every etree token they walk, so Content
+// padded with comments or attributes cannot escape the work budget.
+func TestSR8XACMLSelectorTokensCharged(t *testing.T) {
+	var attrs strings.Builder
+	for i := 0; i < 200000; i++ {
+		fmt.Fprintf(&attrs, ` z%d="1"`, i)
+	}
+	for name, tc := range map[string]struct{ content, path string }{
+		"comments, child step": {`<a xmlns="">` + strings.Repeat("<!--c-->", 200000) + `<y>v</y></a>`, "a/y"},
+		"comments, text step":  {`<a xmlns="">` + strings.Repeat("<!--c-->", 200000) + `v</a>`, "a/text()"},
+		"attributes":           {`<a xmlns=""` + attrs.String() + `>v</a>`, "a/@zz"},
+	} {
+		rules := strings.Repeat(`<Rule RuleId="r" Effect="Permit"><Condition><Apply FunctionId="`+sr7Fn+`string-is-in"><AttributeValue DataType="`+xsString+`">q</AttributeValue>`+
+			sr7Selector(tc.path)+`</Apply></Condition></Rule>`, 200)
+		start := time.Now()
+		r := run(t, "xacml.evaluate", M{"policy": sr7Policy(rules), "request": sr7Request(tc.content)}, nil)
+		if !strings.Contains(sr3JSON(r), "units of work") {
+			t.Errorf("%s: 200 selectors over 200000 tokens: %v %v in %s", name, r["decision"], r["status"], time.Since(start))
+		}
+	}
+}
+
+// A PAC whose buffer entries overlap (sizes adding up to more than the PAC)
+// is refused before any buffer is decoded, and krb.pac takes a PAC no
+// larger than one from a KDC.
+func TestSR8PACOverlapAndSize(t *testing.T) {
+	const k, size = 8, 64
+	off := 8 + 16*k
+	b := make([]byte, off+size)
+	binary.LittleEndian.PutUint32(b, k)
+	for i := 0; i < k; i++ {
+		e := b[8+16*i:]
+		binary.LittleEndian.PutUint32(e, 1)
+		binary.LittleEndian.PutUint32(e[4:], size)
+		binary.LittleEndian.PutUint64(e[8:], uint64(off))
+	}
+	if err := pacBoundsOK(b); err == nil || !strings.Contains(err.Error(), "overlap") {
+		t.Errorf("%d entries over one %d-byte buffer: %v", k, size, err)
+	}
+	binary.LittleEndian.PutUint32(b, 1) // one entry: fine
+	if err := pacBoundsOK(b); err != nil {
+		t.Errorf("one entry: %v", err)
+	}
+	_, err := runOp(context.Background(), findOp("krb.pac"), M{"pac": hex.EncodeToString(make([]byte, krbReplyLimit+1))}, false, nil)
+	if err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Errorf("a PAC of %d bytes: %v", krbReplyLimit+1, err)
 	}
 }

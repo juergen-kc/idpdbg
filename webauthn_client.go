@@ -468,7 +468,7 @@ func (a *rpAPI) post(c *Ctx, u string, body any) (*httpResult, error) {
 	// As in doCtx: a generic JSON tree costs many times its bytes.
 	if len(rb) <= maxJSONBody {
 		var v any
-		if json.Unmarshal(rb, &v) == nil {
+		if json.Unmarshal(bytes.TrimPrefix(rb, utf8BOM), &v) == nil {
 			res.JSON = v
 		}
 	}

@@ -411,10 +411,11 @@ func init() {
 				case "delete":
 					method, want = "DELETE", 204
 				}
-				if method != "GET" {
-					if err := refuseStoredRegistrationWrite(c, "registration_access_token", "action "+c.Str("action")); err != nil {
-						return nil, err
-					}
+				// Reads too: a server may rotate the token on any response
+				// (RFC 7592 §3), and the replacement is withheld over MCP, so
+				// one read would leave the operator with a dead token.
+				if err := refuseStoredRegistrationWrite(c, "registration_access_token", "action "+c.Str("action")); err != nil {
+					return nil, err
 				}
 				res, err := c.do(method, c.Str("registration_client_uri"), hdr, body)
 				if err != nil {
@@ -445,5 +446,5 @@ func refuseStoredRegistrationWrite(c *Ctx, name, what string) error {
 	if c.CLI || c.Str(name) == "" || c.fromCall(name) {
 		return nil
 	}
-	return fmt.Errorf("refusing %s with the stored %s over MCP: a stored registration token is used for reads only; pass it in the call, or use the CLI", what, name)
+	return fmt.Errorf("refusing %s with the stored %s over MCP: a stored registration token is not used over MCP; pass it in the call, or use the CLI", what, name)
 }

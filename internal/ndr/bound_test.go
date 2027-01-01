@@ -2,29 +2,48 @@ package ndr
 
 import (
 	"bytes"
+	"reflect"
 	"testing"
 )
+
+var bytesT = reflect.TypeOf([]byte(nil))
 
 // Counts are refused when one, a product of dimensions, or the running
 // total of elements exceeds the input; the first refusal sticks.
 func TestCountOK(t *testing.T) {
 	dec := NewDecoder(bytes.NewReader(make([]byte, 100)))
-	if err := dec.countOK(60); err != nil {
+	if err := dec.countOK(bytesT, 60); err != nil {
 		t.Fatalf("60 of 100: %v", err)
 	}
-	if err := dec.countOK(60); err == nil {
+	if err := dec.countOK(bytesT, 60); err == nil {
 		t.Error("a running total of 120 elements from 100 bytes was allowed")
 	}
-	if dec.Refused() == nil || dec.countOK(1) == nil {
+	if dec.Refused() == nil || dec.countOK(bytesT, 1) == nil {
 		t.Error("the refusal did not stick")
 	}
 	dec = NewDecoder(bytes.NewReader(make([]byte, 100)))
-	if err := dec.countOK(20, 20); err == nil {
+	if err := dec.countOK(reflect.TypeOf([][]byte(nil)), 20, 20); err == nil {
 		t.Error("a 20x20 array from 100 bytes was allowed")
 	}
 	dec = NewDecoder(bytes.NewReader(make([]byte, 100)))
-	if err := dec.countOK(101); err == nil {
+	if err := dec.countOK(bytesT, 101); err == nil {
 		t.Error("a count above the input was allowed")
+	}
+}
+
+// Counts are also bounded by the Go bytes their elements take: 16 per byte
+// of input plus 64 KiB, so a count within the input of large elements
+// (eighth review) is refused.
+func TestCountOKBytes(t *testing.T) {
+	type big struct{ B [256]byte }
+	n := 8 << 10
+	dec := NewDecoder(bytes.NewReader(make([]byte, n)))
+	if err := dec.countOK(bytesT, n); err != nil {
+		t.Fatalf("%d one-byte elements from %d bytes: %v", n, n, err)
+	}
+	dec = NewDecoder(bytes.NewReader(make([]byte, n)))
+	if err := dec.countOK(reflect.TypeOf([]big(nil)), n); err == nil {
+		t.Errorf("%d elements of 256 bytes (%d MiB) from %d bytes were allowed", n, n*256>>20, n)
 	}
 }
 
